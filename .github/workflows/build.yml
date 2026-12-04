@@ -1,0 +1,98 @@
+name: Build & Verify Bambu SnapTap APK
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Setup JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve upstream Bambu-Lab-RFID-Library commit SHA
+        id: rfid_sha
+        run: |
+          SHA=$(git ls-remote https://github.com/queengooborg/Bambu-Lab-RFID-Library.git refs/heads/main | awk '{print $1}')
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "Upstream RFID library HEAD: $SHA"
+
+      - name: Cache upstream Bambu-Lab-RFID-Library
+        uses: actions/cache@v4
+        with:
+          path: third_party/Bambu-Lab-RFID-Library
+          key: rfid-lib-${{ steps.rfid_sha.outputs.sha }}
+          restore-keys: |
+            rfid-lib-
+
+      - name: Sync & pack RFID dump library
+        run: |
+          python3 scripts/sync_rfid_library.py
+          ls -lh app/src/main/assets/rfid/
+
+      - name: Run Python packer unit tests
+        run: python3 -m unittest discover -s scripts -p "test_*.py" -v
+
+      - name: Run Android JVM unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Build Release arm64-v8a APK
+        env:
+          KEYSTORE_PATH: ${{ secrets.KEYSTORE_PATH }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew assembleRelease --stacktrace
+
+      - name: Enforce APK < 20 MB & arm64-only hygiene gate
+        run: |
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK"
+          SIZE=$(stat -c%s "$APK")
+          LIMIT=$((20 * 1024 * 1024))
+          echo "Release APK size: $SIZE bytes ($(awk "BEGIN {printf \"%.2f\", $SIZE/1048576}") MiB)"
+          if [ "$SIZE" -ge "$LIMIT" ]; then
+            echo "ERROR: APK exceeds 20 MiB limit ($SIZE >= $LIMIT)" >&2
+            exit 1
+          fi
+          # Verify arm64-v8a only (no armeabi-v7a / x86 / x86_64)
+          if unzip -l "$APK" | grep -E "lib/(armeabi-v7a|x86|x86_64)/"; then
+            echo "ERROR: Non-arm64-v8a native libraries found in APK" >&2
+            exit 1
+          fi
+          # Verify zero barcode libs (deferred)
+          if unzip -l "$APK" | grep -E "libbarhopper|mlkit_barcode_models"; then
+            echo "ERROR: Unexpected barcode libraries found in APK" >&2
+            exit 1
+          fi
+          # Verify packed RFID assets present
+          for f in assets/rfid/dumps.bin assets/rfid/catalog.json assets/rfid/LICENSE-RFID-LIBRARY-GPLv3.txt assets/rfid/UPSTREAM_NOTICE.txt; do
+            unzip -l "$APK" | grep -q "$f" || { echo "ERROR: Missing $f in APK" >&2; exit 1; }
+          done
+
+      - name: Upload Release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bambu-snaptap-arm64-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          retention-days: 30

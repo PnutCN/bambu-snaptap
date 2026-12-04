@@ -1,0 +1,821 @@
+package com.bambusnaptap.ui.write
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.bambusnaptap.AppContainer
+import com.bambusnaptap.data.AppSettings
+import com.bambusnaptap.data.CuidAccessMode
+import com.bambusnaptap.data.FilamentVariant
+import com.bambusnaptap.data.TargetTagType
+import com.bambusnaptap.domain.AllocationPlan
+import com.bambusnaptap.domain.PlannedTag
+import com.bambusnaptap.domain.VariantCapacity
+import com.bambusnaptap.effectiveNfcAccessMode
+import com.bambusnaptap.nfc.AccessBitMode
+import com.bambusnaptap.nfc.CuidBlock0SelfTestResult
+import com.bambusnaptap.nfc.NfcErrorCode
+import com.bambusnaptap.nfc.NfcTagEvent
+import com.bambusnaptap.nfc.TagProbeResult
+import com.bambusnaptap.nfc.TagTargetType
+import com.bambusnaptap.nfc.WriteOutcome
+import com.bambusnaptap.nfc.WritePhase
+import com.bambusnaptap.nfc.WriteProgress
+import com.bambusnaptap.nfc.WriteSession
+import com.bambusnaptap.toNfcAccessMode
+import com.bambusnaptap.toNfcTagType
+import com.bambusnaptap.toWritePayload
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class WrittenTagRecord(
+    val side: Int,
+    val uidHex: String,
+    val accessMode: AccessBitMode,
+    val tagType: TagTargetType,
+    val selfTest: CuidBlock0SelfTestResult,
+    val recoveredFromTear: Boolean,
+)
+
+enum class TapNoticeTone { INFO, WARN, DANGER, SAFE }
+
+data class TapNotice(
+    val title: String,
+    val body: String,
+    val tone: TapNoticeTone,
+)
+
+data class OverwritePromptInfo(
+    val probe: TagProbeResult,
+    val matchedVariantName: String?,
+)
+
+enum class TapWriteStage {
+    CLOSED,
+    PLANNING,
+    SCARCE_SINGLE_DUMP,
+    EXHAUSTED,
+    READY_TO_TAP,
+    WRITING,
+    PENDING_RE_TAP_FINISH,
+    TEAR_RECOVERY,
+    OVERWRITE_PROMPT,
+    SPOOL_COMPLETE,
+}
+
+data class TapWriteUiState(
+    val stage: TapWriteStage = TapWriteStage.CLOSED,
+    val variant: FilamentVariant? = null,
+    val settings: AppSettings = AppSettings(),
+    val requestedTagCount: Int = 2,
+    val isSecondTagTopUpMode: Boolean = false,
+    val spoolId: String? = null,
+    val plannedTags: List<PlannedTag> = emptyList(),
+    val currentTagIndex: Int = 0,
+    val isNaturalFactoryPair: Boolean = false,
+    val weightTierG: Int = 1000,
+    val isSampleWeightFallback: Boolean = false,
+    val writtenTags: List<WrittenTagRecord> = emptyList(),
+    val capacity: VariantCapacity? = null,
+    val scarcePlan: AllocationPlan.ScarceSingleDump? = null,
+    val exhaustedPlan: AllocationPlan.Exhausted? = null,
+    val fullLockConfirmedForSpool: Boolean = false,
+    val progress: WriteProgress? = null,
+    val notice: TapNotice? = null,
+    val overwritePrompt: OverwritePromptInfo? = null,
+    val armedOverwriteUid: String? = null,
+    val tearBannerMessage: String? = null,
+) {
+    val isOpen: Boolean get() = stage != TapWriteStage.CLOSED
+    val currentPlannedTag: PlannedTag? get() = plannedTags.getOrNull(currentTagIndex)
+    val effectiveTagType: TagTargetType get() = settings.tagType.toNfcTagType()
+    val effectiveAccessMode: AccessBitMode get() = settings.effectiveNfcAccessMode()
+    val needsFullLockGuard: Boolean
+        get() = effectiveTagType == TagTargetType.CUID &&
+            effectiveAccessMode == AccessBitMode.CUID_FULL_LOCK_07878F &&
+            settings.confirmFullLockCuid &&
+            !fullLockConfirmedForSpool
+    val canSwitchConfigBeforeFirstWrite: Boolean
+        get() = writtenTags.isEmpty() && !isSecondTagTopUpMode &&
+            stage in setOf(
+                TapWriteStage.READY_TO_TAP,
+                TapWriteStage.SCARCE_SINGLE_DUMP,
+                TapWriteStage.EXHAUSTED,
+            )
+}
+
+class TapWriteViewModel(
+    private val container: AppContainer,
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(TapWriteUiState())
+    val uiState: StateFlow<TapWriteUiState> = _uiState.asStateFlow()
+
+    @Volatile
+    private var activeRecoverySession: WriteSession? = null
+
+    @Volatile
+    private var armedOverwriteUid: String? = null
+
+    @Volatile
+    private var armedOverwriteExpiresAtMs: Long = 0L
+
+    @Volatile
+    private var justWrittenTag1Uid: String? = null
+
+    @Volatile
+    private var tag1WrittenAtMs: Long = 0L
+
+    init {
+        viewModelScope.launch {
+            container.settingsDataStore.settingsFlow.collectLatest { settings ->
+                _uiState.update { it.copy(settings = settings) }
+            }
+        }
+    }
+
+    fun openForVariant(variant: FilamentVariant) {
+        viewModelScope.launch(Dispatchers.IO) {
+            cleanupPreviousUnwrittenSpool()
+            resetTransientState()
+            val settings = container.settingsDataStore.getSettings()
+            val capacity = container.uidAllocator.computeCapacity(variant)
+            val initialCount = if (settings.defaultTagCount == 2 &&
+                capacity.maxNewDualTagSpools == 0 &&
+                capacity.maxNewSingleTagSpools >= 1 &&
+                !settings.allowSameSpoolMirror
+            ) {
+                // Default 1-dump variants safely to single tag while still letting user see scarcity info
+                1
+            } else {
+                settings.defaultTagCount
+            }
+
+            _uiState.update {
+                TapWriteUiState(
+                    stage = TapWriteStage.PLANNING,
+                    variant = variant,
+                    settings = settings,
+                    requestedTagCount = initialCount,
+                    capacity = capacity,
+                )
+            }
+            allocateAndEnterStage(
+                variant = variant,
+                tagCount = initialCount,
+                settings = settings,
+                forceMirror = false,
+                forceReuse = false,
+            )
+        }
+    }
+
+    /**
+     * Opens the Tap Sheet specifically to write Side 2/2 for an existing active 1-tag spool
+     * (from Ledger "补写第 2 片 (同原厂配对)").
+     */
+    fun openForSecondTagTopUp(spoolId: String, variant: FilamentVariant) {
+        viewModelScope.launch(Dispatchers.IO) {
+            cleanupPreviousUnwrittenSpool()
+            resetTransientState()
+            val settings = container.settingsDataStore.getSettings()
+            val capacity = container.uidAllocator.computeCapacity(variant)
+            val planned = container.uidAllocator.planAndReserveSecondTagForSpool(spoolId)
+            if (planned == null) {
+                _uiState.update {
+                    TapWriteUiState(
+                        stage = TapWriteStage.EXHAUSTED,
+                        variant = variant,
+                        settings = settings,
+                        requestedTagCount = 1,
+                        isSecondTagTopUpMode = true,
+                        capacity = capacity,
+                        notice = TapNotice(
+                            title = "暂无可用 UID 补写第 2 片",
+                            body = "请先在台账回收已用完的同色料卷。",
+                            tone = TapNoticeTone.WARN,
+                        ),
+                    )
+                }
+                return@launch
+            }
+
+            _uiState.update {
+                TapWriteUiState(
+                    stage = TapWriteStage.READY_TO_TAP,
+                    variant = variant,
+                    settings = settings,
+                    requestedTagCount = 1,
+                    isSecondTagTopUpMode = true,
+                    spoolId = spoolId,
+                    plannedTags = listOf(planned),
+                    currentTagIndex = 0,
+                    capacity = capacity,
+                    notice = TapNotice(
+                        title = "补写背面标签 (2/2)",
+                        body = "已优先匹配同原厂 tray_uid 配对，贴近空白标签即可写入。",
+                        tone = TapNoticeTone.INFO,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun selectTagCount(count: Int) {
+        val state = _uiState.value
+        val variant = state.variant ?: return
+        if (!state.canSwitchConfigBeforeFirstWrite || count == state.requestedTagCount) return
+        viewModelScope.launch(Dispatchers.IO) {
+            cleanupPreviousUnwrittenSpool()
+            resetTransientState()
+            val settings = container.settingsDataStore.getSettings()
+            _uiState.update { it.copy(requestedTagCount = count, stage = TapWriteStage.PLANNING, notice = null) }
+            allocateAndEnterStage(variant, count, settings, forceMirror = false, forceReuse = false)
+        }
+    }
+
+    fun selectTagTypeAndMode(tagType: TargetTagType, cuidMode: CuidAccessMode? = null) {
+        val state = _uiState.value
+        val variant = state.variant ?: return
+        if (!state.canSwitchConfigBeforeFirstWrite) return
+        viewModelScope.launch(Dispatchers.IO) {
+            container.settingsDataStore.setTagType(tagType)
+            if (cuidMode != null) {
+                container.settingsDataStore.setCuidAccessMode(cuidMode)
+            }
+            cleanupPreviousUnwrittenSpool()
+            resetTransientState()
+            val updatedSettings = container.settingsDataStore.getSettings()
+            _uiState.update {
+                it.copy(
+                    settings = updatedSettings,
+                    fullLockConfirmedForSpool = false,
+                    stage = TapWriteStage.PLANNING,
+                    notice = null,
+                )
+            }
+            allocateAndEnterStage(
+                variant = variant,
+                tagCount = state.requestedTagCount,
+                settings = updatedSettings,
+                forceMirror = false,
+                forceReuse = false,
+            )
+        }
+    }
+
+    fun confirmFullLockGuard() {
+        _uiState.update { it.copy(fullLockConfirmedForSpool = true) }
+    }
+
+    fun proceedSingleTagFromScarce() {
+        val state = _uiState.value
+        val variant = state.variant ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val settings = container.settingsDataStore.getSettings()
+            _uiState.update { it.copy(requestedTagCount = 1, stage = TapWriteStage.PLANNING) }
+            allocateAndEnterStage(variant, tagCount = 1, settings = settings, forceMirror = false, forceReuse = false)
+        }
+    }
+
+    fun proceedSameSpoolMirrorFromScarce() {
+        val state = _uiState.value
+        val variant = state.variant ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val settings = container.settingsDataStore.getSettings()
+            _uiState.update { it.copy(requestedTagCount = 2, stage = TapWriteStage.PLANNING) }
+            allocateAndEnterStage(variant, tagCount = 2, settings = settings, forceMirror = true, forceReuse = false)
+        }
+    }
+
+    fun proceedForceReuseFromExhausted() {
+        val state = _uiState.value
+        val variant = state.variant ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val settings = container.settingsDataStore.getSettings()
+            _uiState.update { it.copy(stage = TapWriteStage.PLANNING) }
+            allocateAndEnterStage(
+                variant = variant,
+                tagCount = state.requestedTagCount,
+                settings = settings,
+                forceMirror = false,
+                forceReuse = true,
+            )
+        }
+    }
+
+    /**
+     * Arms a 10-second one-handed overwrite token for the exact probed CUID UID.
+     */
+    fun armOverwriteForCurrentPrompt() {
+        val prompt = _uiState.value.overwritePrompt ?: return
+        val uid = prompt.probe.uidHex.uppercase()
+        armedOverwriteUid = uid
+        armedOverwriteExpiresAtMs = System.currentTimeMillis() + OVERWRITE_ARM_WINDOW_MS
+        _uiState.update {
+            it.copy(
+                stage = TapWriteStage.READY_TO_TAP,
+                overwritePrompt = null,
+                armedOverwriteUid = uid,
+                notice = TapNotice(
+                    title = "已授权覆盖 UID: $uid（10 秒内有效）",
+                    body = "请重新贴回该 CUID 标签；将先在扇区 0 执行无损 Block 0 探测，若为原厂/FUID 将自动回滚并零损中止。",
+                    tone = TapNoticeTone.WARN,
+                ),
+            )
+        }
+    }
+
+    fun cancelOverwritePrompt() {
+        armedOverwriteUid = null
+        armedOverwriteExpiresAtMs = 0L
+        _uiState.update {
+            it.copy(
+                stage = TapWriteStage.READY_TO_TAP,
+                overwritePrompt = null,
+                armedOverwriteUid = null,
+                notice = TapNotice(
+                    title = "已取消覆盖",
+                    body = "请换一片空白标签贴近手机 NFC 感应区。",
+                    tone = TapNoticeTone.INFO,
+                ),
+            )
+        }
+    }
+
+    fun abandonTearRecoveryForNewTag() {
+        activeRecoverySession = null
+        _uiState.update {
+            it.copy(
+                stage = TapWriteStage.READY_TO_TAP,
+                tearBannerMessage = null,
+                progress = null,
+                notice = TapNotice(
+                    title = "已切换为新标签重试",
+                    body = "请贴上一片新的空白标签继续写入当前序号。",
+                    tone = TapNoticeTone.INFO,
+                ),
+            )
+        }
+    }
+
+    fun finishEarlyAfterTag1() {
+        val state = _uiState.value
+        val spoolId = state.spoolId ?: return
+        val variant = state.variant ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            container.uidAllocator.finishEarlyAfterFirstTag(spoolId)
+            val updatedCap = container.uidAllocator.computeCapacity(variant)
+            activeRecoverySession = null
+            _uiState.update {
+                it.copy(
+                    stage = TapWriteStage.SPOOL_COMPLETE,
+                    capacity = updatedCap,
+                    notice = TapNotice(
+                        title = "已按单标完成并释放第 2 片预占 UID",
+                        body = "后续可在台账中随时为此卷补写第 2 片标签。",
+                        tone = TapNoticeTone.SAFE,
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * 1-tap "再写一卷同色（续打专用 · 分配 UID #3/#4）"
+     */
+    fun writeAnotherSameColorSpool() {
+        val variant = _uiState.value.variant ?: return
+        openForVariant(variant)
+    }
+
+    fun dismiss() {
+        viewModelScope.launch(Dispatchers.IO) {
+            cleanupPreviousUnwrittenSpool()
+            resetTransientState()
+            _uiState.value = TapWriteUiState(
+                stage = TapWriteStage.CLOSED,
+                settings = container.settingsDataStore.getSettings(),
+            )
+        }
+    }
+
+    /**
+     * Called directly on `nfcController.nfcDispatcher` (single-thread I/O) when a tag touches the phone.
+     */
+    suspend fun onTagEvent(event: NfcTagEvent) {
+        val state = _uiState.value
+        if (!state.isOpen) return
+
+        val haptics = state.settings.hapticsEnabled
+        val sound = state.settings.soundEnabled
+
+        when (event) {
+            is NfcTagEvent.UnsupportedMifareHardwareDetected -> {
+                container.settingsDataStore.setUnsupportedMifareHardware(true)
+                container.feedbackController.onWarningOrError(haptics, sound)
+                _uiState.update {
+                    it.copy(
+                        notice = TapNotice(
+                            title = "当前手机硬件不支持 MIFARE Classic 1K",
+                            body = "检测到标准 1K 标签 (ATQA ${event.atqaHex} / SAK ${event.sakHex})，但手机 NFC 芯片缺少 Crypto-1 授权，无法写卡。",
+                            tone = TapNoticeTone.DANGER,
+                        ),
+                    )
+                }
+                return
+            }
+            is NfcTagEvent.UnsupportedTagDetected -> {
+                container.feedbackController.onWarningOrError(haptics, sound)
+                _uiState.update {
+                    it.copy(
+                        notice = TapNotice(
+                            title = "非 MIFARE Classic 1K 标签",
+                            body = "检测到标签技术: ${event.techList.joinToString(", ")}。拓竹 AMS 仅支持 13.56MHz MIFARE Classic 1K FUID/CUID 标签。",
+                            tone = TapNoticeTone.WARN,
+                        ),
+                    )
+                }
+                return
+            }
+            is NfcTagEvent.MifareTagDiscovered -> Unit
+        }
+
+        // Only process write taps in active waiting/recovery stages
+        if (state.stage !in setOf(
+                TapWriteStage.READY_TO_TAP,
+                TapWriteStage.PENDING_RE_TAP_FINISH,
+                TapWriteStage.TEAR_RECOVERY,
+            )
+        ) {
+            return
+        }
+
+        if (state.needsFullLockGuard) {
+            container.feedbackController.onWarningOrError(haptics, sound)
+            _uiState.update {
+                it.copy(
+                    notice = TapNotice(
+                        title = "请先勾选确认 07 87 8F 永久锁定",
+                        body = "该模式会永久锁死 CUID 标签，勾选下方确认按钮后再贴卡。",
+                        tone = TapNoticeTone.WARN,
+                    ),
+                )
+            }
+            return
+        }
+
+        val plannedTag = state.currentPlannedTag ?: return
+        val spoolId = state.spoolId ?: return
+        val variant = state.variant ?: return
+        val nowMs = System.currentTimeMillis()
+        val scannedUid = event.uidHex.uppercase()
+
+        // Check 10-second armed overwrite token
+        val allowOverwrite = armedOverwriteUid != null &&
+            nowMs <= armedOverwriteExpiresAtMs &&
+            scannedUid == armedOverwriteUid
+        if (armedOverwriteUid != null && nowMs > armedOverwriteExpiresAtMs) {
+            armedOverwriteUid = null
+            armedOverwriteExpiresAtMs = 0L
+        }
+
+        // Accidental Double-Tap Debounce (1/2 -> 2/2):
+        // Catch Tag 1 still lingering on the antenna after auto-advance (including mirrored mode,
+        // since an unwritten Tag 2 still has its own blank/old UID unless we are mid-tear recovery!).
+        val prevUid1 = justWrittenTag1Uid
+        if (state.currentTagIndex == 1 && prevUid1 != null && activeRecoverySession == null) {
+            val withinCooldown = (nowMs - tag1WrittenAtMs) < DOUBLE_TAP_COOLDOWN_MS
+            val isSamePhysicalTag1 = scannedUid == prevUid1 && !allowOverwrite
+            if (isSamePhysicalTag1 || withinCooldown) {
+                _uiState.update {
+                    it.copy(
+                        notice = TapNotice(
+                            title = "这是刚写完的第 1 片 (UID: $prevUid1)",
+                            body = "请先移开第 1 片标签，再贴上第 2 片空白标签。",
+                            tone = TapNoticeTone.INFO,
+                        ),
+                    )
+                }
+                return
+            }
+        }
+
+        container.feedbackController.onTagContact(haptics)
+
+        // Build or resume WriteSession
+        val session = activeRecoverySession?.copy(allowOverwriteUsedCuid = allowOverwrite)
+            ?: run {
+                val dump = runCatching { container.dumpStore.readDump(plannedTag.dump.dumpIndex) }
+                    .getOrElse { err ->
+                        container.feedbackController.onWarningOrError(haptics, sound)
+                        _uiState.update {
+                            it.copy(
+                                notice = TapNotice(
+                                    title = "读取内置 RFID 数据失败",
+                                    body = err.message ?: "请检查应用内置 dumps.bin 资源。",
+                                    tone = TapNoticeTone.DANGER,
+                                ),
+                            )
+                        }
+                        return
+                    }
+                WriteSession(
+                    payload = dump.toWritePayload(),
+                    tagType = state.effectiveTagType,
+                    accessMode = state.effectiveAccessMode,
+                    allowOverwriteUsedCuid = allowOverwrite,
+                )
+            }
+
+        // Consume one-shot overwrite token once RF write begins
+        if (allowOverwrite) {
+            armedOverwriteUid = null
+            armedOverwriteExpiresAtMs = 0L
+        }
+
+        _uiState.update {
+            it.copy(
+                stage = TapWriteStage.WRITING,
+                armedOverwriteUid = null,
+                notice = null,
+                progress = WriteProgress(WritePhase.PRECHECK, 0, 16, "1/4 扇区预检中，请保持贴合…"),
+            )
+        }
+
+        val outcome = container.mifareWriteEngine.executeWrite(
+            io = event.io,
+            session = session,
+            onProgress = { progress ->
+                _uiState.update { it.copy(progress = progress) }
+            },
+        )
+
+        handleWriteOutcome(
+            outcome = outcome,
+            spoolId = spoolId,
+            variant = variant,
+            plannedTag = plannedTag,
+            haptics = haptics,
+            sound = sound,
+        )
+    }
+
+    private suspend fun handleWriteOutcome(
+        outcome: WriteOutcome,
+        spoolId: String,
+        variant: FilamentVariant,
+        plannedTag: PlannedTag,
+        haptics: Boolean,
+        sound: Boolean,
+    ) {
+        when (outcome) {
+            is WriteOutcome.Success -> {
+                container.uidAllocator.markTagWritten(spoolId, plannedTag.side)
+                activeRecoverySession = null
+                val record = WrittenTagRecord(
+                    side = plannedTag.side,
+                    uidHex = outcome.uidHex,
+                    accessMode = outcome.accessMode,
+                    tagType = outcome.tagType,
+                    selfTest = outcome.selfTest,
+                    recoveredFromTear = outcome.recoveredFromTear,
+                )
+
+                val cur = _uiState.value
+                val newWritten = cur.writtenTags + record
+                val hasNextTag = cur.currentTagIndex + 1 < cur.plannedTags.size
+
+                if (hasNextTag) {
+                    justWrittenTag1Uid = outcome.uidHex.uppercase()
+                    tag1WrittenAtMs = System.currentTimeMillis()
+                    container.feedbackController.onTag1Success(haptics, sound)
+                    val selfTestNote = formatSelfTestInline(outcome.selfTest)
+                    _uiState.update {
+                        it.copy(
+                            stage = TapWriteStage.READY_TO_TAP,
+                            writtenTags = newWritten,
+                            currentTagIndex = cur.currentTagIndex + 1,
+                            progress = null,
+                            tearBannerMessage = null,
+                            notice = TapNotice(
+                                title = "第 1 片写入并校验成功！(UID: ${outcome.uidHex})",
+                                body = "${selfTestNote}请移开第 1 片，直接贴上第 2 片空白标签。",
+                                tone = if (outcome.selfTest == CuidBlock0SelfTestResult.FAILED_LEAKY_CUID_WARNING) {
+                                    TapNoticeTone.DANGER
+                                } else {
+                                    TapNoticeTone.SAFE
+                                },
+                            ),
+                        )
+                    }
+                } else {
+                    container.feedbackController.onSpoolComplete(haptics, sound)
+                    val updatedCap = container.uidAllocator.computeCapacity(variant)
+                    _uiState.update {
+                        it.copy(
+                            stage = TapWriteStage.SPOOL_COMPLETE,
+                            writtenTags = newWritten,
+                            capacity = updatedCap,
+                            progress = null,
+                            tearBannerMessage = null,
+                            notice = null,
+                        )
+                    }
+                }
+            }
+
+            is WriteOutcome.PendingReTapFinish -> {
+                activeRecoverySession = outcome.updatedSession
+                container.feedbackController.onOcrPillLatch(haptics)
+                _uiState.update {
+                    it.copy(
+                        stage = TapWriteStage.PENDING_RE_TAP_FINISH,
+                        progress = null,
+                        tearBannerMessage = "UID (${outcome.uidHex}) 已写入，请重新轻贴同一片标签完成 16 扇区锁定（自动跳过 Block 0）。",
+                        notice = null,
+                    )
+                }
+            }
+
+            is WriteOutcome.TearInterrupted -> {
+                activeRecoverySession = outcome.updatedSession
+                container.feedbackController.onWarningOrError(haptics, sound)
+                val msg = when (outcome.phase) {
+                    WritePhase.WRITING_DATA_BLOCKS ->
+                        "数据写入中断 (已完成 ${outcome.completedUnits}/${outcome.totalUnits} 块 · UID 尚未写入)，请重新贴回同一标签自动续写。"
+                    WritePhase.LOCKING_TRAILERS ->
+                        "扇区锁定中断 (已锁 ${outcome.completedUnits}/${outcome.totalUnits} 扇区)，请勿丢弃！重新贴回同一标签自动补全剩余扇区（已自动跳过 Block 0）。"
+                    else ->
+                        "写入中断（${outcome.reason}），请勿丢弃！重新贴回同一标签自动续写。"
+                }
+                _uiState.update {
+                    it.copy(
+                        stage = TapWriteStage.TEAR_RECOVERY,
+                        progress = null,
+                        tearBannerMessage = msg,
+                        notice = null,
+                    )
+                }
+            }
+
+            is WriteOutcome.RequiresOverwriteConfirmation -> {
+                container.feedbackController.onWarningOrError(haptics, sound)
+                val matched = container.catalogRepository.findByUid(outcome.probe.uidHex)?.first
+                val label = matched?.let { "${it.material} · ${it.nameZh.ifBlank { it.nameEn }}" }
+                    ?: outcome.probe.decodedInfo?.let { "${it.detailedType} (${it.variantId})" }
+                _uiState.update {
+                    it.copy(
+                        stage = TapWriteStage.OVERWRITE_PROMPT,
+                        progress = null,
+                        overwritePrompt = OverwritePromptInfo(outcome.probe, label),
+                    )
+                }
+            }
+
+            is WriteOutcome.ReadOnlyBlock0AbortedSafely -> {
+                container.feedbackController.onWarningOrError(haptics, sound)
+                _uiState.update {
+                    it.copy(
+                        stage = TapWriteStage.READY_TO_TAP,
+                        progress = null,
+                        overwritePrompt = null,
+                        notice = TapNotice(
+                            title = "只读 Block 0 · 已无损自动回滚",
+                            body = "检测到硬件只读 Block 0（原厂标签或已锁 FUID），已自动恢复权限位 ${outcome.restoredAcl.hexCode} 且未改动任何数据。请更换空白卡或可复写 CUID。",
+                            tone = TapNoticeTone.INFO,
+                        ),
+                    )
+                }
+            }
+
+            is WriteOutcome.Error -> {
+                container.feedbackController.onWarningOrError(haptics, sound)
+                val title = when (outcome.code) {
+                    NfcErrorCode.PERMANENTLY_LOCKED_07878F -> "标签已逻辑全锁 (07 87 8F)"
+                    NfcErrorCode.FOREIGN_OR_LOCKED_TAG -> "非空白/未知密钥标签"
+                    NfcErrorCode.GENUINE_READONLY_BLOCK0 -> "无法写入 Block 0（只读卡片）"
+                    NfcErrorCode.VERIFY_MISMATCH -> "回读校验不一致"
+                    NfcErrorCode.RF_IO_ERROR -> "NFC 通信中断"
+                    else -> "写入失败 (${outcome.code.name})"
+                }
+                _uiState.update {
+                    it.copy(
+                        stage = if (activeRecoverySession != null) TapWriteStage.TEAR_RECOVERY else TapWriteStage.READY_TO_TAP,
+                        progress = null,
+                        notice = TapNotice(
+                            title = title,
+                            body = outcome.message,
+                            tone = TapNoticeTone.DANGER,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun allocateAndEnterStage(
+        variant: FilamentVariant,
+        tagCount: Int,
+        settings: AppSettings,
+        forceMirror: Boolean,
+        forceReuse: Boolean,
+    ) {
+        val plan = container.uidAllocator.planAndReserveSpool(
+            variant = variant,
+            tagCount = tagCount,
+            accessMode = settings.effectiveAccessModeHex,
+            allowSameSpoolMirror = settings.allowSameSpoolMirror,
+            forceMirrorOnSingleDump = forceMirror,
+            forceReuseOldestActive = forceReuse,
+        )
+        val cap = container.uidAllocator.computeCapacity(variant)
+        when (plan) {
+            is AllocationPlan.Ready -> {
+                _uiState.update {
+                    it.copy(
+                        stage = TapWriteStage.READY_TO_TAP,
+                        spoolId = plan.spoolId,
+                        plannedTags = plan.tags,
+                        currentTagIndex = 0,
+                        isNaturalFactoryPair = plan.isNaturalFactoryPair,
+                        weightTierG = plan.weightTierG,
+                        isSampleWeightFallback = plan.isSampleWeightFallback,
+                        capacity = cap,
+                        scarcePlan = null,
+                        exhaustedPlan = null,
+                        notice = if (forceReuse) {
+                            TapNotice(
+                                title = "注意：当前为强制复用旧卷 UID",
+                                body = "请切勿将此料卷与同 UID 旧卷同时装入 AMS！",
+                                tone = TapNoticeTone.WARN,
+                            )
+                        } else null,
+                    )
+                }
+            }
+            is AllocationPlan.ScarceSingleDump -> {
+                _uiState.update {
+                    it.copy(
+                        stage = TapWriteStage.SCARCE_SINGLE_DUMP,
+                        spoolId = null,
+                        plannedTags = emptyList(),
+                        capacity = cap,
+                        scarcePlan = plan,
+                        exhaustedPlan = null,
+                    )
+                }
+            }
+            is AllocationPlan.Exhausted -> {
+                _uiState.update {
+                    it.copy(
+                        stage = TapWriteStage.EXHAUSTED,
+                        spoolId = null,
+                        plannedTags = emptyList(),
+                        capacity = cap,
+                        scarcePlan = null,
+                        exhaustedPlan = plan,
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun cleanupPreviousUnwrittenSpool() {
+        val prevSpoolId = _uiState.value.spoolId ?: return
+        val prevStage = _uiState.value.stage
+        if (prevStage != TapWriteStage.SPOOL_COMPLETE) {
+            container.uidAllocator.cancelUnwrittenSpool(prevSpoolId)
+        }
+    }
+
+    private fun resetTransientState() {
+        activeRecoverySession = null
+        armedOverwriteUid = null
+        armedOverwriteExpiresAtMs = 0L
+        justWrittenTag1Uid = null
+        tag1WrittenAtMs = 0L
+    }
+
+    private fun formatSelfTestInline(result: CuidBlock0SelfTestResult): String = when (result) {
+        CuidBlock0SelfTestResult.PASSED_AMS_SAFE -> "✅ 通过 AMS 防改写自检 · "
+        CuidBlock0SelfTestResult.FAILED_LEAKY_CUID_WARNING -> "⚠️ 警告：漏写 CUID 批次（Block 0 未锁，装入 AMS 极可能被写坏）！ "
+        CuidBlock0SelfTestResult.INCONCLUSIVE_RF_ERROR -> "⚠️ 自检通信波动，建议用读卡器复核 · "
+        CuidBlock0SelfTestResult.NOT_APPLICABLE -> ""
+    }
+
+    companion object {
+        private const val DOUBLE_TAP_COOLDOWN_MS = 1500L
+        private const val OVERWRITE_ARM_WINDOW_MS = 10_000L
+    }
+
+    class Factory(private val container: AppContainer) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T = TapWriteViewModel(container) as T
+    }
+}

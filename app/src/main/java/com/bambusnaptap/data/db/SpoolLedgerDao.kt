@@ -1,0 +1,221 @@
+/*
+ * Copyright 2026 Bambu SnapTap Contributors
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
+ */
+package com.bambusnaptap.data.db
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface SpoolLedgerDao {
+
+    @Transaction
+    @Query("SELECT * FROM spool_records ORDER BY createdAt DESC")
+    fun observeAllSpools(): Flow<List<SpoolWithAllocations>>
+
+    @Transaction
+    @Query("SELECT * FROM spool_records WHERE status = 'ACTIVE' ORDER BY createdAt DESC")
+    fun observeActiveSpools(): Flow<List<SpoolWithAllocations>>
+
+    @Transaction
+    @Query("SELECT * FROM spool_records ORDER BY createdAt DESC")
+    suspend fun getAllSpools(): List<SpoolWithAllocations>
+
+    @Transaction
+    @Query("SELECT * FROM spool_records WHERE variantId = :variantId AND status = 'ACTIVE' ORDER BY createdAt ASC")
+    suspend fun getActiveSpoolsForVariant(variantId: String): List<SpoolWithAllocations>
+
+    @Transaction
+    @Query("SELECT * FROM spool_records WHERE spoolId = :spoolId")
+    suspend fun getSpoolWithAllocations(spoolId: String): SpoolWithAllocations?
+
+    @Query(
+        """
+        SELECT ta.* FROM tag_allocations ta
+        INNER JOIN spool_records sr ON ta.spoolId = sr.spoolId
+        WHERE sr.status = 'ACTIVE' AND ta.state IN ('RESERVED', 'WRITTEN')
+        """
+    )
+    suspend fun getActiveAllocations(): List<TagAllocationEntity>
+
+    @Query(
+        """
+        SELECT uidHex AS uidHex, MAX(reclaimedAt) AS lastReclaimedAt
+        FROM tag_allocations
+        WHERE state = 'RECLAIMED'
+        GROUP BY uidHex
+        """
+    )
+    suspend fun getLastReclaimedAtByUid(): List<UidLastReclaimed>
+
+    @Query(
+        """
+        SELECT ta.* FROM tag_allocations ta
+        INNER JOIN spool_records sr ON ta.spoolId = sr.spoolId
+        WHERE ta.uidHex = :uidHex AND sr.status = 'ACTIVE' AND ta.state IN ('RESERVED', 'WRITTEN')
+        ORDER BY ta.allocId DESC
+        LIMIT 1
+        """
+    )
+    suspend fun findActiveAllocationByUid(uidHex: String): TagAllocationEntity?
+
+    @Query(
+        """
+        SELECT * FROM tag_allocations
+        WHERE uidHex = :uidHex
+        ORDER BY allocId DESC
+        LIMIT 1
+        """
+    )
+    suspend fun findLatestAllocationByUid(uidHex: String): TagAllocationEntity?
+
+    @Query("SELECT * FROM spool_records WHERE spoolId = :spoolId LIMIT 1")
+    suspend fun getSpoolRecord(spoolId: String): SpoolRecordEntity?
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM tag_allocations ta
+        INNER JOIN spool_records sr ON ta.spoolId = sr.spoolId
+        WHERE sr.status = 'ACTIVE'
+          AND ta.state IN ('RESERVED', 'WRITTEN')
+          AND ta.spoolId != :spoolId
+          AND (ta.uidHex = :uidHex OR ta.trayGroupId = :trayGroupId)
+        """
+    )
+    suspend fun countCrossSpoolConflicts(
+        spoolId: String,
+        uidHex: String,
+        trayGroupId: Int,
+    ): Int
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertSpool(spool: SpoolRecordEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertAllocations(allocations: List<TagAllocationEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAllocation(allocation: TagAllocationEntity): Long
+
+    @Query(
+        """
+        UPDATE tag_allocations
+        SET state = :state, writtenAt = :writtenAt
+        WHERE spoolId = :spoolId AND side = :side
+        """
+    )
+    suspend fun updateAllocationState(
+        spoolId: String,
+        side: Int,
+        state: String,
+        writtenAt: Long?,
+    )
+
+    @Query("DELETE FROM tag_allocations WHERE spoolId = :spoolId AND side = :side AND state = 'RESERVED'")
+    suspend fun deleteReservedAllocation(spoolId: String, side: Int)
+
+    @Query("UPDATE spool_records SET tagCount = :tagCount WHERE spoolId = :spoolId")
+    suspend fun updateSpoolTagCount(spoolId: String, tagCount: Int)
+
+    @Query("UPDATE spool_records SET status = 'EMPTY', emptiedAt = :emptiedAt WHERE spoolId = :spoolId")
+    suspend fun markSpoolEmpty(spoolId: String, emptiedAt: Long)
+
+    @Query(
+        """
+        UPDATE tag_allocations
+        SET state = 'RECLAIMED', reclaimedAt = :reclaimedAt
+        WHERE spoolId = :spoolId AND state IN ('RESERVED', 'WRITTEN')
+        """
+    )
+    suspend fun reclaimSpoolAllocations(spoolId: String, reclaimedAt: Long)
+
+    @Query(
+        """
+        UPDATE tag_allocations
+        SET state = 'RECLAIMED', reclaimedAt = :reclaimedAt
+        WHERE uidHex = :uidHex AND state IN ('RESERVED', 'WRITTEN')
+        """
+    )
+    suspend fun reclaimAllocationsByUid(uidHex: String, reclaimedAt: Long): Int
+
+    @Query("UPDATE spool_records SET note = :note WHERE spoolId = :spoolId")
+    suspend fun updateSpoolNote(spoolId: String, note: String?)
+
+    @Query("DELETE FROM spool_records WHERE spoolId = :spoolId")
+    suspend fun deleteSpool(spoolId: String)
+
+    /**
+     * Atomically enforces cross-spool exclusivity on both uidHex and trayGroupId (unless
+     * [forceReuse] is explicitly requested by the user) and disallows same-spool duplicate
+     * uidHex unless [TagAllocationEntity.isMirroredSameUid] is true.
+     */
+    @Transaction
+    suspend fun reserveSpoolAtomic(
+        spool: SpoolRecordEntity,
+        allocations: List<TagAllocationEntity>,
+        forceReuse: Boolean = false,
+    ): Boolean {
+        val seenUidsInSpool = HashSet<String>()
+        for (alloc in allocations) {
+            if (!alloc.isMirroredSameUid && !seenUidsInSpool.add(alloc.uidHex)) {
+                return false
+            }
+            if (!forceReuse) {
+                val conflicts = countCrossSpoolConflicts(
+                    spoolId = spool.spoolId,
+                    uidHex = alloc.uidHex,
+                    trayGroupId = alloc.trayGroupId,
+                )
+                if (conflicts > 0) return false
+            }
+        }
+        insertSpool(spool)
+        insertAllocations(allocations)
+        return true
+    }
+
+    @Transaction
+    suspend fun reserveAdditionalSideAtomic(
+        spoolId: String,
+        allocation: TagAllocationEntity,
+    ): Boolean {
+        val existing = getSpoolWithAllocations(spoolId) ?: return false
+        if (existing.spool.status != SpoolStatus.ACTIVE) return false
+        if (existing.allocations.any { it.side == allocation.side && it.state == AllocationState.WRITTEN }) {
+            return false
+        }
+        if (!allocation.isMirroredSameUid &&
+            existing.allocations.any { it.uidHex == allocation.uidHex && it.state in listOf(AllocationState.RESERVED, AllocationState.WRITTEN) }
+        ) {
+            return false
+        }
+        val conflicts = countCrossSpoolConflicts(
+            spoolId = spoolId,
+            uidHex = allocation.uidHex,
+            trayGroupId = allocation.trayGroupId,
+        )
+        if (conflicts > 0) return false
+        insertAllocation(allocation)
+        updateSpoolTagCount(spoolId, maxOf(existing.spool.tagCount, allocation.side))
+        return true
+    }
+
+    @Transaction
+    suspend fun markSpoolEmptyAndReclaim(spoolId: String, nowMs: Long) {
+        markSpoolEmpty(spoolId, nowMs)
+        reclaimSpoolAllocations(spoolId, nowMs)
+    }
+
+    @Transaction
+    suspend fun finishEarlySingleTag(spoolId: String) {
+        deleteReservedAllocation(spoolId, side = 2)
+        updateSpoolTagCount(spoolId, tagCount = 1)
+    }
+}

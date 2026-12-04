@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer filament spool ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,28 A26,26 0 1,1 53.99,28 Z"
+        android:strokeWidth="6.5"
+        android:strokeColor="#00AE42" />
+    <!-- Inner spool hub -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,43 A11,11 0 1,1 53.99,43 Z"
+        android:strokeWidth="4"
+        android:strokeColor="#E8F5E9" />
+    <!-- NFC tap wave accents -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M67,38 A18,18 0 0,1 67,70"
+        android:strokeWidth="3.5"
+        android:strokeColor="#69F0AE"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M41,70 A18,18 0 0,1 41,38"
+        android:strokeWidth="3.5"
+        android:strokeColor="#69F0AE"
+        android:strokeLineCap="round" />
+    <!-- Center crosshair dot -->
+    <path
+        android:fillColor="#00AE42"
+        android:pathData="M54,54m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
+</vector>

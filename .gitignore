@@ -1,0 +1,23 @@
+# Build-time fetched upstream RFID library cache (do not commit dumps)
+third_party/
+app/src/main/assets/rfid/
+
+# Android / Gradle
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+.cxx/
+captures/
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# macOS / Python
+.DS_Store
+__pycache__/
+*.pyc
+.venv/

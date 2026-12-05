@@ -7,6 +7,12 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish/update rolling GitHub Release (latest) when running on main"
+        required: false
+        type: boolean
+        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -260,7 +266,9 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
+      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_release == true)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -275,14 +283,63 @@ jobs:
       - name: Create or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+
+          prune_stale_assets() {
+            local tag="$1"
+            while IFS= read -r existing_asset; do
+              [ -z "$existing_asset" ] && continue
+              if [ ! -f "dist/${existing_asset}" ]; then
+                echo "Removing stale release asset: ${existing_asset}"
+                gh release delete-asset "$tag" "$existing_asset" --repo "$GITHUB_REPOSITORY" --yes
+              fi
+            done < <(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          }
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+            if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              prune_stale_assets "$TAG_NAME"
+              gh release upload "$TAG_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+            else
+              gh release create "$TAG_NAME" dist/* \
+                --repo "$GITHUB_REPOSITORY" \
+                --title "Bambu SnapTap ${TAG_NAME}" \
+                --generate-notes
+            fi
           else
-            gh release create "$TAG_NAME" dist/* \
-              --repo "$GITHUB_REPOSITORY" \
-              --title "Bambu SnapTap ${TAG_NAME}" \
-              --generate-notes
+            # Rolling release on tag `latest` for pushes to `main` (never loops: on.push.tags only matches v*.*.*)
+            SHORT_SHA="${GITHUB_SHA:0:7}"
+            BUILD_UTC=$(date -u +"%Y-%m-%d %H:%M UTC")
+            cat > release_notes.md <<EOF
+          Automated rolling build from \`main\` (\`${SHORT_SHA}\`) on ${BUILD_UTC}.
+
+          ### Which APK should I download?
+          - **\`arm64-v8a\`** *(Recommended)* — Modern 64-bit ARM Android phones (Xiaomi, Pixel, Samsung, OnePlus, OPPO, vivo, etc.)
+          - **\`armeabi-v7a\`** — Older / budget 32-bit ARM Android phones
+          - **\`x86_64\` / \`x86\`** — Android tablets, Chromebooks, emulators
+          - **\`universal\`** — All 4 architectures combined (fallback if unsure)
+
+          Verify checksums with \`SHA256SUMS.txt\`. Built & verified in [CI Run](${RUN_URL}).
+          EOF
+
+            if gh release view latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/latest" \
+                -f sha="$GITHUB_SHA" \
+                -F force=true >/dev/null
+              gh release edit latest \
+                --repo "$GITHUB_REPOSITORY" \
+                --title "Bambu SnapTap (Latest Build)" \
+                --notes-file release_notes.md
+              prune_stale_assets latest
+              gh release upload latest dist/* --repo "$GITHUB_REPOSITORY" --clobber
+            else
+              gh release create latest dist/* \
+                --repo "$GITHUB_REPOSITORY" \
+                --target "$GITHUB_SHA" \
+                --title "Bambu SnapTap (Latest Build)" \
+                --notes-file release_notes.md
+            fi
           fi

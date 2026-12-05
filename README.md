@@ -9,7 +9,7 @@ Snap a photo of a filament spool (bundled offline Chinese+English OCR + CIELAB `
 ## Features
 
 1. **一拍 (Full-Bleed Camera-First Filament Matching)**
-   - **HarmonyOS NEXT Visual System & Bilingual i18n**: Full-bleed edge-to-edge camera viewfinder under transparent status bar, Light (`雪域灰 #F1F3F5`) & OLED Dark (`#000000`) adaptive themes, tabular numerals (`tnum`), `32dp` bottom sheets & dialogs, `>= 40–48dp` touch targets, and **full English (`res/values/strings.xml`) + Simplified Chinese (`res/values-zh/strings.xml`) localization** driven reactively by system/per-app locale (`res/xml/locales_config.xml`, `UiText`, structured `domain/` + `nfc/` localization contracts).
+   - **Edge-to-Edge Camera UI & Bilingual i18n**: Full-bleed edge-to-edge camera viewfinder under transparent status bar, Light (`#F1F3F5`) & OLED Dark (`#000000`) adaptive themes, tabular numerals (`tnum`), `32dp` bottom sheets & dialogs, `>= 40–48dp` touch targets, and **full English (`res/values/strings.xml`) + Simplified Chinese (`res/values-zh/strings.xml`) localization** driven reactively by system/per-app locale (`res/xml/locales_config.xml`, `UiText`, structured `domain/` + `nfc/` localization contracts).
    - **Offline Chinese + English OCR**: Bundled Google ML Kit Text Recognition v2 (`com.google.mlkit:text-recognition-chinese:16.0.1`, containing both `Hani_ctc` and `Latn_ctc` models; zero network / zero GMS runtime required) running off the UI thread with **rotated `cropRect` viewport filtering** (ignoring off-screen neighboring spools) and **scene-aware Sticky OCR Pills** (instant frame-1 latching, neutral Chinese HUD labels, 90° filament-tilt persistence, automatic 2-frame conflicting-spool replacement & stale-finish decay, **smart dismissed-pill un-dismiss on scene change / fast absence without same-sticker bounce-back**, fiber-percentage suffix parsing like `PETG-CF15` / `PA-CF`, and boilerplate filtering).
    - **Crosshair CIELAB `ΔE2000` Sampling & Symmetric Ranking**: Zero-copy `YUV_420_888` `cropRect`-aligned central circular ROI sampler with specular glare & strand-groove rejection, 4-frame EMA stability feedback, `previewView.meteringPointFactory` tap-to-lock AE/AWB, optional `补光稳色` torch toggle, optional 2nd-color capture (`+ 取第二色`), **symmetric glare-only `kL`** (zero specialty-finish `ΔE` bias), **hard polymer thermal-safety gating**, **`PETG Basic` default for standard/economy PETG** (`PETG HF` for explicit `HF`/`高速`/`高流` or HF-only colors), `2.85mm` diameter guard, and automatic **sticker-surface (white paper / cardboard / overlapping OCR text) color de-weighting**.
    - **Top 3–5 Swatch Confirmation**: Visual swatches (solid, translucent checkerboard, 2–4 color split/gradient), `< 1 ms` material override chips, `trayGroupId`-aware spool capacity badges, and 1-tap same-polymer closest-color fallback for 0-dump official variants.
@@ -74,7 +74,7 @@ Every GitHub Actions run and tagged GitHub Release builds **4 lean per-ABI split
 1. Syncs & caches upstream `Bambu-Lab-RFID-Library` + `BambuStudio` color catalog by upstream commit SHA, then packs `Data48` assets.
 2. Runs Python packer tests (`6/6`) and Android JVM unit tests (`97/97`).
 3. Builds all 5 Release APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`, `universal`), verifies `< 20 MiB` on every split ABI, strict native ABI isolation, `apksigner verify`, packed RFID assets, `localeConfig`, stripped ML Kit `datatransport` telemetry, and `Bambu SnapTap` EN/ZH labels.
-4. Publishes renamed APKs (`Bambu-SnapTap-<version>-<abi>.apk`) + `SHA256SUMS.txt` as workflow artifacts, and automatically creates/updates a **GitHub Release** when pushing a `v*.*.*` tag.
+4. Publishes renamed APKs (`Bambu-SnapTap-<version>-<abi>.apk`) + `SHA256SUMS.txt` as workflow artifacts, automatically updates the rolling **`latest`** GitHub Release on every push to `main`, and publishes immutable versioned **GitHub Releases** on `v*.*.*` tags (pull requests build and verify only — never release).
 
 ### Optional Release Keystore Signing (Repository Secrets)
 
@@ -148,12 +148,12 @@ app/src/main/java/com/bambusnaptap/
   data/                       # CatalogRepository (348 variants), DumpStore (Data48 + local imports), Room v2, SettingsDataStore
   domain/                     # ColorMath (CIEDE2000), OcrNormalizer (cached regex), FilamentMatcher, UidAllocator
   vision/                     # ColorRoiSampler (cropRect YUV->Lab), OcrAnalyzer (bg Executor + bbox), SnapAnalysisPipeline
-  ui/                         # HarmonyOS NEXT Material 3 Compose screens (snap, catalog, write, inspector, ledger, settings) + i18n/ (UiText, MatchStrings, NfcStrings)
+  ui/                         # Jetpack Compose Material 3 screens (snap, catalog, write, inspector, ledger, settings) + i18n/ (UiText, MatchStrings, NfcStrings)
 app/src/main/res/
   values/strings.xml          # Default English strings (428 keys)
   values-zh/strings.xml       # Simplified Chinese strings (428 keys, 1:1 parity)
   xml/locales_config.xml      # Android 13+ native system & per-app locale declaration (en, zh)
-.github/workflows/build.yml   # Multi-ABI CI build, tests, hygiene/signing gate & v*.*.* GitHub Releases
+.github/workflows/build.yml   # Multi-ABI CI build, tests, hygiene/signing gate & auto GitHub Releases (main -> latest, v*.*.*)
 ```
 
 ---

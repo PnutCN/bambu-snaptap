@@ -125,11 +125,11 @@ object OcrNormalizer {
     // C2 defense-in-depth: never emit COLOR_NAME pills from aliases that look like filament material names
     private val MATERIAL_ALIAS_PREFIX_REGEX = Regex("(?i)^(?:pla|petg|abs|asa|tpu|pa\\d*|paht|ppa|pps|pet-cf|pc|pva|support)(?:\\s|-|/|$)")
 
-    // C4 + Invariant #4: Specialized single-char CJK regex for 红 (allows PLA红 / 颜色:红 / 深红 / 大红 / 红色, blocks 粉红/玫红/桃红/红木/红外)
+    // C4 + Invariant #4 + Android ICU safety: strictly fixed-length lookbehinds only (ZERO *, +, or {n,} in lookbehinds!)
     private val SINGLE_CJK_RED_REGEX = Regex(
-        "(?:(?<!粉|玫|桃|樱花|珊瑚)红色|(?:哑光|丝绸|亮|深|浅|纯|正|大|暗|酒|砖)红(?![木外])|(?<=[a-z0-9]\\s*)红(?![木外])|(?:^|[\\s/:：,])红(?=$|[\\s,，/]))"
+        "(?:(?<![粉玫桃])(?<!樱花|珊瑚)红色|(?:哑光|丝绸|亮|深|浅|纯|正|大|暗|酒|砖)红(?![木外])|[a-z0-9]\\s{0,2}红(?![木外])|(?:^|[\\s/:：,])红(?=$|[\\s,，/]))"
     )
-    private val GUARDED_RED_ZH_REGEX = Regex("(?<!粉|玫|桃|樱花|珊瑚)红色")
+    private val GUARDED_RED_ZH_REGEX = Regex("(?<![粉玫桃])(?<!樱花|珊瑚)红色")
 
     private val TOKEN_REGEX_CACHE = ConcurrentHashMap<String, Regex>()
     private val SINGLE_CJK_COLOR_REGEX_CACHE = ConcurrentHashMap<String, Regex>()
@@ -633,7 +633,7 @@ object OcrNormalizer {
             Regex(
                 "(?:${esc}色|" +
                     "(?:哑光|丝绸|亮|深|浅|纯|正)${esc}(?![木纸线尘岛牙橡桦])|" +
-                    "(?<=[a-z0-9]\\s*)${esc}(?=$|[\\s,，/])|" +
+                    "[a-z0-9]\\s{0,2}${esc}(?=$|[\\s,，/])|" +
                     "(?:^|[\\s/:：,])${esc}(?=$|[\\s,，/]))"
             )
         }

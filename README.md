@@ -43,8 +43,8 @@ Snap a photo of a filament spool (bundled offline Chinese+English OCR + CIELAB `
 |---|---|
 | Python packer tests (`scripts/test_sync_rfid_library.py`) | **6 / 6 PASS** |
 | Official Master Catalog (`d27781108dc0` + `2273faba1db5`) | **348 variants** (`281` writable · `67` official-only · `6` legacy) · **9,595 dumps** · **1,991 factory pairs** |
-| Android JVM unit tests (`./gradlew testDebugUnitTest`) | **88 / 88 PASS** (`nfc/` 36, `domain/` 32, `vision/` 15, `data/` 5; **0 Kotlin warnings**) |
-| Release `arm64-v8a` APK (`app-release.apk`) | **12,246,269 B (11.68 MiB / 12.25 MB)** — **7.75 MB under 20 MB gate** |
+| Android JVM unit tests (`./gradlew testDebugUnitTest`) | **89 / 89 PASS** (`nfc/` 36, `domain/` 33, `vision/` 15, `data/` 5; **0 Kotlin warnings**, incl. Android-ICU lookbehind guard) |
+| Release `arm64-v8a` APK (`app-release.apk`) | **12,246,281 B (11.68 MiB / 12.25 MB)** — **7.75 MB under 20 MB gate** (live verified on Xiaomi 14 `adb`) |
 | 12-photo real-spool benchmark on 348 variants (exact `n=10`) | **10 / 10 (100%) Hit@1** · **11 / 12 Hit@3** · **12 / 12 Polymer@1 & All Top-5** |
 | 5,939-case 348-color stress matrix & 27 3rd-party labels | **27 / 27 (100%) Exact #1** · `0` PA-CF polymer / `2.85mm` / `PLA PRO` / `丝绸白` / `Clear` hijacks · **8 / 8 WCAG-AA contrast PASS** |
 | Hygiene & signing | `arm64-v8a` only · zero barcode libs · ML Kit `datatransport` schedulers stripped · `allowBackup=false` · `apksigner` PASS |

@@ -401,4 +401,102 @@ class OcrNormalizerTest {
         t += 300L
         assertTrue("Dismissal must expire after 8s absence", "PETG" in acc.observeFrame("PETG 黑色", sampleCatalog, nowMs = t).basePolymers)
     }
+
+    @Test
+    fun androidIcuRegexGuard_noUnboundedQuantifiersInAnyLookbehind() {
+        val patterns = ArrayList<Pair<String, String>>()
+
+        // 1. Inspect every static Regex field declared on OcrNormalizer via reflection
+        for (field in OcrNormalizer::class.java.declaredFields) {
+            if (field.type == Regex::class.java) {
+                field.isAccessible = true
+                val rx = field.get(OcrNormalizer) as? Regex ?: continue
+                patterns += ("OcrNormalizer.${field.name}" to rx.pattern)
+            }
+        }
+        assertTrue("Reflection must discover OcrNormalizer static regexes", patterns.size >= 15)
+
+        // 2. Compile & inspect every singleCjkColorRegex for every 1-char CJK synonym in COLOR_FAMILIES
+        for ((family, synonyms) in OcrNormalizer.COLOR_FAMILIES) {
+            for (syn in synonyms) {
+                if (syn.length == 1 && syn[0].code > 0x7F) {
+                    val rx = OcrNormalizer.singleCjkColorRegex(syn)
+                    patterns += ("singleCjkColorRegex($family/$syn)" to rx.pattern)
+                }
+            }
+        }
+
+        // 3. Exercise matchesToken cache across ASCII, hyphenated, and CJK catalog tokens
+        for (tok in listOf("pla", "petg-cf", "jade white", "hot pink", "pa-cf", "红色", "丝绸白", "support for pla/petg")) {
+            OcrNormalizer.matchesToken("test $tok label", tok)
+        }
+        val cacheField = OcrNormalizer::class.java.getDeclaredField("TOKEN_REGEX_CACHE")
+        cacheField.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        val tokenCache = cacheField.get(OcrNormalizer) as Map<String, Regex>
+        for ((k, rx) in tokenCache) {
+            patterns += ("TOKEN_REGEX_CACHE[$k]" to rx.pattern)
+        }
+
+        // Android ART ICU rejects *, +, or unbounded {n,} inside any lookbehind (?<=...) / (?<!...)
+        val unboundedBrace = Regex("\\{\\d+,\\s*\\}")
+        for ((name, pat) in patterns) {
+            for (lb in extractLookbehindBodies(pat)) {
+                assertFalse("Android ICU forbids '*' in lookbehind ($name): $lb", containsUnescapedChar(lb, '*'))
+                assertFalse("Android ICU forbids '+' in lookbehind ($name): $lb", containsUnescapedChar(lb, '+'))
+                assertFalse("Android ICU forbids unbounded '{n,}' in lookbehind ($name): $lb", unboundedBrace.containsMatchIn(lb))
+            }
+        }
+    }
+
+    private fun extractLookbehindBodies(pattern: String): List<String> {
+        val result = ArrayList<String>()
+        var i = 0
+        while (i < pattern.length - 3) {
+            if (pattern[i] == '\\') {
+                i += 2
+                continue
+            }
+            if (pattern[i] == '(' && pattern[i + 1] == '?' && pattern[i + 2] == '<' &&
+                (pattern[i + 3] == '=' || pattern[i + 3] == '!')
+            ) {
+                var depth = 1
+                val start = i + 4
+                var j = start
+                while (j < pattern.length && depth > 0) {
+                    if (pattern[j] == '\\') {
+                        j += 2
+                        continue
+                    }
+                    if (pattern[j] == '(') depth++
+                    else if (pattern[j] == ')') depth--
+                    j++
+                }
+                if (depth == 0) {
+                    result += pattern.substring(start, j - 1)
+                }
+                i = start
+            } else {
+                i++
+            }
+        }
+        return result
+    }
+
+    private fun containsUnescapedChar(s: String, target: Char): Boolean {
+        var inCharClass = false
+        var i = 0
+        while (i < s.length) {
+            val ch = s[i]
+            if (ch == '\\') {
+                i += 2
+                continue
+            }
+            if (ch == '[') inCharClass = true
+            else if (ch == ']') inCharClass = false
+            else if (!inCharClass && ch == target) return true
+            i++
+        }
+        return false
+    }
 }

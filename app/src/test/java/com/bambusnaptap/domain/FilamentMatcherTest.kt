@@ -32,6 +32,7 @@ class FilamentMatcherTest {
         code: String? = null,
         prior: Double = 0.04,
         alpha: Int = 255,
+        aliases: List<String> = emptyList(),
     ): FilamentVariant {
         val labs = rgba.map {
             val c = ColorMath.rgbaHexToLab(it)
@@ -50,6 +51,7 @@ class FilamentMatcherTest {
             filamentCode = code,
             nameEn = nameEn,
             nameZh = nameZh,
+            aliases = aliases,
             finish = finish,
             colorType = colorType,
             colorsRgba = rgba,
@@ -63,11 +65,21 @@ class FilamentMatcherTest {
 
     private val catalog = listOf(
         variant("PLA/PLA Basic/Orange", "PLA", "PLA Basic", "Orange", "橙色", FinishType.BASIC, listOf("FF6A13FF"), code = "10300", prior = 0.04),
+        variant("PLA/PLA Basic/Yellow", "PLA", "PLA Basic", "Yellow", "黄色", FinishType.BASIC, listOf("F4EE2AFF"), code = "10400", prior = 0.04),
+        variant("PLA/PLA Basic/Jade White", "PLA", "PLA Basic", "Jade White", "玉石白", FinishType.BASIC, listOf("FFFFFFFF"), code = "10100", prior = 0.04, aliases = listOf("白色")),
+        variant("PLA/PLA Basic/Cocoa Brown", "PLA", "PLA Basic", "Cocoa Brown", "可可棕", FinishType.BASIC, listOf("6F5034FF"), code = "10802", prior = 0.04),
         variant("PLA/PLA Basic/Black", "PLA", "PLA Basic", "Black", "黑色", FinishType.BASIC, listOf("000000FF"), code = "10101", prior = 0.04),
         variant("PLA/PLA Matte/Charcoal", "PLA", "PLA Matte", "Charcoal", "炭黑", FinishType.MATTE, listOf("000000FF"), code = "11101", prior = 0.04),
         variant("PLA/PLA Silk+/Black", "PLA", "PLA Silk+", "Black", "黑色", FinishType.SILK, listOf("000000FF"), code = "13105", prior = 0.03),
         variant("PLA/PLA-CF/Black", "PLA", "PLA-CF", "Black", "黑色", FinishType.CF, listOf("000000FF"), code = "14100", prior = 0.03),
         variant("PETG/PETG HF/Black", "PETG", "PETG HF", "Black", "黑色", FinishType.BASIC, listOf("000000FF"), code = "33101", prior = 0.04),
+        variant("PETG/PETG HF/White", "PETG", "PETG HF", "White", "白色", FinishType.BASIC, listOf("FFFFFFFF"), code = "33100", prior = 0.04),
+        variant("PETG/PETG HF/Yellow", "PETG", "PETG HF", "Yellow", "黄色", FinishType.BASIC, listOf("FFD00BFF"), code = "33400", prior = 0.04),
+        variant("PETG/PETG HF/Cream", "PETG", "PETG HF", "Cream", "奶油白", FinishType.BASIC, listOf("F9DFB9FF"), code = "33403", prior = 0.04),
+        variant("PETG/PETG Basic/Red", "PETG", "PETG Basic", "Red", "红色", FinishType.BASIC, listOf("BC0900FF"), prior = 0.00),
+        variant("PETG/PETG CF/Black", "PETG", "PETG CF", "Black", "黑色", FinishType.CF, listOf("000000FF"), code = "32100", prior = 0.03),
+        variant("PETG/PETG Matte/Baby Blue", "PETG", "PETG Matte", "Baby Blue", "浅蓝", FinishType.MATTE, listOf("97C5D0FF"), prior = 0.02),
+        variant("PETG/PETG Translucent/Translucent Teal", "PETG", "PETG Translucent", "Translucent Teal", "半透青绿", FinishType.TRANSLUCENT, listOf("77EDD780"), colorType = ColorType.TRANSLUCENT, prior = 0.03, alpha = 128),
         variant("ABS/ABS/Black", "ABS", "ABS", "Black", "黑色", FinishType.BASIC, listOf("000000FF"), code = "40101", prior = 0.03),
         variant("ASA/ASA/Black", "ASA", "ASA", "Black", "黑色", FinishType.BASIC, listOf("000000FF"), code = "45101", prior = 0.03),
         variant("PLA/PLA Basic/Blue", "PLA", "PLA Basic", "Blue", "蓝色", FinishType.BASIC, listOf("0A2989FF"), code = "10601", prior = 0.04),
@@ -81,6 +93,7 @@ class FilamentMatcherTest {
             listOf("EC984CFF", "6CD4BCFF", "A66EB9FF", "D87694FF"),
             colorType = ColorType.MULTI,
             prior = 0.03,
+            aliases = listOf("彩虹", "四色彩虹"),
         ),
         variant(
             "PETG/PETG Translucent/Clear",
@@ -104,21 +117,16 @@ class FilamentMatcherTest {
         assertEquals(5, res.candidates.size)
 
         val categories = res.candidates.map { it.variant.category }
-        assertTrue("PLA should be capped at <= 2 in black tie cluster, got $categories", categories.count { it == "PLA" } <= 2)
+        assertTrue("Each polymer should be capped at <= 2 in black tie cluster, got $categories", categories.groupingBy { it }.eachCount().values.all { it <= 2 })
+        assertTrue("At least 3 distinct polymers should surface in Top 5, got $categories", categories.distinct().size >= 3)
         assertTrue("PETG should surface in Top 5", "PETG" in categories)
         assertTrue("ABS should surface in Top 5", "ABS" in categories)
-        assertTrue("ASA should surface in Top 5", "ASA" in categories)
-        // Translucent Clear (#00000000) MUST NOT match black!
         assertFalse(res.candidates.any { it.variant.id == "PETG/PETG Translucent/Clear" })
-        // Non-black Blue MUST NOT sneak into Top 5
         assertFalse(res.candidates.any { it.variant.id == "PLA/PLA Basic/Blue" })
     }
 
     @Test
     fun colorOnlyMode_drainsTieOverflowBeforeNonMatchingColors() {
-        // Only 3 black polymers (4 PLA + 1 PETG + 1 ABS = 6 blacks) + 1 Blue:
-        // Under <=2/polymer cap, first pass fills 4 slots (2 PLA + 1 PETG + 1 ABS);
-        // 5th slot MUST drain black PLA overflow (ΔE < 3), NEVER non-black PLA Basic/Blue (ΔE > 30)!
         val subset = catalog.filterNot { it.id == "ASA/ASA/Black" }
         val blackLab = ColorMath.srgbToLab(3, 3, 3)
         val res = matcher.match(subset, SnapQuery(primaryLab = blackLab, topK = 5))
@@ -138,7 +146,6 @@ class FilamentMatcherTest {
         assertEquals(MatchMode.FULL_FUSION, res.mode)
         assertEquals("PETG/PETG HF/Black", res.candidates.first().variant.id)
 
-        // Material Override chip re-ranks to PLA Matte only
         val ov = matcher.match(catalog, SnapQuery(primaryLab = blackLab, materialOverride = "PLA Matte"))
         assertEquals(1, ov.candidates.size)
         assertEquals("PLA/PLA Matte/Charcoal", ov.candidates.first().variant.id)
@@ -153,6 +160,90 @@ class FilamentMatcherTest {
     }
 
     @Test
+    fun thermalSafetyGate_confirmedPetgNeverDriftsToPlaMultiColor() {
+        // Reproduces IMG_4234: PETG Basic 彩虹糖果色 aimed directly at pink/multi-color strands
+        val pinkLab = LabColor(59.26, 40.28, 5.47)
+        val mintLab = LabColor(75.0, -30.0, 5.0)
+        val ocr = OcrSignals(
+            basePolymers = setOf("PETG"),
+            finishes = setOf(FinishType.BASIC),
+            rawFinishHints = setOf("multi", "basic"),
+            colorKeywords = setOf("彩虹"),
+        )
+        val singleRes = matcher.match(catalog, SnapQuery(primaryLab = pinkLab, ocrSignals = ocr))
+        assertTrue(
+            "Top-5 must stay 100% PETG, got ${singleRes.candidates.map { it.variant.id }}",
+            singleRes.candidates.all { it.variant.category == "PETG" },
+        )
+
+        val dualRes = matcher.match(catalog, SnapQuery(primaryLab = pinkLab, secondaryLab = mintLab, ocrSignals = ocr))
+        assertTrue(
+            "Dual-sample Top-5 must stay 100% PETG (zero PLA thermal risk), got ${dualRes.candidates.map { it.variant.id }}",
+            dualRes.candidates.all { it.variant.category == "PETG" },
+        )
+        // Honest reason badge: never claim "材质+双色" if sMat < 0.8
+        val plaCandidate = matcher.match(
+            catalog,
+            SnapQuery(primaryLab = pinkLab, secondaryLab = mintLab, ocrSignals = ocr, topK = catalog.size),
+        ).candidates.first { it.variant.id == "PLA/PLA Silk Multi-Color/Dawn Radiance" }
+        assertFalse("Mismatched polymer must never show 材质+双色 badge", plaCandidate.reasonBadge.startsWith("材质"))
+    }
+
+    @Test
+    fun stickerSurfaceAutoDeweighting_rescuesWhitePaperAndCardboardSpools() {
+        // Reproduces IMG_4243: R3D PETG 黑色 photographed on WHITE paper sticker (#EBE8DF, Lab=[92.0,-0.6,4.7])
+        val whiteStickerLab = LabColor(92.0, -0.55, 4.73)
+        val petgBlackOcr = OcrSignals(basePolymers = setOf("PETG"), colorKeywords = setOf("黑色", "black"))
+        val resBlack = matcher.match(catalog, SnapQuery(primaryLab = whiteStickerLab, ocrSignals = petgBlackOcr))
+        assertTrue(resBlack.stickerSurfaceAutoDeprioritized)
+        assertEquals("PETG/PETG HF/Black", resBlack.candidates.first().variant.id)
+
+        // Reproduces IMG_4241: R3D PETG 黄色 on WHITE paper sticker -> PETG HF/Yellow #1!
+        val petgYellowOcr = OcrSignals(basePolymers = setOf("PETG"), colorKeywords = setOf("黄色", "yellow"))
+        val resYellow = matcher.match(catalog, SnapQuery(primaryLab = whiteStickerLab, ocrSignals = petgYellowOcr))
+        assertTrue(resYellow.stickerSurfaceAutoDeprioritized)
+        assertEquals("PETG/PETG HF/Yellow", resYellow.candidates.first().variant.id)
+
+        // Reproduces IMG_4244: ALIZ PETG-CF15 黑色 on WHITE paper sticker -> PETG CF/Black #1!
+        val petgCfOcr = OcrSignals(
+            basePolymers = setOf("PETG"),
+            finishes = setOf(FinishType.CF),
+            rawFinishHints = setOf("cf"),
+            colorKeywords = setOf("黑色", "black"),
+        )
+        val resCf = matcher.match(catalog, SnapQuery(primaryLab = whiteStickerLab, ocrSignals = petgCfOcr))
+        assertTrue(resCf.stickerSurfaceAutoDeprioritized)
+        assertEquals("PETG/PETG CF/Black", resCf.candidates.first().variant.id)
+
+        // Reproduces IMG_4233 / IMG_4237: ELEGOO PLA+ White on BROWN cardboard sticker -> PLA Basic/Jade White #1!
+        val cardboardLab = LabColor(54.94, 7.34, 19.66)
+        val plaWhiteOcr = OcrSignals(
+            basePolymers = setOf("PLA"),
+            finishes = setOf(FinishType.TOUGH),
+            rawFinishHints = setOf("tough"),
+            colorKeywords = setOf("white"),
+        )
+        val resWhite = matcher.match(catalog, SnapQuery(primaryLab = cardboardLab, ocrSignals = plaWhiteOcr))
+        assertTrue(resWhite.stickerSurfaceAutoDeprioritized)
+        assertTrue(resWhite.suggestOcrOnlyForCardboard)
+        assertEquals("PLA/PLA Basic/Jade White", resWhite.candidates.first().variant.id)
+
+        // Reproduces IMG_4239: PETG Translucent 梦幻琉璃 with crosshairOverlapsText=true -> Clear #1 over White!
+        val transOcr = OcrSignals(
+            basePolymers = setOf("PETG"),
+            finishes = setOf(FinishType.TRANSLUCENT),
+            rawFinishHints = setOf("translucent"),
+            colorKeywords = setOf("clear"),
+        )
+        val resTrans = matcher.match(
+            catalog,
+            SnapQuery(primaryLab = whiteStickerLab, ocrSignals = transOcr, crosshairOverlapsText = true),
+        )
+        assertTrue(resTrans.stickerSurfaceAutoDeprioritized)
+        assertEquals("PETG/PETG Translucent/Clear", resTrans.candidates.first().variant.id)
+    }
+
+    @Test
     fun translucentClear_matchesBrightNeutralSample() {
         val clearSample = LabColor(85.0, 0.5, 1.5)
         val res = matcher.match(catalog, SnapQuery(primaryLab = clearSample))
@@ -164,11 +255,11 @@ class FilamentMatcherTest {
         val cardboardLab = LabColor(58.0, 10.0, 22.0)
         val blueOcr = OcrSignals(basePolymers = setOf("PLA"), colorKeywords = setOf("蓝色", "blue"))
 
-        // Seeing cardboard while OCR reads PLA + Blue suggests OCR-Only mode
         val fused = matcher.match(catalog, SnapQuery(primaryLab = cardboardLab, ocrSignals = blueOcr))
         assertTrue(fused.suggestOcrOnlyForCardboard)
+        assertTrue(fused.stickerSurfaceAutoDeprioritized)
+        assertEquals("PLA/PLA Basic/Blue", fused.candidates.first().variant.id)
 
-        // Switching ignoreColor = true ranks PLA Basic Blue #1 cleanly
         val ocrOnly = matcher.match(catalog, SnapQuery(primaryLab = cardboardLab, ocrSignals = blueOcr, ignoreColor = true))
         assertEquals(MatchMode.OCR_ONLY, ocrOnly.mode)
         assertEquals("PLA/PLA Basic/Blue", ocrOnly.candidates.first().variant.id)

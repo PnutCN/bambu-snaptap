@@ -218,7 +218,7 @@ fun SnapScreen(
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 ) {
                     Text(
-                        text = "先扫料盘侧贴/包装盒锁定材质文字，再对准耗材丝取色",
+                        text = "对准贴纸即识别 · 无色名时再对准料丝",
                         color = Color.White.copy(alpha = 0.9f),
                         fontSize = 12.sp,
                     )
@@ -281,7 +281,24 @@ fun SnapScreen(
                 }
             }
 
-            if (live.suggestOcrOnlyForCardboard && !live.ocrOnlyMode) {
+            if (live.stickerSurfaceAutoDeprioritized && !live.ocrOnlyMode) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF143521).copy(alpha = 0.88f))
+                        .border(1.dp, JadePrimaryDark.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "已按标签文字优先匹配",
+                        color = JadePrimaryDark,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            } else if (live.suggestOcrOnlyForCardboard && !live.ocrOnlyMode) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
@@ -305,6 +322,7 @@ fun SnapScreen(
         CrosshairOverlay(
             sample = live.liveSample,
             ocrOnlyMode = live.ocrOnlyMode,
+            stickerSurfaceAutoDeprioritized = live.stickerSurfaceAutoDeprioritized,
             modifier = Modifier
                 .align(Alignment.Center)
                 .clickable { lockCenterAeAwb() },

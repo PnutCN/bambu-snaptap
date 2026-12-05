@@ -112,10 +112,11 @@ fun CandidateSheet(
                             text = "选择匹配的拓竹色卡",
                             style = MaterialTheme.typography.titleMedium,
                         )
-                        val subtitle = when (uiState.sheetMode) {
-                            MatchMode.FULL_FUSION -> "OCR 文字 + CIELAB 色彩融合匹配"
-                            MatchMode.COLOR_ONLY -> "纯色差 ΔE2000 匹配（可点下方材质快速筛选）"
-                            MatchMode.OCR_ONLY -> "仅文字匹配模式（已忽略取色）"
+                        val subtitle = when {
+                            uiState.sheetStickerAutoDeprioritized -> "检测到贴纸表面 · 已按标签文字优先匹配"
+                            uiState.sheetMode == MatchMode.FULL_FUSION -> "OCR 文字 + CIELAB 色彩融合匹配"
+                            uiState.sheetMode == MatchMode.COLOR_ONLY -> "纯色差 ΔE2000 匹配（可点下方材质快速筛选）"
+                            else -> "仅文字匹配模式（已忽略取色）"
                         }
                         Text(
                             text = subtitle,
@@ -129,9 +130,9 @@ fun CandidateSheet(
                 }
             }
 
-            // Latched OCR pills summary
+            // Latched OCR pills summary (+ calm sticker auto-prioritized badge when active)
             val pills = uiState.frozenQuery?.ocrSignals?.pills.orEmpty()
-            if (pills.isNotEmpty()) {
+            if (pills.isNotEmpty() || uiState.sheetStickerAutoDeprioritized) {
                 Spacer(Modifier.height(6.dp))
                 Row(
                     modifier = Modifier
@@ -139,6 +140,9 @@ fun CandidateSheet(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    if (uiState.sheetStickerAutoDeprioritized) {
+                        StatusPill(text = "已按标签文字优先匹配", tone = BadgeTone.SAFE)
+                    }
                     pills.forEach { pill ->
                         StatusPill(text = pill.displayLabel, tone = BadgeTone.INFO)
                     }

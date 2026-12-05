@@ -119,4 +119,13 @@ class ColorMathTest {
         assertFalse(ColorMath.isCardboardBrown(LabColor(63.03, 53.39, 68.31))) // Vivid orange
         assertFalse(ColorMath.isCardboardBrown(LabColor(35.0, 20.0, -55.0))) // Cobalt blue
     }
+
+    @Test
+    fun isNeutralPaperWhite_detectsWhiteStickersWithoutChromaticFalsePositives() {
+        assertTrue(ColorMath.isNeutralPaperWhite(LabColor(93.28, -1.74, 4.84))) // R3D white sticker
+        assertTrue(ColorMath.isNeutralPaperWhite(LabColor(86.14, -1.23, 2.34))) // ALIZ white sticker
+        assertTrue(ColorMath.isNeutralPaperWhite(LabColor(76.15, -2.08, -0.72))) // Shadowed white sticker
+        assertFalse(ColorMath.isNeutralPaperWhite(LabColor(56.2, 7.8, 20.09))) // Brown cardboard
+        assertFalse(ColorMath.isNeutralPaperWhite(LabColor(85.0, -5.0, 65.0))) // Bright yellow filament
+    }
 }

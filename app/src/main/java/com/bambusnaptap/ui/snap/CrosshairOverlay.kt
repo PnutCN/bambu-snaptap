@@ -33,11 +33,12 @@ import com.bambusnaptap.vision.RoiSampleResult
 fun CrosshairOverlay(
     sample: RoiSampleResult?,
     ocrOnlyMode: Boolean,
+    stickerSurfaceAutoDeprioritized: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val ringColor by animateColorAsState(
         targetValue = when {
-            ocrOnlyMode -> Color.White.copy(alpha = 0.45f)
+            ocrOnlyMode || stickerSurfaceAutoDeprioritized -> Color.White.copy(alpha = 0.55f)
             sample == null -> Color.White.copy(alpha = 0.8f)
             sample.stability == ColorStability.LOCKED -> JadePrimaryDark
             sample.stability == ColorStability.GLARE_WARNING ||
@@ -103,7 +104,8 @@ fun CrosshairOverlay(
         // Micro telemetry pill directly below crosshair
         val statusText = when {
             ocrOnlyMode -> "仅用文字匹配（忽略取色）"
-            sample == null -> "对准耗材丝取色 · 扫标签自动锁定文字"
+            stickerSurfaceAutoDeprioritized -> "已按标签文字优先匹配"
+            sample == null -> "对准贴纸即识别 · 无色名时再对准料丝"
             sample.stability == ColorStability.OVEREXPOSED -> "离太近过曝，请稍拉远"
             sample.stability == ColorStability.GLARE_WARNING -> "反光偏强，微调角度或开补光灯"
             sample.stability == ColorStability.LOCKED -> "已稳色 ${sample.hexRgb}"
@@ -117,7 +119,7 @@ fun CrosshairOverlay(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (!ocrOnlyMode && sample != null) {
+            if (!ocrOnlyMode && !stickerSurfaceAutoDeprioritized && sample != null) {
                 Box(
                     modifier = Modifier
                         .size(10.dp)
@@ -126,9 +128,12 @@ fun CrosshairOverlay(
             }
             Text(
                 text = statusText,
-                color = when (sample?.stability) {
-                    ColorStability.GLARE_WARNING, ColorStability.OVEREXPOSED -> WarnAmberDark
-                    ColorStability.LOCKED -> if (!ocrOnlyMode) JadePrimaryDark else Color.White
+                color = when {
+                    ocrOnlyMode -> Color.White
+                    stickerSurfaceAutoDeprioritized -> JadePrimaryDark
+                    sample?.stability == ColorStability.GLARE_WARNING ||
+                        sample?.stability == ColorStability.OVEREXPOSED -> WarnAmberDark
+                    sample?.stability == ColorStability.LOCKED -> JadePrimaryDark
                     else -> Color.White
                 },
                 fontSize = 11.sp,

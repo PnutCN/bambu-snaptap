@@ -4,6 +4,7 @@ app/src/main/assets/rfid/
 
 # Android / Gradle
 .gradle/
+.kotlin/
 build/
 app/build/
 local.properties

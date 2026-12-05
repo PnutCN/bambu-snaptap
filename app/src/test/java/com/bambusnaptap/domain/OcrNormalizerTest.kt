@@ -69,67 +69,107 @@ class OcrNormalizerTest {
 
     @Test
     fun normalizeText_handlesFullwidthTradChineseAndOcrConfusions() {
-        val norm = OcrNormalizer.normalizeText("Ｐ１Ａ 啞光 絲綢 漸變 PE7G A8S")
+        val norm = OcrNormalizer.normalizeText("Ｐ１Ａ 啞光 絲綢 漸變 PE7G PEIG A8S")
         assertTrue(norm.contains("PLA"))
         assertTrue(norm.contains("哑光"))
         assertTrue(norm.contains("丝绸"))
         assertTrue(norm.contains("渐变"))
         assertTrue(norm.contains("PETG"))
         assertTrue(norm.contains("ABS"))
+        assertFalse(norm.contains("PEIG"))
     }
 
     @Test
     fun extractFrameTokens_wordBoundaryPreventsFalsePositives() {
-        // "recommended" must not match "red", "package" must not match "PA", "10 pcs" must not match "PC"
         val sig = OcrNormalizer.extractFrameTokens(
-            "Recommended print speed 10 pcs package standard 1.75mm",
+            "Recommended print speed 10 pcs package standard 1.75mm GFA00",
             sampleCatalog,
         )
         assertFalse(sig.basePolymers.contains("PA"))
         assertFalse(sig.basePolymers.contains("PC"))
         assertFalse(sig.colorKeywords.contains("red"))
+        // Bambu material ID GFA00 must NOT false-trigger GF (glass fiber)!
+        assertFalse(FinishType.GF in sig.finishes)
     }
 
     @Test
-    fun extractFrameTokens_parsesThirdPartyLabelsWeightsAndTemps() {
+    fun extractFrameTokens_parsesThirdPartyLabelsFiberSuffixesSplitWordsAndWeights() {
+        // ELEGOO PLA+ with colour:Yellow (no space after colon)
         val esun = OcrNormalizer.extractFrameTokens(
-            "eSUN PLA+ 1kg 190-230°C 橙色",
+            "eSUN PLA+ 1.1kg 190-230°C colour:Orange",
             sampleCatalog,
         )
         assertTrue("PLA" in esun.basePolymers)
         assertTrue("tough" in esun.rawFinishHints)
         assertEquals(1000, esun.preferredWeightG)
         assertEquals(190..230, esun.hotendTempRangeC)
-        assertTrue(esun.colorKeywords.any { it == "橙色" || it == "orange" })
+        assertTrue(esun.colorKeywords.any { it == "orange" || it == "橙色" })
 
+        // Polymaker PolyTerra
         val poly = OcrNormalizer.extractFrameTokens("Polymaker PolyTerra Charcoal 500g", sampleCatalog)
         assertTrue("PLA" in poly.basePolymers)
         assertTrue(FinishType.MATTE in poly.finishes)
         assertEquals(500, poly.preferredWeightG)
         assertTrue(poly.colorKeywords.contains("charcoal"))
+
+        // P1: ALIZ PETG-CF15 & PA6-GF30 fiber-percentage suffixes
+        val cf15 = OcrNormalizer.extractFrameTokens("PETG-CF15 黑色 重量：500G", sampleCatalog)
+        assertTrue("PETG" in cf15.basePolymers)
+        assertTrue(FinishType.CF in cf15.finishes)
+        assertEquals(500, cf15.preferredWeightG)
+        assertTrue("black" in cf15.colorKeywords)
+
+        val gf30 = OcrNormalizer.extractFrameTokens("PA6-GF30 Black", sampleCatalog)
+        assertTrue("PA" in gf30.basePolymers)
+        assertTrue(FinishType.GF in gf30.finishes)
+
+        // P1: B.BAMBOO space-split "Trans lucent" + "梦幻琉璃" + "PEIG"
+        val trans = OcrNormalizer.extractFrameTokens("PEIG\nTrans lucent\n梦幻琉璃", sampleCatalog)
+        assertTrue("PETG" in trans.basePolymers)
+        assertTrue(FinishType.TRANSLUCENT in trans.finishes)
+        assertTrue("clear" in trans.colorKeywords)
+
+        // P2: "彩虹" does NOT force FinishType.SILK; "PETG Basi" & "经济型" map to basic
+        val rainbowPetg = OcrNormalizer.extractFrameTokens("PETG Basic 彩虹糖果色", sampleCatalog)
+        assertTrue("PETG" in rainbowPetg.basePolymers)
+        assertTrue(rainbowPetg.mentionsMultiColor)
+        assertFalse("Multi-color rainbow must NOT force FinishType.SILK", FinishType.SILK in rainbowPetg.finishes)
+
+        val truncBasi = OcrNormalizer.extractFrameTokens("B.BA MBOO PETG Basi", sampleCatalog)
+        assertTrue("basic" in truncBasi.rawFinishHints)
+
+        val r3dEco = OcrNormalizer.extractFrameTokens("R3D PETG 经济型 黄色", sampleCatalog)
+        assertTrue("basic" in r3dEco.rawFinishHints)
+        assertTrue("yellow" in r3dEco.colorKeywords)
     }
 
     @Test
-    fun stickyOcrAccumulator_latchesAfterTwoHitsOrImmediatelyOnExactCodeAndSupportsDismiss() {
+    fun stickyOcrAccumulator_latchesHighPrecisionOnFrame1AndMergesPendingOnShutter() {
         val acc = StickyOcrAccumulator(latchThreshold = 2)
 
-        // Frame 1: single hit on PLA Matte should NOT lock yet
-        val s1 = acc.observeFrame("PLA Matte 炭黑", sampleCatalog)
-        assertTrue(s1.pills.isEmpty())
+        // Frame 1: High-precision tokens (PLA, Matte, 炭黑) latch immediately for instant Shutter;
+        // soft hint ("basic" via "经济型" or "tough" via "PLA+") stays pending until frame 2 or includePending=true!
+        val s1 = acc.observeFrame("PLA+ Matte 炭黑", sampleCatalog)
+        assertTrue("PLA" in s1.basePolymers)
+        assertTrue(FinishType.MATTE in s1.finishes)
+        assertTrue(s1.colorKeywords.contains("炭黑"))
+        assertFalse("Soft 'tough' hint waits for 2nd frame in live HUD", "tough" in s1.rawFinishHints)
 
-        // Frame 2: second hit latches pills
-        val s2 = acc.observeFrame("PLA Matte 炭黑", sampleCatalog)
-        assertTrue("PLA" in s2.basePolymers)
-        assertTrue(FinishType.MATTE in s2.finishes)
-        assertTrue(s2.colorKeywords.contains("炭黑"))
+        // Instant Shutter tap calls currentSignals(includePending = true) -> includes pending soft hint!
+        val shutterSignals = acc.currentSignals(includePending = true)
+        assertTrue("tough" in shutterSignals.rawFinishHints)
 
-        // Frame 3: user tilts camera to plain filament rim (empty OCR) -> pills stay latched!
+        // Frame 2: soft hint latches permanently
+        val s2 = acc.observeFrame("PLA+ Matte 炭黑", sampleCatalog)
+        assertTrue("tough" in s2.rawFinishHints)
+
+        // Frame 3: user tilts camera to plain filament rim (empty OCR) -> latched pills persist!
         val s3 = acc.observeFrame("", sampleCatalog)
         assertTrue("PLA" in s3.basePolymers)
         assertTrue(FinishType.MATTE in s3.finishes)
 
         // Dismiss a pill -> removed and stays suppressed even if seen again
-        val mattePillId = s3.pills.first { it.kind == TokenKind.FINISH }.id
+        val mattePillId = s3.pills.first { it.kind == TokenKind.FINISH && it.canonical == "matte" }.id
         val s4 = acc.dismissPill(mattePillId)
         assertFalse(FinishType.MATTE in s4.finishes)
         val s5 = acc.observeFrame("PLA Matte", sampleCatalog)

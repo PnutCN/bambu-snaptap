@@ -9,8 +9,8 @@ Snap a photo of a filament spool (bundled offline Chinese+English OCR + CIELAB `
 ## Features
 
 1. **一拍 (Camera-First Filament Matching)**
-   - **Offline Chinese + English OCR**: Bundled Google ML Kit Text Recognition v2 (`com.google.mlkit:text-recognition-chinese:16.0.1`, containing both `Hani_ctc` and `Latn_ctc` models; zero network / zero GMS runtime required) with **Sticky OCR Pills** that survive rotating the spool from the flange sticker to the wound filament.
-   - **Crosshair CIELAB `ΔE2000` Sampling**: Zero-copy `YUV_420_888` central circular ROI sampler with specular glare & strand-groove rejection, 4-frame EMA stability feedback, tap-to-lock AE/AWB, optional `补光稳色` torch toggle, optional 2nd-color capture (`+ 取第二色`) for Dual/Multi-Color Silk, and cardboard-box OCR-only auto-suggestion.
+   - **Offline Chinese + English OCR**: Bundled Google ML Kit Text Recognition v2 (`com.google.mlkit:text-recognition-chinese:16.0.1`, containing both `Hani_ctc` and `Latn_ctc` models; zero network / zero GMS runtime required) with **Sticky OCR Pills** (instant frame-1 latching for unambiguous polymers/finishes/colors, fiber-percentage suffix parsing like `PETG-CF15`, and cross-face persistence when rotating from flange sticker to wound filament).
+   - **Crosshair CIELAB `ΔE2000` Sampling & Sticker Auto-De-weighting**: Zero-copy `YUV_420_888` central circular ROI sampler with specular glare & strand-groove rejection, 4-frame EMA stability feedback, tap-to-lock AE/AWB, optional `补光稳色` torch toggle, optional 2nd-color capture (`+ 取第二色`) for Dual/Multi-Color Silk, **hard polymer thermal-safety gating** (confirmed polymer e.g. `PETG` cannot drift to `PLA`), and automatic **sticker-surface (white paper / cardboard / overlapping OCR text) color de-weighting** (`已按标签文字优先匹配`).
    - **Top 3–5 Swatch Confirmation**: Visual swatches (solid, translucent checkerboard, 2–4 color split/gradient), `< 1 ms` material override chips, and `trayGroupId`-aware spool capacity badges.
 
 2. **色卡 (Full Offline Official Catalog — Build-Time Packed)**
@@ -41,8 +41,9 @@ Snap a photo of a filament spool (bundled offline Chinese+English OCR + CIELAB `
 |---|---|
 | Python packer tests (`scripts/test_sync_rfid_library.py`) | **4 / 4 PASS** |
 | Packed RFID catalog (`d27781108dc0`) | **281 variants · 9,595 dumps · 1,991 natural pairs** |
-| Android JVM unit tests (`./gradlew testDebugUnitTest`) | **52 / 52 PASS** (`nfc/` 25, `domain/` 19, `vision/` 5, `data/` 3; 0 compiler warnings) |
-| Release `arm64-v8a` APK (`app-release.apk`) | **12,202,837 B (11.64 MiB / 12.20 MB)** — 7.8 MB under 20 MB gate |
+| Android JVM unit tests (`./gradlew testDebugUnitTest`) | **60 / 60 PASS** (`nfc/` 25, `domain/` 22, `vision/` 10, `data/` 3; 0 compiler warnings) |
+| Release `arm64-v8a` APK (`app-release.apk`) | **12,205,233 B (11.64 MiB / 12.21 MB)** — 7.8 MB under 20 MB gate |
+| 12-photo real-spool benchmark (exact catalog, `n=10`) | **10 / 10 (100%) Hit@1** (both instant 1-frame & 2-frame sticker capture; `12/12` Polymer@1) |
 | APK composition | `lib/arm64-v8a/*.so` 4.22 MiB (`useLegacyPackaging=true`), `assets/rfid/*` 2.94 MiB, `classes.dex` 2.02 MiB, `assets/mlkit*` 1.84 MiB, res/other 0.54 MiB |
 | Hygiene & signing | `arm64-v8a` only · zero barcode libs · ML Kit `datatransport` schedulers stripped · `apksigner` verified |
 

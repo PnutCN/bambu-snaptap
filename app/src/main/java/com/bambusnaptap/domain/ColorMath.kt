@@ -187,9 +187,13 @@ object ColorMath {
         return deltaE2000(sample, reference, kL = kL, kC = 1.0, kH = 1.0)
     }
 
-    /** Heuristic detecting kraft cardboard box background in crosshair ROI. */
+    /** Heuristic detecting kraft cardboard box/flange background in crosshair ROI. */
     fun isCardboardBrown(lab: LabColor): Boolean =
         lab.l in 40.0..72.0 && lab.a in 4.0..18.0 && lab.b in 12.0..32.0
+
+    /** Heuristic detecting neutral white / light-gray paper sticker background in crosshair ROI. */
+    fun isNeutralPaperWhite(lab: LabColor): Boolean =
+        lab.l >= 72.0 && hypot(lab.a, lab.b) < 10.0
 
     private fun inverseCompand(c: Double): Double =
         if (c <= 0.04045) c / 12.92 else ((c + 0.055) / 1.055).pow(2.4)

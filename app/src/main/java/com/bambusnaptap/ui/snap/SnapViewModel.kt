@@ -29,6 +29,8 @@ data class SnapUiState(
     val selectedMaterialOverride: String? = null,
     val sheetCandidates: List<MatchCandidate> = emptyList(),
     val sheetMode: MatchMode = MatchMode.COLOR_ONLY,
+    val sheetStickerAutoDeprioritized: Boolean = false,
+    val sheetStickerReason: String? = null,
     val materialOverrideChips: List<String> = emptyList(),
     val capacities: Map<String, VariantCapacity> = emptyMap(),
 )
@@ -137,6 +139,8 @@ class SnapViewModel(
                 selectedMaterialOverride = null,
                 sheetCandidates = result.candidates,
                 sheetMode = result.mode,
+                sheetStickerAutoDeprioritized = result.stickerSurfaceAutoDeprioritized,
+                sheetStickerReason = result.stickerSurfaceReason,
             )
         }
     }
@@ -151,6 +155,8 @@ class SnapViewModel(
                 frozenQuery = updated,
                 sheetCandidates = result.candidates,
                 sheetMode = result.mode,
+                sheetStickerAutoDeprioritized = result.stickerSurfaceAutoDeprioritized,
+                sheetStickerReason = result.stickerSurfaceReason,
             )
         }
     }

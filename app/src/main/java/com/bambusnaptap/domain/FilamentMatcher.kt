@@ -29,6 +29,7 @@ data class SnapQuery(
     val ignoreColor: Boolean = false,
     val materialOverride: String? = null,
     val topK: Int = 5,
+    val crosshairOverlapsText: Boolean = false,
 )
 
 data class MatchCandidate(
@@ -44,17 +45,32 @@ data class MatchResult(
     val candidates: List<MatchCandidate>,
     val mode: MatchMode,
     val suggestOcrOnlyForCardboard: Boolean,
+    val stickerSurfaceAutoDeprioritized: Boolean = false,
+    val stickerSurfaceReason: String? = null,
 )
 
 /**
  * Multi-modal Bambu filament ranker fusing CIELAB ΔE2000 + offline OCR tokens,
- * with graceful degradation to Color-Only (with polymer diversity) or OCR-Only.
+ * with strict thermal polymer safety gating, sticker-surface auto-de-weighting,
+ * and graceful degradation to Color-Only (with polymer diversity) or OCR-Only.
  */
 class FilamentMatcher {
+
+    private data class CandidateFeatures(
+        val variant: FilamentVariant,
+        val exactCodeHit: Boolean,
+        val polymerMatches: Boolean,
+        val deltaE: Double?,
+        val sColor: Double,
+        val sMat: Double,
+        val sCname: Double,
+        val prior: Double,
+    )
 
     private data class ScoredRow(
         val variant: FilamentVariant,
         val score: Double,
+        val polymerMatches: Boolean,
         val deltaE: Double?,
         val sColor: Double,
         val sMat: Double,
@@ -70,8 +86,9 @@ class FilamentMatcher {
             return MatchResult(emptyList(), MatchMode.COLOR_ONLY, false)
         }
 
-        val pool = if (!query.materialOverride.isNullOrBlank()) {
-            val ov = query.materialOverride.trim()
+        val hasMaterialOverride = !query.materialOverride.isNullOrBlank()
+        val pool = if (hasMaterialOverride) {
+            val ov = query.materialOverride!!.trim()
             variants.filter {
                 it.material.equals(ov, ignoreCase = true) ||
                     it.category.equals(ov, ignoreCase = true)
@@ -80,7 +97,8 @@ class FilamentMatcher {
             variants
         }
 
-        val hasColor = !query.ignoreColor && query.primaryLab != null
+        val primaryLab = query.primaryLab
+        val hasColor = !query.ignoreColor && primaryLab != null
         val ocr = query.ocrSignals
         val hasOcr = ocr.hasAnySignal
 
@@ -90,65 +108,137 @@ class FilamentMatcher {
             else -> MatchMode.OCR_ONLY
         }
 
-        val rows = ArrayList<ScoredRow>(pool.size)
-        var maxCnameScore = 0.0
+        val hasConfirmedPolymer = ocr.basePolymers.isNotEmpty() && !hasMaterialOverride
 
+        // Pass 1: Extract raw features & compute polymer-scoped maxCnameScore
+        val features = ArrayList<CandidateFeatures>(pool.size)
+        var maxCnameScore = 0.0
         for (v in pool) {
             val exactCodeHit = isExactCodeHit(v, ocr)
+            val polymerMatches = ocr.basePolymers.isEmpty() ||
+                ocr.basePolymers.any { it.equals(v.category, ignoreCase = true) }
             val deltaE = if (hasColor) computeVariantDeltaE(v, query) else null
             val sColor = if (deltaE != null) exp(-(deltaE / COLOR_SIGMA).pow(2)) else 0.0
             val sMat = computeMaterialScore(v, ocr)
             val sCname = computeColorNameScore(v, ocr)
-            if (sCname > maxCnameScore) maxCnameScore = sCname
-            val prior = v.prior.coerceIn(0.0, 0.04)
-
-            val rawScore = when (mode) {
-                MatchMode.FULL_FUSION -> when {
-                    exactCodeHit -> 0.95 + 0.05 * sColor
-                    ocr.hasMaterialSignal && ocr.hasColorSignal ->
-                        0.42 * sColor + 0.35 * sMat + 0.20 * sCname + prior
-                    ocr.hasMaterialSignal ->
-                        0.55 * sColor + 0.42 * sMat + prior
-                    else ->
-                        0.62 * sColor + 0.33 * sCname + prior
-                }
-                MatchMode.COLOR_ONLY -> 0.95 * sColor + prior
-                MatchMode.OCR_ONLY -> when {
-                    exactCodeHit -> 0.98 + prior * 0.5
-                    ocr.hasMaterialSignal && ocr.hasColorSignal ->
-                        0.50 * sMat + 0.46 * sCname + prior
-                    ocr.hasMaterialSignal ->
-                        0.82 * sMat + 0.14 * (prior / 0.04) + prior
-                    ocr.hasColorSignal ->
-                        0.88 * sCname + prior
-                    else -> prior
-                }
-            }.coerceIn(0.0, 1.0)
-
-            rows += ScoredRow(
+            if (polymerMatches && sCname > maxCnameScore) {
+                maxCnameScore = sCname
+            }
+            features += CandidateFeatures(
                 variant = v,
-                score = rawScore,
+                exactCodeHit = exactCodeHit,
+                polymerMatches = polymerMatches,
                 deltaE = deltaE,
                 sColor = sColor,
                 sMat = sMat,
                 sCname = sCname,
-                exactCodeHit = exactCodeHit,
+                prior = v.prior.coerceIn(0.0, 0.04),
+            )
+        }
+
+        // Detect sticker/paper surface ROI conflicting with confirmed OCR (disabled if user locked 2nd filament color)
+        val hasStrongOcrColor = ocr.hasColorSignal && maxCnameScore >= 0.85
+        val hasTranslucentOcr = ocr.mentionsTranslucentOrClear
+        var stickerAutoDeprioritized = false
+        var stickerReason: String? = null
+
+        if (mode == MatchMode.FULL_FUSION && primaryLab != null && query.secondaryLab == null && hasConfirmedPolymer) {
+            val isWhitePaperConflict = hasStrongOcrColor &&
+                ColorMath.isNeutralPaperWhite(primaryLab) &&
+                !OcrNormalizer.mentionsWhiteOrLightNeutral(ocr)
+            val isCardboardConflict = hasStrongOcrColor &&
+                ColorMath.isCardboardBrown(primaryLab) &&
+                !OcrNormalizer.mentionsBrownOrWood(ocr)
+            val isTextOverlapOnLabel = query.crosshairOverlapsText && (hasStrongOcrColor || hasTranslucentOcr)
+
+            when {
+                isWhitePaperConflict -> {
+                    stickerAutoDeprioritized = true
+                    stickerReason = "白色标签纸与文字颜色冲突，已按标签文字优先匹配"
+                }
+                isCardboardConflict -> {
+                    stickerAutoDeprioritized = true
+                    stickerReason = "纸盒/牛皮纸标签干扰，已按标签文字优先匹配"
+                }
+                isTextOverlapOnLabel -> {
+                    stickerAutoDeprioritized = true
+                    stickerReason = "准星位于标签文字区，已按标签文字优先匹配"
+                }
+            }
+        }
+
+        // Pass 2: Fuse scores with strict thermal polymer safety gate + translucent guard
+        val rows = ArrayList<ScoredRow>(features.size)
+        for (f in features) {
+            var score = when (mode) {
+                MatchMode.FULL_FUSION -> when {
+                    f.exactCodeHit -> 0.95 + 0.05 * f.sColor
+                    stickerAutoDeprioritized && hasStrongOcrColor ->
+                        0.08 * f.sColor + 0.48 * f.sMat + 0.40 * f.sCname + f.prior
+                    stickerAutoDeprioritized && hasTranslucentOcr ->
+                        0.15 * f.sColor + 0.80 * f.sMat + f.prior
+                    ocr.hasMaterialSignal && ocr.hasColorSignal ->
+                        0.42 * f.sColor + 0.35 * f.sMat + 0.20 * f.sCname + f.prior
+                    ocr.hasMaterialSignal ->
+                        0.55 * f.sColor + 0.42 * f.sMat + f.prior
+                    else ->
+                        0.62 * f.sColor + 0.33 * f.sCname + f.prior
+                }
+                MatchMode.COLOR_ONLY -> 0.95 * f.sColor + f.prior
+                MatchMode.OCR_ONLY -> when {
+                    f.exactCodeHit -> 0.98 + f.prior * 0.5
+                    ocr.hasMaterialSignal && ocr.hasColorSignal ->
+                        0.50 * f.sMat + 0.46 * f.sCname + f.prior
+                    ocr.hasMaterialSignal ->
+                        0.82 * f.sMat + 0.14 * (f.prior / 0.04) + f.prior
+                    ocr.hasColorSignal ->
+                        0.88 * f.sCname + f.prior
+                    else -> f.prior
+                }
+            }
+
+            // P2 guard: mildly penalize tinted translucent variants when OCR does not mention translucent/clear
+            // so gray-composited translucent previews don't hijack opaque pastel filaments (e.g. IMG_4236).
+            if (f.variant.finish == FinishType.TRANSLUCENT &&
+                f.variant.colorType != ColorType.CLEAR &&
+                !ocr.mentionsTranslucentOrClear
+            ) {
+                score -= UNREQUESTED_TRANSLUCENT_PENALTY
+            }
+
+            // P0 Thermal Safety Gate: confirmed polymer MUST NEVER be outranked by a mismatched polymer
+            // (prevents e.g. PETG multi-color spool drifting into PLA Silk Multi-Color 210°C profile!).
+            if (hasConfirmedPolymer && !f.polymerMatches && !f.exactCodeHit) {
+                score = min(score * POLYMER_MISMATCH_MULTIPLIER, POLYMER_MISMATCH_CAP)
+            }
+
+            rows += ScoredRow(
+                variant = f.variant,
+                score = score.coerceIn(0.0, 1.0),
+                polymerMatches = f.polymerMatches,
+                deltaE = f.deltaE,
+                sColor = f.sColor,
+                sMat = f.sMat,
+                sCname = f.sCname,
+                exactCodeHit = f.exactCodeHit,
             )
         }
 
         rows.sortWith(
-            compareByDescending<ScoredRow> { it.score }
+            compareByDescending<ScoredRow> { if (hasConfirmedPolymer) (it.polymerMatches || it.exactCodeHit) else true }
+                .thenByDescending { it.score }
                 .thenBy { it.deltaE ?: Double.MAX_VALUE }
                 .thenByDescending { it.variant.prior }
                 .thenByDescending { it.variant.dumps.size }
         )
 
-        val selected = if (mode == MatchMode.COLOR_ONLY && query.materialOverride.isNullOrBlank()) {
+        val selected = if (mode == MatchMode.COLOR_ONLY && !hasMaterialOverride) {
             applyColorOnlyPolymerDiversity(rows, query.topK)
         } else {
             rows.take(query.topK)
         }
 
+        val dualSample = primaryLab != null && query.secondaryLab != null
         val candidates = selected.map { r ->
             MatchCandidate(
                 variant = r.variant,
@@ -162,12 +252,12 @@ class FilamentMatcher {
                     sMat = r.sMat,
                     sCname = r.sCname,
                     deltaE = r.deltaE,
-                    dualSample = query.primaryLab != null && query.secondaryLab != null,
+                    dualSample = dualSample,
+                    stickerAutoDeprioritized = stickerAutoDeprioritized,
                 ),
             )
         }
 
-        val primaryLab = query.primaryLab
         val suggestCardboard = !query.ignoreColor &&
             primaryLab != null &&
             ColorMath.isCardboardBrown(primaryLab) &&
@@ -179,6 +269,8 @@ class FilamentMatcher {
             candidates = candidates,
             mode = mode,
             suggestOcrOnlyForCardboard = suggestCardboard,
+            stickerSurfaceAutoDeprioritized = stickerAutoDeprioritized,
+            stickerSurfaceReason = stickerReason,
         )
     }
 
@@ -339,12 +431,22 @@ class FilamentMatcher {
         if ("gradient" in hints && variant.colorType == ColorType.GRADIENT) return 1.0
         if (("dual" in hints || "multi" in hints) && variant.isMultiColor) return 0.96
         if ("tough+" in hints && matLower == "pla tough+") return 1.0
-        if ("tough" in hints && matLower == "pla basic") return 0.95 // eSUN PLA+ -> PLA Basic (0.95) & Tough+ (0.85)
+        if ("tough" in hints && matLower == "pla basic") return 0.95 // eSUN/ELEGOO PLA+ -> PLA Basic (0.95) & Tough+ (0.85)
         if ("tough" in hints && matLower == "pla tough+") return 0.85
         if ("tough" in hints && matLower == "pla tough") return 0.80
 
         if (variant.finish in finishes) return 1.0
         if (variant.finish == FinishType.TRANSLUCENT && "translucent" in hints) return 1.0
+
+        // When only multi/dual/gradient hint is present (no conflicting explicit finish) on a polymer without multi-color lines (e.g. PETG),
+        // keep mainstream finishes neutral-high rather than crushing them to 0.20.
+        if (finishes.isEmpty() && ocr.mentionsMultiColor) {
+            return when {
+                matLower == "petg hf" || matLower == "petg basic" || matLower == "pla basic" -> 0.85
+                matLower == "petg matte" || matLower == "pla matte" -> 0.80
+                else -> 0.65
+            }
+        }
 
         // Same polymer, conflicting explicit finish
         return 0.20
@@ -386,6 +488,7 @@ class FilamentMatcher {
         sCname: Double,
         deltaE: Double?,
         dualSample: Boolean,
+        stickerAutoDeprioritized: Boolean,
     ): String {
         val deStr = deltaE?.let { String.format(java.util.Locale.US, "ΔE %.1f", it) }
         return when {
@@ -394,9 +497,12 @@ class FilamentMatcher {
             mode == MatchMode.OCR_ONLY && sMat >= 0.8 && sCname >= 0.6 -> "仅文字 · 材质+色名"
             mode == MatchMode.OCR_ONLY && sMat >= 0.8 -> "仅文字 · 材质命中"
             mode == MatchMode.OCR_ONLY -> "仅文字匹配"
+            stickerAutoDeprioritized && sMat >= 0.8 && sCname >= 0.8 -> "标签优先 · 材质+色名"
+            stickerAutoDeprioritized && sMat >= 0.8 -> "标签优先 · 材质命中"
             mode == MatchMode.COLOR_ONLY && dualSample && deStr != null -> "双色匹配 · $deStr"
             mode == MatchMode.COLOR_ONLY && deStr != null -> "纯色差 · $deStr"
-            dualSample && deStr != null -> "材质+双色 · $deStr"
+            dualSample && sMat >= 0.8 && deStr != null -> "材质+双色 · $deStr"
+            dualSample && deStr != null -> "双色匹配 · $deStr"
             sMat >= 0.8 && sCname >= 0.8 && deStr != null -> "材质+色名 · $deStr"
             sMat >= 0.8 && deStr != null -> "材质命中 · $deStr"
             sCname >= 0.6 && deStr != null -> "色名命中 · $deStr"
@@ -409,5 +515,8 @@ class FilamentMatcher {
         private const val COLOR_SIGMA = 18.0
         private const val SINGLE_SAMPLE_MULTI_PENALTY = 4.0
         private const val DUAL_SAMPLE_SOLID_PENALTY = 18.0
+        private const val UNREQUESTED_TRANSLUCENT_PENALTY = 0.06
+        private const val POLYMER_MISMATCH_MULTIPLIER = 0.15
+        private const val POLYMER_MISMATCH_CAP = 0.18
     }
 }

@@ -61,7 +61,7 @@ class SnapAnalysisPipeline(
 
     private val closed = AtomicBoolean(false)
     private var lastLiveRankMs: Long = 0L
-    private var lastPillCount: Int = 0
+    private var lastLockedPillIds: Set<String> = emptySet()
     private var lastTextOverlapAtMs: Long = 0L
 
     private val _state = MutableStateFlow(SnapLiveState())
@@ -107,7 +107,7 @@ class SnapAnalysisPipeline(
     fun dismissOcrPill(tokenId: String) {
         val updated = synchronized(lock) {
             val next = stickyOcr.dismissPill(tokenId)
-            lastPillCount = next.pills.size // Bug #24 fix: keep pill count synced so next latch fires haptics
+            lastLockedPillIds = next.pills.mapTo(HashSet()) { it.id }
             next
         }
         _state.update { it.copy(ocrSignals = updated) }
@@ -117,7 +117,7 @@ class SnapAnalysisPipeline(
     fun resetSignals() {
         val cleared = synchronized(lock) {
             colorSampler.reset()
-            lastPillCount = 0
+            lastLockedPillIds = emptySet()
             lastTextOverlapAtMs = 0L
             stickyOcr.reset()
         }
@@ -139,8 +139,9 @@ class SnapAnalysisPipeline(
     fun snapshotQuery(materialOverride: String? = null, topK: Int = 5): SnapQuery {
         val cur = _state.value
         val nowMs = System.currentTimeMillis()
+        // APP-P1-4 Fix: Use includePending = false identically to live ranking (zero shutter surprise flips!)
         val (mergedOcr, overlapsText) = synchronized(lock) {
-            val signals = stickyOcr.currentSignals(includePending = true)
+            val signals = stickyOcr.currentSignals(includePending = false)
             val overlap = isTextOverlapActiveLocked(nowMs)
             signals to overlap
         }
@@ -205,15 +206,14 @@ class SnapAnalysisPipeline(
             } else if (frameResult.rawText.isBlank()) {
                 lastTextOverlapAtMs = 0L
             }
-            val signals = if (frameResult.rawText.isNotBlank()) {
-                stickyOcr.observeFrame(frameResult.rawText, variants)
-            } else {
-                stickyOcr.currentSignals()
-            }
-            if (signals.pills.size > lastPillCount) {
+            // APP-P0-1 Fix: Always advance accumulator with nowMs (even on blank frames so pending
+            // tokens expire & dismissed TTL ticks, while locked pills survive 90° filament rotation!).
+            val signals = stickyOcr.observeFrame(frameResult.rawText, variants, nowMs = nowMs)
+            val currentIds = signals.pills.mapTo(HashSet()) { it.id }
+            if ((currentIds - lastLockedPillIds).isNotEmpty()) {
                 newlyLatched = true
             }
-            lastPillCount = signals.pills.size
+            lastLockedPillIds = currentIds
             signals to isTextOverlapActiveLocked(nowMs)
         }
         if (closed.get() || paused) return

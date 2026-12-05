@@ -111,6 +111,13 @@ data class Data48Dump(
         return out
     }
 
+    /**
+     * Validates full Data48 payload integrity matching `sync_rfid_library.py` & `AccessBits.validateData48Payload`:
+     * exact 768 B, Block 0 BCC/SAK/ATQA, non-all-zero core blocks (0,1,2,4,5,6,9,12), and non-all-zero RSA sectors 10..15.
+     * Returns `null` when valid, or a descriptive error reason when invalid.
+     */
+    fun validatePayloadIntegrity(): String? = DumpStore.validateRawData48Integrity(rawBytes768)
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is Data48Dump) return false
@@ -192,6 +199,52 @@ class DumpStore(
         return dump
     }
 
+    /**
+     * Scans bundled dumps for [variant] in a single sequential pass over dumps.bin to check if
+     * an existing bundled dump shares the exact 16-byte Block 9 [trayUidHex] (e.g., when a user
+     * imports Side 2 of a genuine spool whose Side 1 is already in the bundled library).
+     */
+    suspend fun findBundledTrayGroupIdByTrayUid(
+        variant: FilamentVariant,
+        trayUidHex: String,
+    ): Int? = withContext(Dispatchers.IO) {
+        if (variant.dumps.isEmpty()) return@withContext null
+        val targetBytes = hexToBytes16OrNull(trayUidHex) ?: return@withContext null
+        val sortedDumps = variant.dumps
+            .filter { it.dumpIndex >= 0 }
+            .sortedBy { it.dumpIndex }
+        if (sortedDumps.isEmpty()) return@withContext null
+
+        runCatching {
+            streamOpener().use { input ->
+                val header = parseHeader(readFully(input, HEADER_SIZE))
+                var currentRecord = 0
+                val recordBuf = ByteArray(header.recordStride)
+                for (entry in sortedDumps) {
+                    if (entry.dumpIndex >= header.recordCount) continue
+                    val deltaRecords = entry.dumpIndex - currentRecord
+                    if (deltaRecords > 0) {
+                        skipFully(input, deltaRecords.toLong() * header.recordStride.toLong())
+                        currentRecord = entry.dumpIndex
+                    }
+                    readFullyInto(input, recordBuf)
+                    currentRecord += 1
+                    var matches = true
+                    for (i in 0 until BLOCK_SIZE) {
+                        if (recordBuf[TRAY_UID_DATA48_OFFSET + i] != targetBytes[i]) {
+                            matches = false
+                            break
+                        }
+                    }
+                    if (matches) {
+                        return@use entry.trayGroupId
+                    }
+                }
+                null
+            }
+        }.getOrNull()
+    }
+
     /** Verifies header fields and full payload CRC32 across all records. */
     suspend fun verifyIntegrity(): Boolean = withContext(Dispatchers.IO) {
         streamOpener().use { input ->
@@ -219,6 +272,64 @@ class DumpStore(
         const val BLOCK_SIZE = 16
         const val RECORD_STRIDE = DATA_BLOCK_COUNT * BLOCK_SIZE // 768 bytes
         const val IMPORTED_DUMP_INDEX = -1
+        private const val TRAY_UID_DATA48_OFFSET = 7 * BLOCK_SIZE // Block 9 = Data48 slot 7
+        private val REQUIRED_NON_BLANK_SLOTS = intArrayOf(0, 1, 2, 3, 4, 5, 7, 9) // MIFARE blocks 0,1,2,4,5,6,9,12
+        private const val RSA_START_BYTE = 30 * BLOCK_SIZE // Sector 10 block 0 (MIFARE block 40)
+
+        /**
+         * Validates raw 768-byte Data48 payload integrity with exact parity against
+         * `scripts/sync_rfid_library.py` and `AccessBits.validateData48Payload`:
+         * 1. Exact 768 B length
+         * 2. Valid Block 0 XOR BCC, SAK (0x08 or 0x88), and ATQA (04 00)
+         * 3. Non-all-zero required core blocks (MIFARE 0,1,2,4,5,6,9,12 -> slots 0,1,2,3,4,5,7,9)
+         * 4. Non-all-zero RSA-2048 signature region (Sectors 10..15 -> slots 30..47)
+         */
+        fun validateRawData48Integrity(rawBytes: ByteArray): String? {
+            if (rawBytes.size != RECORD_STRIDE) {
+                return "数据长度无效 (${rawBytes.size} B，期望 $RECORD_STRIDE B)"
+            }
+            val expectedBcc = (rawBytes[0].toInt() xor
+                rawBytes[1].toInt() xor
+                rawBytes[2].toInt() xor
+                rawBytes[3].toInt()).toByte()
+            if (expectedBcc != rawBytes[4]) {
+                return "Block 0 BCC 校验失败，拒绝导入损坏固件"
+            }
+            val sak = rawBytes[5].toInt() and 0xFF
+            if (sak != 0x08 && sak != 0x88) {
+                return "Block 0 SAK 无效 (0x${sak.toString(16).uppercase()})，非标准 MIFARE 1K 拓竹标签"
+            }
+            val atqa0 = rawBytes[6].toInt() and 0xFF
+            val atqa1 = rawBytes[7].toInt() and 0xFF
+            if (atqa0 != 0x04 || atqa1 != 0x00) {
+                return "Block 0 ATQA 无效，非标准 MIFARE 1K 拓竹标签"
+            }
+            for (slot in REQUIRED_NON_BLANK_SLOTS) {
+                val start = slot * BLOCK_SIZE
+                var allZero = true
+                for (i in 0 until BLOCK_SIZE) {
+                    if (rawBytes[start + i] != 0.toByte()) {
+                        allZero = false
+                        break
+                    }
+                }
+                if (allZero) {
+                    val mifareBlock = (slot / 3) * 4 + (slot % 3)
+                    return "核心数据块 Block $mifareBlock 为空，拒绝导入不完整标签"
+                }
+            }
+            var sigAllZero = true
+            for (i in RSA_START_BYTE until RECORD_STRIDE) {
+                if (rawBytes[i] != 0.toByte()) {
+                    sigAllZero = false
+                    break
+                }
+            }
+            if (sigAllZero) {
+                return "RSA-2048 签名区 (Sectors 10–15) 为空，无法通过 AMS 真伪校验"
+            }
+            return null
+        }
 
         internal fun parseHeader(headerBytes: ByteArray): DumpHeader {
             require(headerBytes.size == HEADER_SIZE) { "Header must be $HEADER_SIZE bytes" }
@@ -246,11 +357,26 @@ class DumpStore(
 
         private fun readFully(input: InputStream, size: Int): ByteArray {
             val out = ByteArray(size)
+            readFullyInto(input, out)
+            return out
+        }
+
+        private fun readFullyInto(input: InputStream, out: ByteArray) {
             var offset = 0
-            while (offset < size) {
-                val n = input.read(out, offset, size - offset)
-                if (n < 0) throw EOFException("Unexpected EOF after $offset / $size bytes")
+            while (offset < out.size) {
+                val n = input.read(out, offset, out.size - offset)
+                if (n < 0) throw EOFException("Unexpected EOF after $offset / ${out.size} bytes")
                 offset += n
+            }
+        }
+
+        private fun hexToBytes16OrNull(hex: String): ByteArray? {
+            val clean = hex.trim()
+            if (clean.length != 32) return null
+            val out = ByteArray(16)
+            for (i in 0 until 16) {
+                val b = clean.substring(i * 2, i * 2 + 2).toIntOrNull(16) ?: return null
+                out[i] = b.toByte()
             }
             return out
         }

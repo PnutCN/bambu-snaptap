@@ -38,9 +38,9 @@ fun StatusPill(
     val colors = HarmonyTheme.colors
     val (bg, fg) = when (tone) {
         BadgeTone.SAFE -> colors.confirmTint to colors.confirmText
-        BadgeTone.INFO -> colors.infoTint to colors.info
-        BadgeTone.WARN -> colors.alertTint to colors.alert
-        BadgeTone.DANGER -> colors.warningTint to colors.warning
+        BadgeTone.INFO -> colors.infoTint to colors.infoText
+        BadgeTone.WARN -> colors.alertTint to colors.alertText
+        BadgeTone.DANGER -> colors.warningTint to colors.warningText
         BadgeTone.NEUTRAL -> colors.controlFill to colors.textSecondary
     }
     Text(

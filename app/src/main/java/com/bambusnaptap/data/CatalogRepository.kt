@@ -115,7 +115,7 @@ class CatalogRepository(
         importedVariantIds: Set<String> = emptySet(),
     ): List<FilamentVariant> {
         val variants = getVariants()
-        val q = query.trim().lowercase()
+        val q = normalizeSearchText(query)
         val tokens = if (q.isEmpty()) emptyList() else q.split(WHITESPACE_REGEX).filter { it.isNotEmpty() }
 
         return variants.filter { v ->
@@ -130,18 +130,20 @@ class CatalogRepository(
             }
             if (tokens.isEmpty()) return@filter true
 
-            val haystack = buildString {
-                append(v.nameZh).append(' ')
-                append(v.nameEn).append(' ')
-                append(v.material).append(' ')
-                append(v.category).append(' ')
-                append(v.finish.displayZh).append(' ')
-                append(v.finish.displayEn).append(' ')
-                v.filamentCode?.let { append(it).append(' ') }
-                v.materialIds.forEach { append(it).append(' ') }
-                v.variantIds.forEach { append(it).append(' ') }
-                v.aliases.forEach { append(it).append(' ') }
-            }.lowercase()
+            val haystack = normalizeSearchText(
+                buildString {
+                    append(v.nameZh).append(' ')
+                    append(v.nameEn).append(' ')
+                    append(v.material).append(' ')
+                    append(v.category).append(' ')
+                    append(v.finish.displayZh).append(' ')
+                    append(v.finish.displayEn).append(' ')
+                    v.filamentCode?.let { append(it).append(' ') }
+                    v.materialIds.forEach { append(it).append(' ') }
+                    v.variantIds.forEach { append(it).append(' ') }
+                    v.aliases.forEach { append(it).append(' ') }
+                }
+            )
 
             tokens.all { haystack.contains(it) }
         }
@@ -193,5 +195,8 @@ class CatalogRepository(
         const val NOTICE_ASSET_PATH = "rfid/UPSTREAM_NOTICE.txt"
         const val LICENSE_ASSET_PATH = "rfid/LICENSE-RFID-LIBRARY-GPLv3.txt"
         private val WHITESPACE_REGEX = Regex("\\s+")
+
+        private fun normalizeSearchText(raw: String): String =
+            raw.trim().lowercase().replace('-', ' ').replace('/', ' ')
     }
 }

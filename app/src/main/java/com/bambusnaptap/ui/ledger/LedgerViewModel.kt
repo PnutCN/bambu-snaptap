@@ -130,9 +130,16 @@ class LedgerViewModel(
 
         val activeList = spoolsSnapshot.filter { it.spool.status == SpoolStatus.ACTIVE }
         val emptyList = spoolsSnapshot.filter { it.spool.status == SpoolStatus.EMPTY }
-        val activeUidCount = activeList.sumOf { swa ->
-            swa.allocations.count { it.state == AllocationState.WRITTEN || it.state == AllocationState.RESERVED }
-        }
+        // APP-P1-1 Fix: Count distinct active (WRITTEN/RESERVED) UIDs so mirrored tags are not double-counted
+        val activeUidCount = activeList
+            .flatMap { swa ->
+                swa.allocations.filter {
+                    it.state == AllocationState.WRITTEN || it.state == AllocationState.RESERVED
+                }
+            }
+            .map { it.uidHex.uppercase() }
+            .distinct()
+            .size
 
         val targetList = if (state.filter == LedgerFilter.ACTIVE) activeList else emptyList
         val q = state.searchQuery.trim().lowercase()
@@ -140,12 +147,19 @@ class LedgerViewModel(
         val matchedSpools = targetList.filter { swa ->
             if (q.isEmpty()) return@filter true
             val variant = variantsSnapshot[swa.spool.variantId]
+            val searchableAllocs = if (swa.spool.status == SpoolStatus.ACTIVE) {
+                swa.allocations.filter {
+                    it.state == AllocationState.WRITTEN || it.state == AllocationState.RESERVED
+                }
+            } else {
+                swa.allocations
+            }
             val haystack = buildString {
                 append(variant?.nameZh.orEmpty()).append(' ')
                 append(variant?.nameEn.orEmpty()).append(' ')
                 append(variant?.material.orEmpty()).append(' ')
                 append(swa.spool.note.orEmpty()).append(' ')
-                swa.allocations.forEach { append(it.uidHex).append(' ') }
+                searchableAllocs.forEach { append(it.uidHex).append(' ') }
             }.lowercase()
             q in haystack
         }

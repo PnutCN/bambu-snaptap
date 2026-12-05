@@ -106,4 +106,65 @@ object AccessBits {
     }
 
     data class Block0Validation(val valid: Boolean, val reason: String)
+
+    data class Data48Validation(val valid: Boolean, val reason: String)
+
+    /**
+     * Required non-zero core MIFARE blocks `(0, 1, 2, 4, 5, 6, 9, 12)` mapped to `Data48` slot indices
+     * `(sector * 3 + blockInSector)` -> `(0, 1, 2, 3, 4, 5, 7, 9)`.
+     * Matches `scripts/sync_rfid_library.py` `REQUIRED_NON_BLANK_BLOCKS` verbatim
+     * (optional blocks 8, 10, 13, 14 may legitimately be all-zero on authentic older spools).
+     */
+    private val REQUIRED_CORE_DATA48_SLOTS: List<Pair<Int, Int>> = listOf(
+        0 to 0,   // MIFARE Block 0  (UID/Mfr)
+        1 to 1,   // MIFARE Block 1  (Variant ID / Material ID)
+        2 to 2,   // MIFARE Block 2  (Filament Type)
+        4 to 3,   // MIFARE Block 4  (Detailed Filament Type)
+        5 to 4,   // MIFARE Block 5  (Primary RGBA / Weight / Diameter)
+        6 to 5,   // MIFARE Block 6  (Temps / Drying)
+        9 to 7,   // MIFARE Block 9  (Tray UID)
+        12 to 9,  // MIFARE Block 12 (Production Date)
+    )
+
+    private const val RSA_REGION_START_BYTE = 30 * 16 // Sectors 10..15 data blocks (slots 30..47)
+    private const val RSA_REGION_END_BYTE = 48 * 16
+
+    /**
+     * Full integrity check for a 768-byte `Data48` payload before accepting a genuine tag readback
+     * for local dump import: verifies length, Block 0 (BCC/SAK/ATQA), non-all-zero core blocks
+     * `(0, 1, 2, 4, 5, 6, 9, 12)`, and non-all-zero RSA-2048 signature sectors `10..15`.
+     */
+    fun validateData48Payload(data48: ByteArray): Data48Validation {
+        if (data48.size != WritePayload.DATA48_BYTE_SIZE) {
+            return Data48Validation(false, "Data48 length must be ${WritePayload.DATA48_BYTE_SIZE} bytes, got ${data48.size}")
+        }
+        val b0 = validateBlock0(data48.copyOfRange(0, 16))
+        if (!b0.valid) {
+            return Data48Validation(false, b0.reason)
+        }
+        for ((mifareBlock, slot) in REQUIRED_CORE_DATA48_SLOTS) {
+            val start = slot * 16
+            var anyNonZero = false
+            for (i in start until start + 16) {
+                if (data48[i] != 0.toByte()) {
+                    anyNonZero = true
+                    break
+                }
+            }
+            if (!anyNonZero) {
+                return Data48Validation(false, "Required core block $mifareBlock is all-zero")
+            }
+        }
+        var sigNonZero = false
+        for (i in RSA_REGION_START_BYTE until RSA_REGION_END_BYTE) {
+            if (data48[i] != 0.toByte()) {
+                sigNonZero = true
+                break
+            }
+        }
+        if (!sigNonZero) {
+            return Data48Validation(false, "RSA-2048 signature region (sectors 10..15) is all-zero")
+        }
+        return Data48Validation(true, "OK")
+    }
 }

@@ -44,6 +44,7 @@ class AppContainer(context: Context) {
             catalogRepository = catalogRepository,
             dao = database.spoolLedgerDao(),
             importedDumpDao = database.userImportedDumpDao(),
+            dumpStore = dumpStore,
         )
     }
 

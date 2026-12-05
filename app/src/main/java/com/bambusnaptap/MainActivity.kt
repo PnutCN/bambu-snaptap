@@ -52,9 +52,9 @@ class MainActivity : ComponentActivity() {
         hasPromptedCameraPermission = savedInstanceState?.getBoolean(KEY_PROMPTED_CAMERA, false) ?: false
         isCameraPermissionPermanentlyDenied = savedInstanceState?.getBoolean(KEY_PERM_DENIED, false) ?: false
 
-        // Bug #1 Fix: Only auto-prompt camera permission on fresh launch, not on configuration change
+        // Bug #1 Fix: Only auto-prompt camera permission on fresh launch, not on configuration change.
+        // P1 #8 Fix: Do NOT set hasPromptedCameraPermission=true before the launcher callback returns!
         if (savedInstanceState == null && !hasCameraPermission) {
-            hasPromptedCameraPermission = true
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
 
@@ -89,7 +89,6 @@ class MainActivity : ComponentActivity() {
                     hasCameraPermission = hasCameraPermission,
                     isCameraPermissionPermanentlyDenied = isCameraPermissionPermanentlyDenied,
                     onRequestCameraPermission = {
-                        hasPromptedCameraPermission = true
                         cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                     },
                     onOpenAppSettings = ::openAppSettings,

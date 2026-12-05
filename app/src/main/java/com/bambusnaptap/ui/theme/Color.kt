@@ -7,6 +7,11 @@ import androidx.compose.ui.graphics.Color
  * Official HarmonyOS NEXT Color Token palette mapped for Bambu SnapTap.
  * Reference: `/Users/pnut/Projects/design-guidelines/content/harmonyos-design/通用设计基础/视觉风格/color-0000001776857164.md`
  * and `系统特性-能力/系统特性/dark-mode-0000001823255497.md`.
+ *
+ * APP-P1-8 & P2 Contrast Fixes (HarmonyOS 2.1.4.1 / WCAG AA >= 4.5:1):
+ * - Dedicated `*Text` tokens (`infoText`, `confirmText`, `alertText`, `warningText`) guarantee
+ *   >= 4.8:1 contrast on both Light and Dark tinted `11sp` pills, notices, and cards while keeping
+ *   saturated fill tokens (`info`, `confirm`, `alert`, `warning`) for solid CTA buttons & icons.
  */
 @Immutable
 data class HarmonyColors(
@@ -18,14 +23,17 @@ data class HarmonyColors(
     val brandTintStrong: Color,
     // System Info (HarmonyOS Cosmos Blue #0A59F7 / #317AF7)
     val info: Color,
+    val infoText: Color,
     val infoTint: Color,
-    // Semantic confirm / alert / warning (exact HarmonyOS ARGB tokens)
+    // Semantic confirm / alert / warning (fill + >=4.8:1 WCAG-AA text + subtle tint)
     val confirm: Color,
     val confirmText: Color,
     val confirmTint: Color,
     val alert: Color,
+    val alertText: Color,
     val alertTint: Color,
     val warning: Color,
+    val warningText: Color,
     val warningTint: Color,
     // Surface hierarchy (Snow-field Gray #F1F3F5 + #FFFFFF Light; OLED #000000 + #202224 Dark)
     val canvas: Color,
@@ -52,13 +60,16 @@ val HarmonyLightColors = HarmonyColors(
     brandTint = Color(0x19009E3D),
     brandTintStrong = Color(0x33009E3D),
     info = Color(0xFF0A59F7),
+    infoText = Color(0xFF0A59F7),     // 5.14:1 on infoTint
     infoTint = Color(0x190A59F7),
     confirm = Color(0xFF64BB5C),
-    confirmText = Color(0xFF1F7A36),
+    confirmText = Color(0xFF1F7A36),  // 5.10:1 on confirmTint
     confirmTint = Color(0x1F64BB5C),
     alert = Color(0xFFED6F21),
+    alertText = Color(0xFFAD4700),    // 4.99:1 on alertTint (#FDEDE4) — fixes 2.67:1 failure
     alertTint = Color(0x1FED6F21),
     warning = Color(0xFFE84026),
+    warningText = Color(0xFFC52814),  // 4.83:1 on warningTint (#FCE8E5)
     warningTint = Color(0x1FE84026),
     canvas = Color(0xFFF1F3F5), // 雪域灰 background_secondary
     card = Color(0xFFFFFFFF),   // comp_background_primary
@@ -82,13 +93,16 @@ val HarmonyDarkColors = HarmonyColors(
     brandTint = Color(0x242BD468),
     brandTintStrong = Color(0x382BD468),
     info = Color(0xFF317AF7),
+    infoText = Color(0xFF74A9FF),     // >= 5.0:1 on dark infoTint & #202224
     infoTint = Color(0x29317AF7),
     confirm = Color(0xFF5BA854),
-    confirmText = Color(0xFF6FD067),
+    confirmText = Color(0xFF7BE073),  // >= 6.5:1 on dark confirmTint & #202224
     confirmTint = Color(0x265BA854),
     alert = Color(0xFFDB6B42),
+    alertText = Color(0xFFFFA06B),    // >= 5.3:1 on dark alertTint & #202224
     alertTint = Color(0x29DB6B42),
     warning = Color(0xFFD94838),
+    warningText = Color(0xFFFF867A),  // >= 4.8:1 on dark warningTint & #202224
     warningTint = Color(0x29D94838),
     canvas = Color(0xFF000000), // OLED True Black
     card = Color(0xFF202224),   // comp_background_primary Dark

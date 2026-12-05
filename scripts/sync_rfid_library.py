@@ -102,6 +102,11 @@ OFFICIAL_MATERIAL_NORMALIZED: Dict[str, str] = {
     "Support for PLA/PETG": "Support for PLA-PETG",
 }
 
+# Targeted corrections for confirmed upstream BambuStudio ZH mistranslations (C12).
+OFFICIAL_ZH_OVERRIDES: Dict[Tuple[str, str], str] = {
+    ("PETG Matte", "Cyan"): "青色",
+}
+
 # Thermal/diameter/nozzle fallback specs for 0-dump official materials that have no live dumps yet:
 # (min_hotend_c, max_hotend_c, bed_temp_c, diameter_mm, min_nozzle_mm)
 OFFICIAL_MATERIAL_SPECS: Dict[str, Tuple[int, int, int, float, float]] = {
@@ -948,6 +953,12 @@ def pack_library(
         off = folder_to_official.get(folder_key)
         is_official = (off is not None) or (not official_entries)
 
+        # C3: Authentic official BambuStudio color fallback when older dumps encoded 00000000
+        # for non-clear colors (e.g. PC/Clear Black #68686580, Support for PLA-PETG/Black #000000FF).
+        if rep_colors[0] == "00000000" and off is not None and off.colors_rgba[0] != "00000000":
+            rep_colors = off.colors_rgba
+            rep_alpha = int(rep_colors[0][6:8], 16)
+
         mat_ids_set = {d.material_id.upper() for d in items if d.material_id}
         var_ids_set = {d.variant_id.upper() for d in items if d.variant_id}
         if off is not None:
@@ -958,10 +969,11 @@ def pack_library(
         claimed_variant_ids.update(var_ids_set)
 
         i18n_entry = color_i18n.get(color_en, {})
-        name_zh = off.name_zh if (off is not None and off.name_zh) else str(i18n_entry.get("zh", color_en))
+        raw_name_zh = off.name_zh if (off is not None and off.name_zh) else str(i18n_entry.get("zh", color_en))
+        name_zh = OFFICIAL_ZH_OVERRIDES.get((mat, color_en), raw_name_zh)
+        # C2: Never inject material/fila_type names (e.g. "PLA Basic", "PLA Silk", "PETG-CF") into
+        # variant.aliases — CatalogRepository.search() normalizes punctuation in material directly.
         extra_aliases = list(MERGED_FOLDER_EXTRA_ALIASES.get(folder_key, []))
-        if off is not None and off.fila_type != mat:
-            extra_aliases.append(off.fila_type)
         aliases = _merge_aliases(color_en, name_zh, i18n_entry, extra_aliases)
 
         filament_code = off.filament_code if off is not None else readme_codes.get((mat, color_en))
@@ -1015,7 +1027,7 @@ def pack_library(
             "bedTempC": bed_t,
             "diameterMm": rep_diam,
             "minNozzleMm": rep_nozzle,
-            "prior": MATERIAL_PRIOR.get(mat, 0.01),
+            "prior": MATERIAL_PRIOR.get(mat, 0.01) if is_official else 0.0,
             "naturalPairCount": natural_pairs,
             "isOfficial": is_official,
             "closestWritableVariantId": None,
@@ -1063,7 +1075,8 @@ def pack_library(
             claimed_variant_ids.add(alt_vid)
 
         i18n_entry = color_i18n.get(off.name_en, {})
-        aliases = _merge_aliases(off.name_en, off.name_zh, i18n_entry)
+        resolved_zh = OFFICIAL_ZH_OVERRIDES.get((mat, off.name_en), off.name_zh)
+        aliases = _merge_aliases(off.name_en, resolved_zh, i18n_entry)
 
         stats.official_variants += 1
         stats.official_only_variants += 1
@@ -1075,7 +1088,7 @@ def pack_library(
             "variantIds": sorted(var_ids),
             "filamentCode": off.filament_code,
             "nameEn": off.name_en,
-            "nameZh": off.name_zh,
+            "nameZh": resolved_zh,
             "aliases": aliases,
             "finish": finish,
             "colorType": color_type,

@@ -96,4 +96,35 @@ class AccessBitsTest {
         val badAtqa = valid.copyOf().apply { this[6] = 0x02 }
         assertFalse(AccessBits.validateBlock0(badAtqa).valid)
     }
+
+    @Test
+    fun validateData48Payload_enforcesCoreBlocksAndRsaSignature_whileAllowingOptionalZeroBlocks() {
+        val base = FakeMifareTagIo.createTestPayload(uidHex = "0A8BD1F2").data48Blocks
+
+        // Zeroing optional blocks 8 (slot 6), 10 (slot 8), 13 (slot 10), 14 (slot 11) must STILL pass
+        val withZeroOptionals = base.copyOf()
+        for (optSlot in listOf(6, 8, 10, 11)) {
+            withZeroOptionals.fill(0, optSlot * 16, (optSlot + 1) * 16)
+        }
+        assertTrue(AccessBits.validateData48Payload(withZeroOptionals).valid)
+
+        // Wrong size rejected
+        assertFalse(AccessBits.validateData48Payload(ByteArray(100)).valid)
+
+        // Bad BCC rejected
+        val badBcc = base.copyOf().apply { this[4] = (this[4].toInt() xor 0xFF).toByte() }
+        assertFalse(AccessBits.validateData48Payload(badBcc).valid)
+
+        // Every required core block (1, 2, 4, 5, 6, 9, 12 -> slots 1, 2, 3, 4, 5, 7, 9) must reject all-zero
+        for (reqSlot in listOf(1, 2, 3, 4, 5, 7, 9)) {
+            val missingCore = base.copyOf().apply { fill(0, reqSlot * 16, (reqSlot + 1) * 16) }
+            assertFalse("Blank required slot $reqSlot must be rejected", AccessBits.validateData48Payload(missingCore).valid)
+        }
+
+        // All-zero RSA-2048 signature region (sectors 10..15, slots 30..47) must be rejected
+        val blankSig = base.copyOf().apply { fill(0, 30 * 16, 48 * 16) }
+        val sigRes = AccessBits.validateData48Payload(blankSig)
+        assertFalse("Blank RSA signature must be rejected", sigRes.valid)
+        assertTrue(sigRes.reason.contains("RSA"))
+    }
 }

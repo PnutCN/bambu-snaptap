@@ -109,6 +109,7 @@ class UidAllocator(
     private val catalogRepository: CatalogRepository,
     private val dao: SpoolLedgerDao,
     private val importedDumpDao: UserImportedDumpDao? = null,
+    private val dumpStore: DumpStore? = null,
 ) {
 
     fun observeImportedDumpCount(): Flow<Int> =
@@ -138,13 +139,11 @@ class UidAllocator(
     ): ImportDumpResult {
         val importDao = importedDumpDao
             ?: return ImportDumpResult.Invalid("本地导入存储未初始化")
-        if (rawData48.size != DumpStore.RECORD_STRIDE) {
-            return ImportDumpResult.Invalid("数据长度无效 (${rawData48.size} B，期望 768 B)")
+        val integrityError = DumpStore.validateRawData48Integrity(rawData48)
+        if (integrityError != null) {
+            return ImportDumpResult.Invalid(integrityError)
         }
         val dump = Data48Dump(dumpIndex = DumpStore.IMPORTED_DUMP_INDEX, rawBytes768 = rawData48.copyOf())
-        if (!dump.isBccValid) {
-            return ImportDumpResult.Invalid("Block 0 BCC 校验失败，拒绝导入损坏固件")
-        }
         val uidHex = dump.uidHex
         if (catalogRepository.findByUid(uidHex) != null) {
             return ImportDumpResult.AlreadyExists(uidHex = uidHex, source = "BUNDLED")
@@ -153,8 +152,18 @@ class UidAllocator(
             return ImportDumpResult.AlreadyExists(uidHex = uidHex, source = "IMPORTED")
         }
         val trayUidHex = dump.trayUidHex
-        // Reuse negative trayGroupId if the opposite flange of the same genuine spool was already imported!
+        // 1) Reuse trayGroupId if opposite flange was already imported locally,
+        // 2) Else check if opposite flange exists in bundled dumps for this variant (APP-P2-3),
+        // 3) Else allocate a fresh negative trayGroupId (<= -1) disjoint from bundled groups (>= 1).
+        val bundledGroupId = if (dumpStore != null) {
+            catalogRepository.getVariantById(variantId)?.let { variant ->
+                dumpStore.findBundledTrayGroupIdByTrayUid(variant, trayUidHex)
+            }
+        } else {
+            null
+        }
         val trayGroupId = importDao.findTrayGroupIdByTrayUid(trayUidHex)
+            ?: bundledGroupId
             ?: ((importDao.getMinTrayGroupId() ?: 0).coerceAtMost(0) - 1)
         val safeWeight = if (weightG > 0) weightG else DEFAULT_WEIGHT_G
 
@@ -177,9 +186,9 @@ class UidAllocator(
         )
     }
 
-    /** Startup hygiene (Bug #4c): cleans up stale unwritten RESERVED spools. */
+    /** Startup hygiene (Bug #4c + APP-P1-2): purges stale unwritten spools & orphaned side-2 RESERVED rows. */
     suspend fun purgeStaleUnwrittenReservedSpools(): Int =
-        dao.deleteStaleUnwrittenReservedSpools()
+        dao.purgeStaleReservationsAtomic()
 
     suspend fun computeCapacity(
         variant: FilamentVariant,
@@ -532,17 +541,20 @@ class UidAllocator(
         return spool to alloc
     }
 
-    /** Called after Inspector wipes a reusable CUID tag; reclaims active allocation(s) for that UID. */
+    /** Called after Inspector wipes a reusable CUID tag; reclaims active allocation(s) for that UID across all spools. */
     suspend fun reclaimWipedCuidUid(
         uidHex: String,
         nowMs: Long = System.currentTimeMillis(),
     ): Boolean {
         val norm = uidHex.trim().uppercase()
-        val active = dao.findActiveAllocationByUid(norm) ?: return false
+        val affectedSpoolIds = dao.findActiveSpoolIdsByUid(norm)
+        if (affectedSpoolIds.isEmpty()) return false
         val updated = dao.reclaimAllocationsByUid(norm, nowMs)
-        val spool = dao.getSpoolWithAllocations(active.spoolId)
-        if (spool != null && spool.allocations.none { it.state in listOf(AllocationState.RESERVED, AllocationState.WRITTEN) }) {
-            dao.markSpoolEmpty(active.spoolId, nowMs)
+        for (spoolId in affectedSpoolIds) {
+            val spool = dao.getSpoolWithAllocations(spoolId)
+            if (spool != null && spool.allocations.none { it.state in listOf(AllocationState.RESERVED, AllocationState.WRITTEN) }) {
+                dao.markSpoolEmpty(spoolId, nowMs)
+            }
         }
         return updated > 0
     }

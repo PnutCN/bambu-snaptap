@@ -17,6 +17,19 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
 
+data class PixelRect(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+) {
+    val width: Int get() = right - left
+    val height: Int get() = bottom - top
+    val isValid: Boolean get() = width > 0 && height > 0
+    val centerX: Int get() = (left + right) / 2
+    val centerY: Int get() = (top + bottom) / 2
+}
+
 data class NormalizedRect(
     val left: Float,
     val top: Float,
@@ -32,13 +45,12 @@ data class OcrFrameResult(
 /**
  * Throttled (~3-4 fps) offline bundled ML Kit Chinese + Latin Text Recognition wrapper.
  *
- * Bug #11 Fixes:
- * - Dispatches ML Kit `addOnSuccessListener` and `addOnCompleteListener` onto a dedicated
- *   background [ExecutorService] so OCR normalization & 348-variant matching NEVER block
- *   the Android UI main thread.
- * - Guards synchronous `InputImage.fromMediaImage` / `recognizer.process` setup in `try/catch`
- *   so any unexpected throw resets `inFlight = false` and returns `false` (allowing caller to
- *   close `imageProxy` with zero deadlock).
+ * - Bug #11 Fixes: Dedicated background [ExecutorService] for ML Kit callbacks & safe `try/catch`
+ *   setup guarding `inFlight` against deadlock.
+ * - APP-P0-2 Fixes: Rotates CameraX `imageProxy.cropRect` into upright ML Kit coordinates
+ *   (`0°/90°/180°/270°`), strips off-screen lines outside the visible viewport (e.g. adjacent desk
+ *   spools outside Xiaomi 14's 20:9 viewfinder), and checks crosshair overlap strictly against
+ *   the rotated viewport center.
  */
 class OcrAnalyzer(
     private val minIntervalMs: Long = 280L,
@@ -83,12 +95,22 @@ class OcrAnalyzer(
 
             lastDispatchMs.set(nowMs)
             val rotationDegrees = imageProxy.imageInfo.rotationDegrees
-            val (uprightW, uprightH) = uprightDimensions(imageProxy.width, imageProxy.height, rotationDegrees)
+            // Capture cropRect synchronously BEFORE async ML Kit processing (never read after close!)
+            val crop = imageProxy.cropRect
+            val uprightCrop = rotateCropRectToUpright(
+                cropLeft = crop.left,
+                cropTop = crop.top,
+                cropRight = crop.right,
+                cropBottom = crop.bottom,
+                bufferWidth = imageProxy.width,
+                bufferHeight = imageProxy.height,
+                rotationDegrees = rotationDegrees,
+            )
             val inputImage = InputImage.fromMediaImage(mediaImage, rotationDegrees)
             recognizer.process(inputImage)
                 .addOnSuccessListener(callbackExecutor) { visionText ->
                     if (!closed.get()) {
-                        val result = buildFrameResult(visionText, uprightW, uprightH)
+                        val result = buildFrameResult(visionText, uprightCrop)
                         onResult(result)
                     }
                 }
@@ -115,7 +137,16 @@ class OcrAnalyzer(
             return OcrFrameResult("", false)
         }
         val rotationDegrees = imageProxy.imageInfo.rotationDegrees
-        val (uprightW, uprightH) = uprightDimensions(imageProxy.width, imageProxy.height, rotationDegrees)
+        val crop = imageProxy.cropRect
+        val uprightCrop = rotateCropRectToUpright(
+            cropLeft = crop.left,
+            cropTop = crop.top,
+            cropRight = crop.right,
+            cropBottom = crop.bottom,
+            bufferWidth = imageProxy.width,
+            bufferHeight = imageProxy.height,
+            rotationDegrees = rotationDegrees,
+        )
         val inputImage = try {
             InputImage.fromMediaImage(mediaImage, rotationDegrees)
         } catch (t: Throwable) {
@@ -128,7 +159,7 @@ class OcrAnalyzer(
             }
             recognizer.process(inputImage)
                 .addOnSuccessListener(callbackExecutor) { visionText ->
-                    val result = buildFrameResult(visionText, uprightW, uprightH)
+                    val result = buildFrameResult(visionText, uprightCrop)
                     runCatching { imageProxy.close() }
                     if (cont.isActive) cont.resume(result)
                 }
@@ -150,26 +181,21 @@ class OcrAnalyzer(
 
     private fun buildFrameResult(
         visionText: Text,
-        uprightWidth: Int,
-        uprightHeight: Int,
+        uprightCrop: PixelRect,
     ): OcrFrameResult {
-        val boxes = ArrayList<NormalizedRect>()
+        val lines = ArrayList<Pair<String, PixelRect?>>()
         for (block in visionText.textBlocks) {
-            block.boundingBox?.let { r ->
-                pixelBoxToNormalized(r.left, r.top, r.right, r.bottom, uprightWidth, uprightHeight)
-                    ?.let { boxes += it }
-            }
-            for (line in block.lines) {
-                line.boundingBox?.let { r ->
-                    pixelBoxToNormalized(r.left, r.top, r.right, r.bottom, uprightWidth, uprightHeight)
-                        ?.let { boxes += it }
+            if (block.lines.isNotEmpty()) {
+                for (line in block.lines) {
+                    val box = line.boundingBox?.let { r -> PixelRect(r.left, r.top, r.right, r.bottom) }
+                    lines += line.text to box
                 }
+            } else {
+                val box = block.boundingBox?.let { r -> PixelRect(r.left, r.top, r.right, r.bottom) }
+                lines += block.text to box
             }
         }
-        return OcrFrameResult(
-            rawText = visionText.text,
-            crosshairOverlapsText = anyBoxOverlapsCrosshair(boxes),
-        )
+        return filterLinesToCrop(lines, uprightCrop)
     }
 
     companion object {
@@ -187,6 +213,110 @@ class OcrAnalyzer(
             } else {
                 bufferWidth to bufferHeight
             }
+        }
+
+        /**
+         * Transforms CameraX's sensor-space `imageProxy.cropRect` into upright ML Kit pixel coordinates
+         * matching `InputImage.fromMediaImage(mediaImage, rotationDegrees)` (`0°/90°/180°/270°` CW).
+         */
+        fun rotateCropRectToUpright(
+            cropLeft: Int,
+            cropTop: Int,
+            cropRight: Int,
+            cropBottom: Int,
+            bufferWidth: Int,
+            bufferHeight: Int,
+            rotationDegrees: Int,
+        ): PixelRect {
+            if (bufferWidth <= 0 || bufferHeight <= 0) {
+                return PixelRect(0, 0, 0, 0)
+            }
+            val rawValid = cropRight > cropLeft && cropBottom > cropTop
+            val l = if (rawValid) cropLeft.coerceIn(0, bufferWidth) else 0
+            val t = if (rawValid) cropTop.coerceIn(0, bufferHeight) else 0
+            val r = if (rawValid) cropRight.coerceIn(0, bufferWidth) else bufferWidth
+            val b = if (rawValid) cropBottom.coerceIn(0, bufferHeight) else bufferHeight
+            val cl = if (r > l) l else 0
+            val cr = if (r > l) r else bufferWidth
+            val ct = if (b > t) t else 0
+            val cb = if (b > t) b else bufferHeight
+
+            return when (((rotationDegrees % 360) + 360) % 360) {
+                90 -> PixelRect(
+                    left = bufferHeight - cb,
+                    top = cl,
+                    right = bufferHeight - ct,
+                    bottom = cr,
+                )
+                180 -> PixelRect(
+                    left = bufferWidth - cr,
+                    top = bufferHeight - cb,
+                    right = bufferWidth - cl,
+                    bottom = bufferHeight - ct,
+                )
+                270 -> PixelRect(
+                    left = ct,
+                    top = bufferWidth - cr,
+                    right = cb,
+                    bottom = bufferWidth - cl,
+                )
+                else -> PixelRect(left = cl, top = ct, right = cr, bottom = cb)
+            }
+        }
+
+        /**
+         * Filters OCR lines strictly to those whose upright bounding-box center lies inside [uprightCrop],
+         * preventing off-screen desk spools from poisoning HUD pills and aligning crosshair-overlap
+         * coordinates directly to the visible viewport center.
+         */
+        fun filterLinesToCrop(
+            lines: List<Pair<String, PixelRect?>>,
+            uprightCrop: PixelRect,
+            halfExtent: Float = DEFAULT_CROSSHAIR_HALF_EXTENT,
+        ): OcrFrameResult {
+            if (lines.isEmpty()) return OcrFrameResult(rawText = "", crosshairOverlapsText = false)
+
+            val keptText = ArrayList<String>(lines.size)
+            val keptBoxes = ArrayList<NormalizedRect>(lines.size)
+
+            for ((text, box) in lines) {
+                if (box == null) {
+                    if (text.isNotBlank()) keptText += text
+                    continue
+                }
+                if (!uprightCrop.isValid) {
+                    if (text.isNotBlank()) keptText += text
+                    continue
+                }
+                val cx = box.centerX
+                val cy = box.centerY
+                val centerInCrop = cx in uprightCrop.left..uprightCrop.right &&
+                    cy in uprightCrop.top..uprightCrop.bottom
+                if (!centerInCrop) continue
+
+                if (text.isNotBlank()) keptText += text
+                pixelBoxToCropNormalized(box, uprightCrop)?.let { keptBoxes += it }
+            }
+
+            return OcrFrameResult(
+                rawText = keptText.joinToString("\n"),
+                crosshairOverlapsText = anyBoxOverlapsCrosshair(keptBoxes, halfExtent),
+            )
+        }
+
+        fun pixelBoxToCropNormalized(
+            box: PixelRect,
+            uprightCrop: PixelRect,
+        ): NormalizedRect? {
+            if (!uprightCrop.isValid || !box.isValid) return null
+            val cropW = uprightCrop.width.toFloat()
+            val cropH = uprightCrop.height.toFloat()
+            val l = ((box.left - uprightCrop.left).toFloat() / cropW).coerceIn(0f, 1f)
+            val t = ((box.top - uprightCrop.top).toFloat() / cropH).coerceIn(0f, 1f)
+            val r = ((box.right - uprightCrop.left).toFloat() / cropW).coerceIn(0f, 1f)
+            val b = ((box.bottom - uprightCrop.top).toFloat() / cropH).coerceIn(0f, 1f)
+            if (r <= l || b <= t) return null
+            return NormalizedRect(l, t, r, b)
         }
 
         fun pixelBoxToNormalized(

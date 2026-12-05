@@ -85,6 +85,9 @@ class UidAllocatorTest {
         override suspend fun findLatestAllocationByUid(uidHex: String): TagAllocationEntity? =
             allocs.lastOrNull { it.uidHex == uidHex }
 
+        override suspend fun findActiveSpoolIdsByUid(uidHex: String): List<String> =
+            getActiveAllocations().filter { it.uidHex == uidHex }.map { it.spoolId }.distinct()
+
         override suspend fun getSpoolRecord(spoolId: String): SpoolRecordEntity? = spools[spoolId]
 
         override suspend fun countCrossSpoolConflicts(spoolId: String, uidHex: String, trayGroupId: Int): Int =
@@ -114,7 +117,7 @@ class UidAllocatorTest {
 
         override suspend fun updateAllocationState(spoolId: String, side: Int, state: String, writtenAt: Long?) {
             for (i in allocs.indices) {
-                if (allocs[i].spoolId == spoolId && allocs[i].side == side) {
+                if (allocs[i].spoolId == spoolId && allocs[i].side == side && allocs[i].state == AllocationState.RESERVED) {
                     allocs[i] = allocs[i].copy(state = state, writtenAt = writtenAt)
                 }
             }
@@ -182,6 +185,24 @@ class UidAllocatorTest {
             if (staleIds.isNotEmpty()) notifyChange()
             return staleIds.size
         }
+
+        override suspend fun deleteOrphanedReservedAllocations(): Int {
+            val before = allocs.size
+            allocs.removeAll { it.state == AllocationState.RESERVED }
+            val removed = before - allocs.size
+            if (removed > 0) notifyChange()
+            return removed
+        }
+
+        override suspend fun syncActiveSpoolTagCounts() {
+            for ((id, spool) in spools) {
+                if (spool.status == SpoolStatus.ACTIVE) {
+                    val writtenCount = allocs.count { it.spoolId == id && it.state == AllocationState.WRITTEN }
+                    spools[id] = spool.copy(tagCount = writtenCount)
+                }
+            }
+            notifyChange()
+        }
     }
 
     private class FakeUserImportedDumpDao : UserImportedDumpDao {
@@ -222,13 +243,34 @@ class UidAllocatorTest {
         }
     }
 
-    private fun buildValidData48(uidBytes: ByteArray, trayUidBytes: ByteArray, corruptBcc: Boolean = false): ByteArray {
+    private fun buildValidData48(
+        uidBytes: ByteArray,
+        trayUidBytes: ByteArray,
+        corruptBcc: Boolean = false,
+        sak: Byte = 0x08,
+        blankCoreSlot: Int = -1,
+        blankRsa: Boolean = false,
+    ): ByteArray {
         val raw = ByteArray(DumpStore.RECORD_STRIDE)
         uidBytes.copyInto(raw, 0)
         val bcc = (uidBytes[0].toInt() xor uidBytes[1].toInt() xor uidBytes[2].toInt() xor uidBytes[3].toInt()).toByte()
         raw[4] = if (corruptBcc) (bcc.toInt() xor 0xFF).toByte() else bcc
+        raw[5] = sak
+        raw[6] = 0x04
+        raw[7] = 0x00
+        // Populate required core blocks (slots 1,2,3,4,5,7,9)
+        for (slot in intArrayOf(1, 2, 3, 4, 5, 9)) {
+            raw[slot * 16] = 0x42
+        }
         // Block 9 (sector 2, block 1) lives at Data48 slot 7 (offset 7 * 16 = 112)
         trayUidBytes.copyInto(raw, 7 * 16)
+        if (blankCoreSlot >= 0) {
+            raw.fill(0, blankCoreSlot * 16, (blankCoreSlot + 1) * 16)
+        }
+        if (!blankRsa) {
+            raw[30 * 16] = 0x01
+            raw[30 * 16 + 1] = 0xAA.toByte()
+        }
         return raw
     }
 
@@ -409,10 +451,16 @@ class UidAllocatorTest {
         assertEquals(0, initialCap.importedDumps)
         assertTrue(allocator.planAndReserveSpool(officialZeroDump, 1, "8F0787") is AllocationPlan.Exhausted)
 
-        // Reject invalid length & invalid BCC
+        // Reject invalid length, invalid BCC, invalid SAK, blank core block, and blank RSA signature (APP-P1-7)
         assertTrue(allocator.importGenuineDump(ByteArray(100), officialZeroDump.id, 1000) is ImportDumpResult.Invalid)
         val badBcc = buildValidData48(byteArrayOf(0x11, 0x22, 0x33, 0x44), ByteArray(16) { 0x5A }, corruptBcc = true)
         assertTrue(allocator.importGenuineDump(badBcc, officialZeroDump.id, 1000) is ImportDumpResult.Invalid)
+        val badSak = buildValidData48(byteArrayOf(0x11, 0x22, 0x33, 0x44), ByteArray(16) { 0x5A }, sak = 0x20)
+        assertTrue(allocator.importGenuineDump(badSak, officialZeroDump.id, 1000) is ImportDumpResult.Invalid)
+        val blankBlock9 = buildValidData48(byteArrayOf(0x11, 0x22, 0x33, 0x44), ByteArray(16) { 0x5A }, blankCoreSlot = 7)
+        assertTrue(allocator.importGenuineDump(blankBlock9, officialZeroDump.id, 1000) is ImportDumpResult.Invalid)
+        val blankRsa = buildValidData48(byteArrayOf(0x11, 0x22, 0x33, 0x44), ByteArray(16) { 0x5A }, blankRsa = true)
+        assertTrue(allocator.importGenuineDump(blankRsa, officialZeroDump.id, 1000) is ImportDumpResult.Invalid)
 
         // Reject bundled UID duplicate (AA000001 belongs to richVariant)
         val bundledDup = buildValidData48(byteArrayOf(0xAA.toByte(), 0x00, 0x00, 0x01), ByteArray(16) { 0x11 })
@@ -491,5 +539,72 @@ class UidAllocatorTest {
         assertNotNull(cap)
         assertEquals(2, cap!!.activeSpoolCount)
         assertEquals(2, cap.freeDumps) // BB000002 (group 12) + CC000001 (group 13); group 10 & 11 are active
+    }
+
+    @Test
+    fun appP1_1_and_P1_2_and_P2_3_orphanSide2Cleanup_noResurrection_andMultiSpoolCuidReclaim() = runTest {
+        val dao = FakeSpoolLedgerDao()
+        val allocator = UidAllocator(buildRepo(listOf(richVariant, singleDumpVariant)), dao)
+
+        // APP-P1-2: Process death after writing Side 1 while Side 2 is still RESERVED
+        val midWrite = allocator.planAndReserveSpool(richVariant, tagCount = 2, accessMode = "878787", nowMs = 100L) as AllocationPlan.Ready
+        allocator.markTagWritten(midWrite.spoolId, side = 1, nowMs = 110L)
+        // Simulate process restart startup cleanup: orphan Side 2 RESERVED must be deleted & tagCount synced to 1!
+        val purged = allocator.purgeStaleUnwrittenReservedSpools()
+        assertEquals(1, purged)
+        val afterRestart = dao.getSpoolWithAllocations(midWrite.spoolId)!!
+        assertEquals(1, afterRestart.spool.tagCount)
+        assertEquals(1, afterRestart.allocations.size)
+        assertEquals(AllocationState.WRITTEN, afterRestart.allocations.first().state)
+
+        // APP-P1-1: Calling updateAllocationState on an already-RECLAIMED side MUST NOT resurrect it!
+        allocator.markSpoolEmptyAndReclaim(midWrite.spoolId, nowMs = 200L)
+        allocator.markTagWritten(midWrite.spoolId, side = 1, nowMs = 210L)
+        assertEquals(AllocationState.RECLAIMED, dao.getSpoolWithAllocations(midWrite.spoolId)!!.allocations.first().state)
+
+        // APP-P2-3: Multi-spool CUID wipe with forceReuse transitions ALL affected active spools to EMPTY!
+        val sp1 = allocator.planAndReserveSpool(singleDumpVariant, tagCount = 1, accessMode = "8F0787", nowMs = 300L) as AllocationPlan.Ready
+        allocator.markTagWritten(sp1.spoolId, side = 1, nowMs = 310L)
+        val sp2 = allocator.planAndReserveSpool(
+            singleDumpVariant, tagCount = 1, accessMode = "8F0787", forceReuseOldestActive = true, nowMs = 320L
+        ) as AllocationPlan.Ready
+        allocator.markTagWritten(sp2.spoolId, side = 1, nowMs = 330L)
+
+        assertTrue(allocator.reclaimWipedCuidUid("FA056BFE", nowMs = 400L))
+        assertEquals(SpoolStatus.EMPTY, dao.getSpoolRecord(sp1.spoolId)!!.status)
+        assertEquals(SpoolStatus.EMPTY, dao.getSpoolRecord(sp2.spoolId)!!.status)
+    }
+
+    @Test
+    fun appP2_3_importingSide2OfBundledSpool_reusesBundledPositiveTrayGroupId() = runTest {
+        val sharedTray = ByteArray(16) { (0x50 + it).toByte() }
+        val bundledSide1Bytes = buildValidData48(byteArrayOf(0xFA.toByte(), 0x05, 0x6B, 0xFE.toByte()), sharedTray)
+        val header = java.nio.ByteBuffer.allocate(DumpStore.HEADER_SIZE).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+            put("BSRF".toByteArray(Charsets.US_ASCII))
+            putShort(1)
+            putShort(768)
+            putInt(1)
+            putInt(0)
+            put("test1234".toByteArray(Charsets.US_ASCII))
+            putInt(0)
+            putInt(0)
+        }.array()
+        val bin = header + bundledSide1Bytes
+        val bundledVariant = singleDumpVariant.copy(
+            dumps = listOf(DumpEntry(dumpIndex = 0, uidHex = "FA056BFE", trayGroupId = 99, weightG = 1000))
+        )
+        val dao = FakeSpoolLedgerDao()
+        val importDao = FakeUserImportedDumpDao()
+        val dumpStore = DumpStore({ ByteArrayInputStream(bin) }, importDao)
+        val allocator = UidAllocator(buildRepo(listOf(bundledVariant)), dao, importDao, dumpStore)
+
+        val side2Bytes = buildValidData48(byteArrayOf(0x11, 0x22, 0x33, 0x44), sharedTray)
+        val res = allocator.importGenuineDump(side2Bytes, bundledVariant.id, 1000)
+        assertTrue(res is ImportDumpResult.Imported)
+        assertEquals("Side 2 sharing bundled Block 9 tray_uid must reuse bundled trayGroupId=99", 99, (res as ImportDumpResult.Imported).trayGroupId)
+
+        val cap = allocator.computeCapacity(bundledVariant)
+        assertEquals(1, cap.freeNaturalPairs)
+        assertEquals(1, cap.maxNewDualTagSpools)
     }
 }

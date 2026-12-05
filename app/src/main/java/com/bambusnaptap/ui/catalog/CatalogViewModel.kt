@@ -5,7 +5,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.bambusnaptap.AppContainer
 import com.bambusnaptap.data.FilamentVariant
+import com.bambusnaptap.data.db.UserImportedDumpEntity
 import com.bambusnaptap.domain.VariantCapacity
+import com.bambusnaptap.ui.snap.SnapCatalogSeed
+import com.bambusnaptap.ui.snap.SnapViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,6 +38,7 @@ data class CatalogUiState(
     val totalVariantCount: Int = 0,
     val writableVariantCount: Int = 0,
     val capacities: Map<String, VariantCapacity> = emptyMap(),
+    val sampleWeightByVariant: Map<String, Int> = emptyMap(),
 )
 
 class CatalogViewModel(
@@ -43,6 +47,9 @@ class CatalogViewModel(
 
     @Volatile
     private var allVariants: List<FilamentVariant> = emptyList()
+
+    @Volatile
+    private var latestImportedDumps: List<UserImportedDumpEntity> = emptyList()
 
     @Volatile
     private var importedVariantIds: Set<String> = emptySet()
@@ -63,7 +70,8 @@ class CatalogViewModel(
         }
 
         viewModelScope.launch(Dispatchers.IO) {
-            container.uidAllocator.observeImportedDumpCount().collectLatest {
+            container.uidAllocator.observeImportedDumps().collectLatest { imported ->
+                latestImportedDumps = imported
                 refreshCapacitiesAndImports(reapplyFilters = true)
             }
         }
@@ -85,6 +93,7 @@ class CatalogViewModel(
                 val importedIds = container.uidAllocator.getImportedVariantIds()
                 val caps = container.uidAllocator.computeCapacityMap(variants)
                 val writableCount = caps.values.count { it.isWritable }
+                val sampleWeights = SnapViewModel.computeSampleWeightFallbackMap(variants, caps, latestImportedDumps)
 
                 allVariants = variants
                 importedVariantIds = importedIds
@@ -109,6 +118,7 @@ class CatalogViewModel(
                         totalVariantCount = variants.size,
                         writableVariantCount = writableCount,
                         capacities = caps,
+                        sampleWeightByVariant = sampleWeights,
                     )
                 }
             } catch (e: CancellationException) {
@@ -131,10 +141,12 @@ class CatalogViewModel(
         importedVariantIds = importedIds
         val caps = runCatching { container.uidAllocator.computeCapacityMap(variants) }.getOrNull() ?: return
         val writableCount = caps.values.count { it.isWritable }
+        val sampleWeights = SnapViewModel.computeSampleWeightFallbackMap(variants, caps, latestImportedDumps)
         _uiState.update {
             it.copy(
                 capacities = caps,
                 writableVariantCount = writableCount,
+                sampleWeightByVariant = sampleWeights,
             )
         }
         if (reapplyFilters) {
@@ -148,34 +160,69 @@ class CatalogViewModel(
     }
 
     /**
-     * Bug #16 Fix: Navigating from Snap -> Catalog resets stale category/material/writable filters
-     * so the seeded OCR query is never silently hidden behind a previous filter selection.
+     * APP-P1-3 Fix: Structured Snap -> Catalog handoff with defensive fallback cascade
+     * `(category, finish+color) -> (category, color) -> (category, finish) -> (category, "")`
+     * so users never land on an empty Catalog screen.
      */
-    fun applySnapSeedQuery(seed: String) {
-        val clean = seed.trim()
+    fun applySnapSeed(seed: SnapCatalogSeed) {
+        if (seed.isEmpty) return
         filterJob?.cancel()
+
+        val initialCategory = if (!seed.exactCode.isNullOrBlank()) null else seed.categoryFilter
+        val combinedQuery = if (!seed.exactCode.isNullOrBlank()) {
+            seed.exactCode.trim()
+        } else {
+            listOfNotNull(seed.finishToken, seed.colorToken).joinToString(" ").trim()
+        }
+
         _uiState.update {
             it.copy(
-                query = clean,
+                query = combinedQuery,
                 filterMode = CatalogFilterMode.ALL_OFFICIAL,
-                selectedCategory = null,
+                selectedCategory = initialCategory,
                 selectedMaterial = null,
             )
         }
+
         filterJob = viewModelScope.launch(Dispatchers.IO) {
             if (allVariants.isEmpty()) return@launch
-            val allMaterials = container.catalogRepository.getMaterials(null)
-            val results = container.catalogRepository.search(
-                query = clean,
-                materialFilter = null,
-                categoryFilter = null,
-                writableOnly = false,
-                importedVariantIds = importedVariantIds,
-            )
+            val mats = container.catalogRepository.getMaterials(initialCategory)
+
+            val candidateQueries = if (!seed.exactCode.isNullOrBlank()) {
+                listOf(seed.exactCode.trim(), "")
+            } else {
+                LinkedHashSet<String>().apply {
+                    if (combinedQuery.isNotBlank()) add(combinedQuery)
+                    seed.colorToken?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    seed.finishToken?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    add("")
+                }.toList()
+            }
+
+            var resolvedQuery = ""
+            var resolvedResults: List<FilamentVariant> = emptyList()
+            for (q in candidateQueries) {
+                val hits = container.catalogRepository.search(
+                    query = q,
+                    materialFilter = null,
+                    categoryFilter = initialCategory,
+                    writableOnly = false,
+                    importedVariantIds = importedVariantIds,
+                )
+                if (hits.isNotEmpty() || q.isEmpty()) {
+                    resolvedQuery = q
+                    resolvedResults = hits
+                    break
+                }
+            }
+
             _uiState.update {
                 it.copy(
-                    materials = allMaterials,
-                    filteredVariants = results,
+                    query = resolvedQuery,
+                    selectedCategory = initialCategory,
+                    selectedMaterial = null,
+                    materials = mats,
+                    filteredVariants = resolvedResults,
                 )
             }
         }
@@ -221,7 +268,32 @@ class CatalogViewModel(
     }
 
     fun clearAllFilters() {
-        applySnapSeedQuery("")
+        filterJob?.cancel()
+        _uiState.update {
+            it.copy(
+                query = "",
+                filterMode = CatalogFilterMode.ALL_OFFICIAL,
+                selectedCategory = null,
+                selectedMaterial = null,
+            )
+        }
+        filterJob = viewModelScope.launch(Dispatchers.IO) {
+            if (allVariants.isEmpty()) return@launch
+            val mats = container.catalogRepository.getMaterials(null)
+            val results = container.catalogRepository.search(
+                query = "",
+                materialFilter = null,
+                categoryFilter = null,
+                writableOnly = false,
+                importedVariantIds = importedVariantIds,
+            )
+            _uiState.update {
+                it.copy(
+                    materials = mats,
+                    filteredVariants = results,
+                )
+            }
+        }
     }
 
     private fun applyFilters() {

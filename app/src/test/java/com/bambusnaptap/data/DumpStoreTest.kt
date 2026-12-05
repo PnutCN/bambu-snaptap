@@ -33,6 +33,8 @@ class DumpStoreTest {
         val bcc = (uidBytes[0].toInt() xor uidBytes[1].toInt() xor uidBytes[2].toInt() xor uidBytes[3].toInt()).toByte()
         rec[4] = if (corruptBcc) (bcc.toInt() xor 0xFF).toByte() else bcc
         rec[5] = 0x08
+        rec[6] = 0x04
+        rec[7] = 0x00
         for (i in 16 until rec.size) {
             rec[i] = ((i + fillSeed.toInt()) and 0xFF).toByte()
         }
@@ -165,6 +167,35 @@ class DumpStoreTest {
     }
 
     @Test
+    fun validateRawData48Integrity_enforcesBlock0CoreBlocksAndRsaSignature() {
+        val valid = buildRecord768(byteArrayOf(0x0A, 0x8B.toByte(), 0xD1.toByte(), 0xF2.toByte()), 1)
+        assertNull(DumpStore.validateRawData48Integrity(valid))
+
+        // Optional blocks 8, 10, 13, 14 (slots 6, 8, 10, 11) MAY be all-zero on authentic older tags
+        val withZeroOptionals = valid.copyOf()
+        for (slot in intArrayOf(6, 8, 10, 11)) {
+            withZeroOptionals.fill(0, slot * 16, (slot + 1) * 16)
+        }
+        assertNull(DumpStore.validateRawData48Integrity(withZeroOptionals))
+
+        // Reject invalid SAK & ATQA
+        val badSak = valid.copyOf().apply { this[5] = 0x20 }
+        assertNotNull(DumpStore.validateRawData48Integrity(badSak))
+        val badAtqa = valid.copyOf().apply { this[6] = 0x02 }
+        assertNotNull(DumpStore.validateRawData48Integrity(badAtqa))
+
+        // Reject blank required core blocks (e.g. Block 1 = slot 1, Block 9 = slot 7, Block 12 = slot 9)
+        for (slot in intArrayOf(1, 7, 9)) {
+            val blankCore = valid.copyOf().apply { fill(0, slot * 16, (slot + 1) * 16) }
+            assertNotNull("Blank core slot $slot must be rejected", DumpStore.validateRawData48Integrity(blankCore))
+        }
+
+        // Reject blank RSA signature region (Sectors 10..15 -> bytes 480..767)
+        val blankSig = valid.copyOf().apply { fill(0, 30 * 16, 768) }
+        assertNotNull(DumpStore.validateRawData48Integrity(blankSig))
+    }
+
+    @Test
     fun realGeneratedAssets_passFullIntegrityAndCatalogConsistencyIfPresent() = runTest {
         // Locate assets/rfid from either module root (app/) or repo root
         val candidates = listOf(
@@ -221,5 +252,18 @@ class DumpStoreTest {
         val lastDump = store.readDump(header.recordCount - 1)
         assertTrue(repo.findByUid(firstDump.uidHex) != null)
         assertTrue(repo.findByUid(lastDump.uidHex) != null)
+
+        // Wave 4 C2/C3/C9/C12 catalog hygiene checks
+        assertTrue("PETG-CF search must work after alias cleanup", repo.search("PETG-CF").any { it.material == "PETG CF" })
+        assertTrue("Support for PLA/PETG search must work", repo.search("Support for PLA/PETG").any { it.material == "Support for PLA-PETG" })
+        val clearBlack = repo.getVariantById("PC/PC/Clear Black")!!
+        assertTrue("PC/Clear Black must have dark Lab L* < 50, got ${clearBlack.colorsLab[0][0]}", clearBlack.colorsLab[0][0] < 50.0)
+        val supportBlack = repo.getVariantById("Support Material/Support for PLA-PETG/Black")!!
+        assertEquals(0.0, supportBlack.colorsLab[0][0], 0.01)
+        val petgMatteCyan = repo.getVariantById("PETG/PETG Matte/Cyan")!!
+        assertEquals("青色", petgMatteCyan.nameZh)
+        val legacyGreen = repo.getVariantById("PLA/PLA Basic/Green")!!
+        assertFalse(legacyGreen.isOfficial)
+        assertEquals(0.0, legacyGreen.prior, 1e-6)
     }
 }

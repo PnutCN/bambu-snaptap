@@ -76,6 +76,15 @@ interface SpoolLedgerDao {
     )
     suspend fun findLatestAllocationByUid(uidHex: String): TagAllocationEntity?
 
+    @Query(
+        """
+        SELECT DISTINCT ta.spoolId FROM tag_allocations ta
+        INNER JOIN spool_records sr ON ta.spoolId = sr.spoolId
+        WHERE ta.uidHex = :uidHex AND sr.status = 'ACTIVE' AND ta.state IN ('RESERVED', 'WRITTEN')
+        """
+    )
+    suspend fun findActiveSpoolIdsByUid(uidHex: String): List<String>
+
     @Query("SELECT * FROM spool_records WHERE spoolId = :spoolId LIMIT 1")
     suspend fun getSpoolRecord(spoolId: String): SpoolRecordEntity?
 
@@ -108,7 +117,7 @@ interface SpoolLedgerDao {
         """
         UPDATE tag_allocations
         SET state = :state, writtenAt = :writtenAt
-        WHERE spoolId = :spoolId AND side = :side
+        WHERE spoolId = :spoolId AND side = :side AND state = 'RESERVED'
         """
     )
     suspend fun updateAllocationState(
@@ -166,6 +175,34 @@ interface SpoolLedgerDao {
         """
     )
     suspend fun deleteStaleUnwrittenReservedSpools(): Int
+
+    /**
+     * Cleans any orphaned RESERVED tag allocations (e.g. process death after writing Side 1
+     * while Side 2 was still RESERVED, or mid-top-up crash — APP-P1-2).
+     */
+    @Query("DELETE FROM tag_allocations WHERE state = 'RESERVED'")
+    suspend fun deleteOrphanedReservedAllocations(): Int
+
+    /** Keeps ACTIVE spool tagCount synchronized with actual WRITTEN allocation count after orphan cleanup. */
+    @Query(
+        """
+        UPDATE spool_records
+        SET tagCount = (
+            SELECT COUNT(*) FROM tag_allocations
+            WHERE spoolId = spool_records.spoolId AND state = 'WRITTEN'
+        )
+        WHERE status = 'ACTIVE'
+        """
+    )
+    suspend fun syncActiveSpoolTagCounts()
+
+    @Transaction
+    suspend fun purgeStaleReservationsAtomic(): Int {
+        val deletedSpools = deleteStaleUnwrittenReservedSpools()
+        val deletedOrphans = deleteOrphanedReservedAllocations()
+        syncActiveSpoolTagCounts()
+        return deletedSpools + deletedOrphans
+    }
 
     /**
      * Atomically enforces cross-spool exclusivity on both uidHex and trayGroupId (unless

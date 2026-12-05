@@ -162,7 +162,7 @@ fun CatalogScreen(
                             Text(
                                 text = state.loadError ?: "加载失败",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = colors.warning,
+                                color = colors.warningText,
                             )
                             HarmonyPrimaryButton(
                                 text = "重试加载色卡库",
@@ -220,6 +220,7 @@ fun CatalogScreen(
                         CatalogVariantCard(
                             variant = variant,
                             capacity = capacity,
+                            sampleWeightOnlyG = state.sampleWeightByVariant[variant.id],
                             closestWritable = closestWritable,
                             onSelectVariant = onSelectVariant,
                         )
@@ -235,6 +236,7 @@ fun CatalogScreen(
 private fun CatalogVariantCard(
     variant: FilamentVariant,
     capacity: VariantCapacity?,
+    sampleWeightOnlyG: Int?,
     closestWritable: FilamentVariant?,
     onSelectVariant: (FilamentVariant) -> Unit,
 ) {
@@ -319,11 +321,6 @@ private fun CatalogVariantCard(
                 }
 
                 if (capacity != null) {
-                    val fallbackWeight = if (!capacity.preferredWeightAvailable && capacity.freeDumps > 0) {
-                        variant.dumps.maxOfOrNull { it.weightG }
-                    } else {
-                        null
-                    }
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -332,7 +329,7 @@ private fun CatalogVariantCard(
                             maxNewDualTagSpools = capacity.maxNewDualTagSpools,
                             maxNewSingleTagSpools = capacity.maxNewSingleTagSpools,
                             totalDumps = capacity.totalDumps,
-                            sampleWeightOnlyG = fallbackWeight,
+                            sampleWeightOnlyG = sampleWeightOnlyG,
                         )
                         if (capacity.importedDumps > 0) {
                             StatusPill(

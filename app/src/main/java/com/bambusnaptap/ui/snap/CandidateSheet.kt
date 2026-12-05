@@ -218,6 +218,7 @@ fun CandidateSheet(
                             rank = index + 1,
                             candidate = candidate,
                             capacity = capacity,
+                            sampleWeightOnlyG = uiState.sampleWeightByVariant[candidate.variant.id],
                             closestWritable = closestWritable,
                             onSelectVariant = onSelectVariant,
                         )
@@ -242,6 +243,7 @@ private fun CandidateSwatchCard(
     rank: Int,
     candidate: MatchCandidate,
     capacity: VariantCapacity?,
+    sampleWeightOnlyG: Int?,
     closestWritable: FilamentVariant?,
     onSelectVariant: (FilamentVariant) -> Unit,
 ) {
@@ -334,16 +336,11 @@ private fun CandidateSwatchCard(
                         tone = if (candidate.scorePercent >= 80) BadgeTone.SAFE else BadgeTone.INFO,
                     )
                     if (capacity != null) {
-                        val fallbackWeight = if (!capacity.preferredWeightAvailable && capacity.freeDumps > 0) {
-                            variant.dumps.maxOfOrNull { it.weightG }
-                        } else {
-                            null
-                        }
                         SpoolCapacityBadge(
                             maxNewDualTagSpools = capacity.maxNewDualTagSpools,
                             maxNewSingleTagSpools = capacity.maxNewSingleTagSpools,
                             totalDumps = capacity.totalDumps,
-                            sampleWeightOnlyG = fallbackWeight,
+                            sampleWeightOnlyG = sampleWeightOnlyG,
                         )
                     }
                 }

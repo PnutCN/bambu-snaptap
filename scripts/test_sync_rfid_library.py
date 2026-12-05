@@ -430,8 +430,14 @@ class TestSyncRfidLibrary(unittest.TestCase):
             self.assertEqual(len(by_id["PLA/PLA Lite/Dark Gray"]["dumps"]), 1)
             self.assertEqual(len(by_id["PLA/PLA Lite/Gray"]["dumps"]), 1)
 
-            # Legacy RFID-only SKU marked isOfficial=False
+            # Legacy RFID-only SKU marked isOfficial=False and prior=0.0 (C9)
             self.assertFalse(by_id["PLA/PLA Basic/Green"]["isOfficial"])
+            self.assertEqual(by_id["PLA/PLA Basic/Green"]["prior"], 0.0)
+
+            # C2: Material names must NEVER leak into variant.aliases
+            for v in cat["variants"]:
+                for al in v["aliases"]:
+                    self.assertNotIn(al.lower(), {"pla basic", "pla silk", "petg-cf", "support for pla", "support for pla/petg"})
 
             # 0-dump official PLA Silk Green maps to nearest same-polymer writable PLA variant
             silk_green = by_id["PLA/PLA Silk/Green"]

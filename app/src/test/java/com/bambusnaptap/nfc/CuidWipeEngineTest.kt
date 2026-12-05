@@ -195,4 +195,62 @@ class CuidWipeEngineTest {
         assertEquals(TagClassification.BLANK_FACTORY, blankOutcome.probe.classification)
         assertNull(blankOutcome.rawData48)
     }
+
+    @Test
+    fun appP1_9_inspectTag_rejectsRawData48WhenCoreBlockOrRsaSignatureIsBlank() {
+        val basePayload = FakeMifareTagIo.createTestPayload(uidHex = "0A8BD1F2")
+
+        // Case 1: Blank Block 9 (Tray UID, slot 7) -> rawData48 must be null
+        val blankBlock9Bytes = basePayload.data48Blocks.copyOf().apply { fill(0, 7 * 16, 8 * 16) }
+        val tagBlankCore = FakeMifareTagIo(FakeMifareTagIo.SiliconProfile.GENUINE_BAMBU_READONLY_BLOCK0)
+        tagBlankCore.preloadBambuDump(WritePayload(0, blankBlock9Bytes), AccessBitMode.BAMBU_ORIGINAL_878787, fuseBlock0 = true)
+        val coreOutcome = TagProbe.inspectTag(tagBlankCore)
+        assertEquals(TagClassification.BAMBU_ORIGINAL_878787, coreOutcome.probe.classification)
+        assertNull("Tag with blank core Block 9 must NOT be exportable as rawData48", coreOutcome.rawData48)
+
+        // Case 2: Blank RSA signature sectors 10..15 (slots 30..47) -> rawData48 must be null
+        val blankSigBytes = basePayload.data48Blocks.copyOf().apply { fill(0, 30 * 16, 48 * 16) }
+        val tagBlankSig = FakeMifareTagIo(FakeMifareTagIo.SiliconProfile.GENUINE_BAMBU_READONLY_BLOCK0)
+        tagBlankSig.preloadBambuDump(WritePayload(0, blankSigBytes), AccessBitMode.BAMBU_ORIGINAL_878787, fuseBlock0 = true)
+        val sigOutcome = TagProbe.inspectTag(tagBlankSig)
+        assertEquals(TagClassification.BAMBU_ORIGINAL_878787, sigOutcome.probe.classification)
+        assertNull("Tag with blank RSA signature sectors must NOT be exportable as rawData48", sigOutcome.rawData48)
+    }
+
+    @Test
+    fun appP2_bambuTagDecoder_skipsZeroBlock16ExtraColorsAndSanitizesMalformedDiameters() {
+        val payload = FakeMifareTagIo.createTestPayload(uidHex = "0A8BD1F2")
+        val blocks = mutableMapOf<Int, ByteArray>()
+        for (s in 0..4) {
+            for (b in 0..2) {
+                blocks[s * 4 + b] = payload.dataBlock(s, b)
+            }
+        }
+        // Block 16 claims colorCount = 3, slot 1 is valid ABGR (FF BB 47 00 -> #0047BBFF), slot 2 is empty 00000000!
+        blocks[16] = byteArrayOf(
+            0x02, 0x00, // formatId = 2
+            0x03, 0x00, // colorCount = 3
+            0xFF.toByte(), 0xBB.toByte(), 0x47, 0x00, // valid 2nd color #0047BBFF
+            0x00, 0x00, 0x00, 0x00, // empty 3rd slot -> MUST be skipped!
+            0x00, 0x00, 0x00, 0x00,
+        )
+        // Corrupt Block 5 filament diameter with IEEE-754 NaN (00 00 C0 7F LE)
+        val b5 = blocks[5]!!.copyOf()
+        b5[8] = 0x00; b5[9] = 0x00; b5[10] = 0xC0.toByte(); b5[11] = 0x7F
+        blocks[5] = b5
+
+        // Corrupt Block 8 nozzle diameter with out-of-range float (99.0f)
+        val b8 = ByteArray(16)
+        val bits99 = java.lang.Float.floatToRawIntBits(99.0f)
+        b8[12] = (bits99 and 0xFF).toByte()
+        b8[13] = ((bits99 ushr 8) and 0xFF).toByte()
+        b8[14] = ((bits99 ushr 16) and 0xFF).toByte()
+        b8[15] = ((bits99 ushr 24) and 0xFF).toByte()
+        blocks[8] = b8
+
+        val decoded = BambuTagDecoder.decode(blocks)!!
+        assertEquals("Empty 00000000 slot in Block 16 must be skipped", listOf("#FF6A13FF", "#0047BBFF"), decoded.allColorsHex)
+        assertEquals("NaN filament diameter must sanitize to 0f", 0f, decoded.filamentDiameterMm, 0.0001f)
+        assertEquals("Out-of-range nozzle diameter must sanitize to 0f", 0f, decoded.nozzleDiameterMm, 0.0001f)
+    }
 }

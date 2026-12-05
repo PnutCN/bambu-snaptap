@@ -1,6 +1,7 @@
 package com.bambusnaptap.ui.settings
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -35,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -113,7 +115,7 @@ fun SettingsScreen(
                         selected = s.cuidAccessMode == CuidAccessMode.REUSABLE_8F0787,
                         title = "8F 07 87 · 实验可复写（CUID 默认）",
                         subtitle = "保留 Key A 改写扇区尾，支持本 App 擦除复用；注意硬件禁用 Key B 鉴权，建议先实测 AMS。",
-                        accent = colors.alert,
+                        accent = colors.alertText,
                         onClick = { viewModel.setCuidAccessMode(CuidAccessMode.REUSABLE_8F0787) },
                     )
                     HarmonyHairlineDivider()
@@ -121,7 +123,7 @@ fun SettingsScreen(
                         selected = s.cuidAccessMode == CuidAccessMode.FULL_LOCK_07878F,
                         title = "07 87 8F · 逻辑全锁（不可逆）",
                         subtitle = "合规 CUID 芯片上永久锁死全部扇区与控制位，无法再次擦除复用。",
-                        accent = colors.warning,
+                        accent = colors.warningText,
                         onClick = { viewModel.setCuidAccessMode(CuidAccessMode.FULL_LOCK_07878F) },
                     )
                     HarmonyHairlineDivider()
@@ -348,12 +350,16 @@ private fun TagTypeSettingRow(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 64.dp)
-            .clickable(onClick = onClick)
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
             .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        RadioButton(selected = selected, onClick = onClick)
+        RadioButton(selected = selected, onClick = null)
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -392,12 +398,16 @@ private fun CuidModeRow(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 60.dp)
-            .clickable(onClick = onClick)
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        RadioButton(selected = selected, onClick = onClick)
+        RadioButton(selected = selected, onClick = null)
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -429,7 +439,11 @@ private fun HarmonySwitchRow(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = 58.dp)
-            .clickable { onCheckedChange(!checked) }
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -451,6 +465,6 @@ private fun HarmonySwitchRow(
                 color = colors.textSecondary,
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = null)
     }
 }

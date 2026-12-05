@@ -361,7 +361,7 @@ object TagProbe {
                 TagClassification.BAMBU_REUSABLE_8F0787,
                 TagClassification.BAMBU_LOCKED_07878F,
             ) &&
-            AccessBits.validateBlock0(capturedData48.copyOfRange(0, 16)).valid
+            AccessBits.validateData48Payload(capturedData48).valid
         ) {
             capturedData48
         } else {

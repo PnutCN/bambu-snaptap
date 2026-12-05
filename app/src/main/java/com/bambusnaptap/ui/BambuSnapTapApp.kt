@@ -10,6 +10,8 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -282,8 +285,8 @@ fun BambuSnapTapApp(
                             onOpenAppSettings = onOpenAppSettings,
                             onOpenSettings = { showSettings = true },
                             onNavigateToCatalog = { seed ->
-                                if (seed.isNotBlank()) {
-                                    catalogViewModel.applySnapSeedQuery(seed)
+                                if (!seed.isEmpty) {
+                                    catalogViewModel.applySnapSeed(seed)
                                 }
                                 currentTab = MainTab.CATALOG
                             },
@@ -349,6 +352,10 @@ fun BambuSnapTapApp(
                 showSettings = false
                 snapViewModel.resetForNextSpool()
                 currentTab = MainTab.SNAP
+            },
+            onCompletedSpoolClosed = {
+                // APP-P0-1 Fix: Clear previous spool's sticky OCR pills after completing a spool write
+                snapViewModel.resetForNextSpool()
             },
         )
     }
@@ -436,7 +443,8 @@ private fun HarmonyBottomTabBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp),
+                .height(56.dp)
+                .selectableGroup(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             MainTab.entries.forEach { tab ->
@@ -446,7 +454,11 @@ private fun HarmonyBottomTabBar(
                     modifier = Modifier
                         .weight(1f)
                         .height(56.dp)
-                        .clickable { onSelectTab(tab) },
+                        .selectable(
+                            selected = selected,
+                            role = Role.Tab,
+                            onClick = { onSelectTab(tab) },
+                        ),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
@@ -481,7 +493,7 @@ private fun NfcHardwareGuardBanner(
     when (support) {
         NfcHardwareSupport.NFC_DISABLED -> {
             val bg = if (floatingOnCamera) HarmonyDarkColors.cameraCardBg else colors.alertTint
-            val fg = if (floatingOnCamera) HarmonyDarkColors.alert else colors.alert
+            val fg = if (floatingOnCamera) HarmonyDarkColors.alertText else colors.alertText
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -512,7 +524,7 @@ private fun NfcHardwareGuardBanner(
         }
         NfcHardwareSupport.UNSUPPORTED_MIFARE_HARDWARE -> {
             val bg = if (floatingOnCamera) HarmonyDarkColors.cameraCardBg else colors.warningTint
-            val fg = if (floatingOnCamera) HarmonyDarkColors.warning else colors.warning
+            val fg = if (floatingOnCamera) HarmonyDarkColors.warningText else colors.warningText
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

@@ -52,8 +52,9 @@ data class MatchResult(
 
 /**
  * Multi-modal Bambu filament ranker fusing CIELAB ΔE2000 + offline OCR tokens,
- * with strict thermal polymer safety gating, sticker-surface auto-de-weighting,
- * and graceful degradation to Color-Only (with polymer diversity) or OCR-Only.
+ * with strict thermal polymer safety gating, diameter safety gating (1.75mm vs 2.85mm),
+ * symmetric color-distance metrics, unrequested specialty/niche/translucent guards,
+ * sticker-surface auto-de-weighting, and graceful degradation to Color-Only or OCR-Only.
  */
 class FilamentMatcher {
 
@@ -70,6 +71,7 @@ class FilamentMatcher {
 
     private data class ScoredRow(
         val variant: FilamentVariant,
+        val rawScore: Double,
         val score: Double,
         val polymerMatches: Boolean,
         val deltaE: Double?,
@@ -137,13 +139,13 @@ class FilamentMatcher {
             )
         }
 
-        // Detect sticker/paper surface ROI conflicting with confirmed OCR (disabled if user locked 2nd filament color)
-        val hasStrongOcrColor = ocr.hasColorSignal && maxCnameScore >= 0.85
+        // C3: Detect sticker/paper surface ROI conflicting with OCR even when polymer wasn't read yet!
+        val hasStrongOcrColor = ocr.hasColorSignal && maxCnameScore >= 0.65
         val hasTranslucentOcr = ocr.mentionsTranslucentOrClear
         var stickerAutoDeprioritized = false
         var stickerReason: String? = null
 
-        if (mode == MatchMode.FULL_FUSION && primaryLab != null && query.secondaryLab == null && hasConfirmedPolymer) {
+        if (mode == MatchMode.FULL_FUSION && primaryLab != null && query.secondaryLab == null) {
             val isWhitePaperConflict = hasStrongOcrColor &&
                 ColorMath.isNeutralPaperWhite(primaryLab) &&
                 !OcrNormalizer.mentionsWhiteOrLightNeutral(ocr)
@@ -168,14 +170,22 @@ class FilamentMatcher {
             }
         }
 
-        // Pass 2: Fuse scores with strict thermal polymer safety gate + translucent guard
+        val specialtyPenalty = if (hasConfirmedPolymer) {
+            UNREQUESTED_SPECIALTY_PENALTY_POLYMER
+        } else {
+            UNREQUESTED_SPECIALTY_PENALTY_NO_POLYMER
+        }
+
+        // Pass 2: Fuse scores with strict thermal/diameter safety gates + translucent & specialty guards
         val rows = ArrayList<ScoredRow>(features.size)
         for (f in features) {
-            var score = when (mode) {
+            var rawScore = when (mode) {
                 MatchMode.FULL_FUSION -> when {
                     f.exactCodeHit -> 0.95 + 0.05 * f.sColor
-                    stickerAutoDeprioritized && hasStrongOcrColor ->
+                    stickerAutoDeprioritized && hasStrongOcrColor && ocr.hasMaterialSignal ->
                         0.08 * f.sColor + 0.48 * f.sMat + 0.40 * f.sCname + f.prior
+                    stickerAutoDeprioritized && hasStrongOcrColor ->
+                        0.10 * f.sColor + 0.85 * f.sCname + f.prior
                     stickerAutoDeprioritized && hasTranslucentOcr ->
                         0.15 * f.sColor + 0.80 * f.sMat + f.prior
                     ocr.hasMaterialSignal && ocr.hasColorSignal ->
@@ -198,31 +208,41 @@ class FilamentMatcher {
                 }
             }
 
-            // P2 guard: mildly penalize tinted translucent variants when OCR does not mention translucent/clear
-            // so gray-composited translucent previews don't hijack opaque pastel filaments (e.g. IMG_4236).
-            if (f.variant.finish == FinishType.TRANSLUCENT &&
-                f.variant.colorType != ColorType.CLEAR &&
+            // C3: Penalize BOTH TRANSLUCENT and CLEAR (incl. PC/Transparent) unless OCR asks for translucent/clear
+            if (!f.exactCodeHit && !hasMaterialOverride &&
+                (f.variant.finish == FinishType.TRANSLUCENT ||
+                    f.variant.colorType == ColorType.CLEAR ||
+                    f.variant.colorType == ColorType.TRANSLUCENT) &&
                 !ocr.mentionsTranslucentOrClear
             ) {
-                score -= UNREQUESTED_TRANSLUCENT_PENALTY
+                rawScore -= UNREQUESTED_TRANSLUCENT_PENALTY
             }
 
-            // Mild tie-break (+0.015) favoring directly writable variants (bundled or user-imported)
-            // when a writable and 0-dump official variant tie closely, while still surfacing exact
-            // 0-dump official matches transparently with closestWritableVariantId fallback.
+            // C3/C9/C12 + Invariant #2: Unrequested specialty / niche / discontinued line guard
+            if (!f.exactCodeHit && !hasMaterialOverride && isSpecialtyOrNicheUnrequested(f.variant, ocr, query)) {
+                rawScore -= specialtyPenalty
+            }
+
+            // C7: Diameter safety guard — 2.85mm filaments (TPU 75A 2.85mm) are incompatible with 1.75mm Bambu printers!
+            if (f.variant.diameterMm > 2.0 && !ocr.mentions285mm && !f.exactCodeHit && !hasMaterialOverride) {
+                rawScore -= INCOMPATIBLE_DIAMETER_PENALTY
+            }
+
+            // Mild tie-break (+0.02) favoring directly writable variants (bundled or user-imported)
+            // when a writable and 0-dump official variant tie closely.
             if (f.variant.hasBundledDumps || f.variant.id in query.importedVariantIds) {
-                score += WRITABLE_VARIANT_TIE_BONUS
+                rawScore += WRITABLE_VARIANT_TIE_BONUS
             }
 
             // P0 Thermal Safety Gate: confirmed polymer MUST NEVER be outranked by a mismatched polymer
-            // (prevents e.g. PETG multi-color spool drifting into PLA Silk Multi-Color 210°C profile!).
             if (hasConfirmedPolymer && !f.polymerMatches && !f.exactCodeHit) {
-                score = min(score * POLYMER_MISMATCH_MULTIPLIER, POLYMER_MISMATCH_CAP)
+                rawScore = min(rawScore * POLYMER_MISMATCH_MULTIPLIER, POLYMER_MISMATCH_CAP)
             }
 
             rows += ScoredRow(
                 variant = f.variant,
-                score = score.coerceIn(0.0, 1.0),
+                rawScore = rawScore,
+                score = rawScore.coerceIn(0.0, 1.0),
                 polymerMatches = f.polymerMatches,
                 deltaE = f.deltaE,
                 sColor = f.sColor,
@@ -232,9 +252,10 @@ class FilamentMatcher {
             )
         }
 
+        // Invariant #1: Sort by unclamped rawScore so high-scoring candidates (> 1.0) never collapse into ceiling ties!
         rows.sortWith(
             compareByDescending<ScoredRow> { if (hasConfirmedPolymer) (it.polymerMatches || it.exactCodeHit) else true }
-                .thenByDescending { it.score }
+                .thenByDescending { it.rawScore }
                 .thenBy { it.deltaE ?: Double.MAX_VALUE }
                 .thenByDescending { it.variant.prior }
                 .thenByDescending { it.variant.dumps.size }
@@ -270,7 +291,7 @@ class FilamentMatcher {
             primaryLab != null &&
             ColorMath.isCardboardBrown(primaryLab) &&
             ocr.hasMaterialSignal &&
-            maxCnameScore >= 0.85 &&
+            maxCnameScore >= 0.65 &&
             !OcrNormalizer.mentionsBrownOrWood(ocr)
 
         return MatchResult(
@@ -282,12 +303,6 @@ class FilamentMatcher {
         )
     }
 
-    /**
-     * When OCR is absent and a tight color tie cluster exists (e.g. #000000 Black across PLA/PETG/ABS),
-     * cap each base polymer category to at most 2 slots inside the ΔE-tie window (within 3.0 ΔE of #1)
-     * so Top 5 surfaces diverse polymers (PLA Basic, PLA Matte, PETG HF, ABS, ...) instead of 5 PLAs.
-     * Any skipped tie-window rows (overflow) are drained BEFORE ever pulling non-matching rows outside tieWindow.
-     */
     private fun applyColorOnlyPolymerDiversity(
         sortedRows: List<ScoredRow>,
         topK: Int,
@@ -318,7 +333,6 @@ class FilamentMatcher {
                 afterTie += row
             }
         }
-        // Drain remaining true tie-cluster matches before ever admitting out-of-window colors
         for (row in overflow) {
             if (picked.size >= topK) break
             picked += row
@@ -333,16 +347,8 @@ class FilamentMatcher {
     private fun computeVariantDeltaE(variant: FilamentVariant, query: SnapQuery): Double {
         val sample1 = requireNotNull(query.primaryLab)
         val sample2 = query.secondaryLab
-        val extraKl = if (
-            query.highGlareRatio ||
-            variant.finish == FinishType.SILK ||
-            variant.finish == FinishType.METAL ||
-            variant.finish == FinishType.SPARKLE
-        ) {
-            0.3
-        } else {
-            0.0
-        }
+        // Metric fairness: extraKl MUST depend ONLY on camera glare, NEVER on variant.finish.
+        val extraKl = if (query.highGlareRatio) 0.3 else 0.0
 
         val primaryLabs = variant.labColors
         val compLabs = variant.compositedLabColors
@@ -394,6 +400,63 @@ class FilamentMatcher {
         return false
     }
 
+    private fun isUniqueMultiWordVariantHit(variant: FilamentVariant, ocr: OcrSignals): Boolean {
+        if (ocr.colorKeywords.isEmpty()) return false
+        val enLow = variant.nameEn.lowercase()
+        val zhLow = variant.nameZh.lowercase()
+        val isGenericEn = enLow in GENERIC_SINGLE_COLOR_EN
+        val isGenericZh = zhLow in GENERIC_SINGLE_COLOR_ZH
+        for (kw in ocr.colorKeywords) {
+            if (!isGenericEn && kw == enLow) return true
+            if (!isGenericZh && kw.length >= 2 && kw == zhLow) return true
+        }
+        return false
+    }
+
+    private fun isSpecialtyOrNicheUnrequested(
+        variant: FilamentVariant,
+        ocr: OcrSignals,
+        query: SnapQuery,
+    ): Boolean {
+        // Invariant #2: If OCR explicitly named this unique/multi-word variant (e.g. Aurora Purple,
+        // Arctic Whisper, Gilded Rose, Phantom Blue), never penalize its specialty/niche line!
+        if (isUniqueMultiWordVariantHit(variant, ocr)) return false
+
+        val fin = variant.finish
+        if (fin in SPECIALTY_FINISHES && fin !in ocr.finishes) {
+            val unrequested = when (fin) {
+                FinishType.SILK -> {
+                    val explicitSilk = "silk" in ocr.rawFinishHints || "silk+" in ocr.rawFinishHints
+                    val explicitMulti = variant.isMultiColor && (ocr.mentionsMultiColor || query.secondaryLab != null)
+                    !explicitSilk && !explicitMulti
+                }
+                FinishType.TOUGH -> "tough" !in ocr.rawFinishHints && "tough+" !in ocr.rawFinishHints
+                FinishType.SUPPORT -> "Support Material" !in ocr.basePolymers
+                FinishType.CF -> {
+                    if ("cf" in ocr.rawFinishHints) false
+                    else !(variant.category in ENGINEERING_CF_ONLY_CATEGORIES && variant.category in ocr.basePolymers)
+                }
+                FinishType.GF -> {
+                    if ("gf" in ocr.rawFinishHints) false
+                    else !(variant.category == "PA" && "PA" in ocr.basePolymers)
+                }
+                else -> true
+            }
+            if (unrequested) return true
+        }
+
+        // Niche & discontinued lines (C3, C9, C12)
+        val matLow = variant.material.lowercase()
+        if (matLow in NICHE_MATERIALS) {
+            return when (matLow) {
+                "pla basic gradient", "pla silk multi-color" ->
+                    !ocr.mentionsMultiColor && query.secondaryLab == null
+                else -> true
+            }
+        }
+        return false
+    }
+
     private fun computeMaterialScore(variant: FilamentVariant, ocr: OcrSignals): Double {
         if (!ocr.hasMaterialSignal) return 0.5
 
@@ -414,13 +477,11 @@ class FilamentMatcher {
         val finishes = ocr.finishes
 
         if (hints.isEmpty() && finishes.isEmpty()) {
-            // Polymer matched (or hotend temp hint), finish unspecified
             var base = when {
                 matLower == "pla basic" || matLower == "petg hf" || matLower == "abs" || matLower == "asa" -> 0.90
                 matLower == "pla matte" -> 0.82
                 else -> 0.72
             }
-            // Soft hotend temperature tie-breaker when no base polymer was seen
             val temp = ocr.hotendTempRangeC
             if (ocr.basePolymers.isEmpty() && temp != null) {
                 val overlaps = temp.first <= variant.maxHotendC + 10 && temp.last >= variant.minHotendC - 10
@@ -429,8 +490,17 @@ class FilamentMatcher {
             return base
         }
 
-        // Specific compound sub-line rules
-        if ("hf" in hints && matLower == "petg hf") return 1.0
+        // Specific compound sub-line rules (C10, C6d)
+        if ("hf" in hints && finishes.isEmpty()) {
+            return when {
+                matLower.contains("hf") -> 1.0
+                matLower == "pla basic" -> 0.95
+                matLower == "petg basic" || matLower in NICHE_MATERIALS -> 0.75
+                matLower == "pla matte" || matLower == "petg matte" -> 0.80
+                else -> 0.72
+            }
+        }
+        if ("hf" in hints && matLower.contains("hf")) return 1.0
         if ("hf" in hints && matLower == "pla basic") return 0.95
         if ("silk+" in hints && matLower == "pla silk+") return 1.0
         if ("silk+" in hints && matLower.startsWith("pla silk")) return 0.85
@@ -439,15 +509,14 @@ class FilamentMatcher {
         if ("gradient" in hints && variant.colorType == ColorType.GRADIENT) return 1.0
         if (("dual" in hints || "multi" in hints) && variant.isMultiColor) return 0.96
         if ("tough+" in hints && matLower == "pla tough+") return 1.0
-        if ("tough" in hints && matLower == "pla basic") return 0.95 // eSUN/ELEGOO PLA+ -> PLA Basic (0.95) & Tough+ (0.85)
-        if ("tough" in hints && matLower == "pla tough+") return 0.85
-        if ("tough" in hints && matLower == "pla tough") return 0.80
+        if ("tough" in hints && matLower == "pla basic") return 0.95
+        if ("tough" in hints && matLower == "pla tough+") return 0.88
+        if ("tough" in hints && matLower == "pla tough") return 0.72
 
         if (variant.finish in finishes) return 1.0
         if (variant.finish == FinishType.TRANSLUCENT && "translucent" in hints) return 1.0
 
-        // When only multi/dual/gradient hint is present (no conflicting explicit finish) on a polymer without multi-color lines (e.g. PETG),
-        // keep mainstream finishes neutral-high rather than crushing them to 0.20.
+        // Multi/dual/gradient hint with no explicit finish on a polymer without multi-color lines (e.g. PETG)
         if (finishes.isEmpty() && ocr.mentionsMultiColor) {
             return when {
                 matLower == "petg hf" || matLower == "petg basic" || matLower == "pla basic" -> 0.85
@@ -456,8 +525,8 @@ class FilamentMatcher {
             }
         }
 
-        // Same polymer, conflicting explicit finish
-        return 0.20
+        // C12: Same polymer, conflicting explicit finish (tightened 0.20 -> 0.08 so Matte never loses to Basic!)
+        return 0.08
     }
 
     private fun computeColorNameScore(variant: FilamentVariant, ocr: OcrSignals): Double {
@@ -467,26 +536,84 @@ class FilamentMatcher {
         val nameEn = variant.nameEn.lowercase()
         val aliases = variant.aliases.map { it.lowercase() }
 
+        var best = 0.0
         for (kw in ocr.colorKeywords) {
-            if (kw == nameZh || kw == nameEn) return 1.0
-            if (kw.length >= 2 && (nameZh.contains(kw) || nameEn.contains(kw))) return 0.92
-            if (aliases.any { it == kw || (kw.length >= 2 && it.contains(kw)) }) return 0.85
+            val s = when {
+                kw == nameZh || kw == nameEn -> 1.0
+                // Canonical flagship primary color equivalence (C1, C9): Jade White/Ivory White, Charcoal, Bambu Green
+                kw in GENERIC_WHITE_KEYWORDS && nameEn in CANONICAL_PRIMARY_WHITE_EN -> 1.0
+                kw in GENERIC_BLACK_KEYWORDS && nameEn in CANONICAL_PRIMARY_BLACK_EN -> 1.0
+                kw in GENERIC_GREEN_KEYWORDS && nameEn in CANONICAL_PRIMARY_GREEN_EN -> 1.0
+                // C12: Flagship poetic Matte primary colors beat secondary hues (e.g. Scarlet Red > Terracotta)
+                isPoeticFlagshipPrimaryMatch(kw, nameEn) -> 0.98
+                kw.length >= 2 && (nameZh.contains(kw) || nameEn.contains(kw)) -> 0.92
+                aliases.any { it == kw || (kw.length >= 2 && it.contains(kw)) } -> 0.85
+                else -> 0.0
+            }
+            if (s > best) best = s
         }
+        if (best > 0.0) return best
 
-        // Broad family matching
+        // Broad family matching (guarded against 1-char CJK substring collisions like 白桦/黑胡桃/红木/粉红!)
         val variantText = "$nameZh $nameEn ${aliases.joinToString(" ")}"
         var familyMatched = false
         for (kw in ocr.colorKeywords) {
-            val famSyns = OcrNormalizer.COLOR_FAMILIES[kw] ?: continue
-            if (famSyns.any { syn -> variantText.contains(syn) }) {
-                familyMatched = true
-                break
+            val famSyns = OcrNormalizer.COLOR_FAMILIES[kw]
+            if (famSyns != null) {
+                if (matchesFamilySafely(famSyns, variantText, nameZh)) {
+                    familyMatched = true
+                    break
+                }
+            } else {
+                // Specific keyword (e.g. "hot pink"): also allow family fallback via its parent family
+                for (parent in OcrNormalizer.findParentFamiliesForSpecificColor(kw)) {
+                    val parentSyns = OcrNormalizer.COLOR_FAMILIES[parent] ?: continue
+                    if (matchesFamilySafely(parentSyns, variantText, nameZh)) {
+                        familyMatched = true
+                        break
+                    }
+                }
+                if (familyMatched) break
             }
         }
         if (familyMatched) return 0.65
 
         // Explicit conflicting color word
         return 0.05
+    }
+
+    private fun isPoeticFlagshipPrimaryMatch(kw: String, nameEnLower: String): Boolean {
+        val canonicalFamily = when (kw) {
+            "red", "红色", "正红" -> "red"
+            "pink", "粉色", "粉红色" -> "pink"
+            "purple", "紫色" -> "purple"
+            "blue", "蓝色", "正蓝" -> "blue"
+            "green", "绿色", "正绿" -> "green"
+            "yellow", "黄色" -> "yellow"
+            "orange", "橙色", "橘色" -> "orange"
+            "gray", "grey", "灰色" -> "gray"
+            "brown", "棕色" -> "brown"
+            else -> return false
+        }
+        return nameEnLower in (POETIC_FLAGSHIP_BY_FAMILY[canonicalFamily] ?: emptySet())
+    }
+
+    private fun matchesFamilySafely(
+        famSyns: List<String>,
+        variantText: String,
+        nameZh: String,
+    ): Boolean = famSyns.any { syn ->
+        if (syn.length == 1 && syn[0].code > 0x7F) {
+            if (nameZh.contains("白桦") || nameZh.contains("白橡") || nameZh.contains("黑胡桃") || nameZh.contains("红木")) {
+                false
+            } else if (syn == "红" && (nameZh.contains("粉红") || nameZh.contains("玫红") || nameZh.contains("桃红"))) {
+                false
+            } else {
+                nameZh.endsWith(syn) || nameZh.endsWith("${syn}色")
+            }
+        } else {
+            OcrNormalizer.matchesToken(variantText, syn)
+        }
     }
 
     private fun buildReasonBadge(
@@ -507,6 +634,7 @@ class FilamentMatcher {
             mode == MatchMode.OCR_ONLY -> "仅文字匹配"
             stickerAutoDeprioritized && sMat >= 0.8 && sCname >= 0.8 -> "标签优先 · 材质+色名"
             stickerAutoDeprioritized && sMat >= 0.8 -> "标签优先 · 材质命中"
+            stickerAutoDeprioritized && sCname >= 0.8 -> "标签优先 · 色名命中"
             mode == MatchMode.COLOR_ONLY && dualSample && deStr != null -> "双色匹配 · $deStr"
             mode == MatchMode.COLOR_ONLY && deStr != null -> "纯色差 · $deStr"
             dualSample && sMat >= 0.8 && deStr != null -> "材质+双色 · $deStr"
@@ -523,9 +651,65 @@ class FilamentMatcher {
         private const val COLOR_SIGMA = 18.0
         private const val SINGLE_SAMPLE_MULTI_PENALTY = 4.0
         private const val DUAL_SAMPLE_SOLID_PENALTY = 18.0
-        private const val UNREQUESTED_TRANSLUCENT_PENALTY = 0.06
-        private const val WRITABLE_VARIANT_TIE_BONUS = 0.015
+        private const val UNREQUESTED_TRANSLUCENT_PENALTY = 0.10
+        private const val UNREQUESTED_SPECIALTY_PENALTY_POLYMER = 0.06
+        private const val UNREQUESTED_SPECIALTY_PENALTY_NO_POLYMER = 0.09
+        private const val INCOMPATIBLE_DIAMETER_PENALTY = 0.25
+        private const val WRITABLE_VARIANT_TIE_BONUS = 0.02
         private const val POLYMER_MISMATCH_MULTIPLIER = 0.15
         private const val POLYMER_MISMATCH_CAP = 0.18
+
+        private val SPECIALTY_FINISHES = setOf(
+            FinishType.SILK,
+            FinishType.METAL,
+            FinishType.SPARKLE,
+            FinishType.GALAXY,
+            FinishType.MARBLE,
+            FinishType.WOOD,
+            FinishType.GLOW,
+            FinishType.AERO,
+            FinishType.SUPPORT,
+            FinishType.CF,
+            FinishType.GF,
+            FinishType.TOUGH,
+        )
+        private val NICHE_MATERIALS = setOf(
+            "pla dynamic",
+            "pla basic gradient",
+            "pla silk multi-color",
+            "pla lite",
+            "pla palette",
+            "pla pure",
+            "petg basic",
+        )
+        private val ENGINEERING_CF_ONLY_CATEGORIES = setOf("PA", "PET", "PPS")
+        private val GENERIC_WHITE_KEYWORDS = setOf("white", "白色", "纯白", "正白")
+        private val GENERIC_BLACK_KEYWORDS = setOf("black", "黑色", "纯黑")
+        private val GENERIC_GREEN_KEYWORDS = setOf("green", "绿色", "正绿")
+        private val CANONICAL_PRIMARY_WHITE_EN = setOf("white", "jade white", "ivory white")
+        private val CANONICAL_PRIMARY_BLACK_EN = setOf("black", "charcoal")
+        private val CANONICAL_PRIMARY_GREEN_EN = setOf("green", "bambu green")
+
+        private val POETIC_FLAGSHIP_BY_FAMILY: Map<String, Set<String>> = mapOf(
+            "red" to setOf("scarlet red"),
+            "pink" to setOf("sakura pink"),
+            "purple" to setOf("lilac purple"),
+            "blue" to setOf("marine blue"),
+            "green" to setOf("grass green"),
+            "yellow" to setOf("lemon yellow"),
+            "orange" to setOf("mandarin orange"),
+            "gray" to setOf("ash gray"),
+            "brown" to setOf("latte brown"),
+        )
+
+        private val GENERIC_SINGLE_COLOR_EN = setOf(
+            "white", "black", "red", "blue", "green", "yellow", "orange", "gray", "grey",
+            "silver", "gold", "pink", "purple", "cyan", "brown", "beige", "clear", "transparent", "nature",
+        )
+        private val GENERIC_SINGLE_COLOR_ZH = setOf(
+            "白色", "黑色", "红色", "蓝色", "绿色", "黄色", "橙色", "灰色",
+            "银色", "金色", "粉色", "紫色", "青色", "棕色", "米色", "透明", "本色",
+            "丝绸白", "丝绸黑", "丝绸蓝", "丝绸紫", "丝绸粉", "丝绸金", "丝绸银",
+        )
     }
 }

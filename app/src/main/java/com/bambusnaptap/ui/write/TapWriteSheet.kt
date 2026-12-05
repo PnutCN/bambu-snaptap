@@ -90,6 +90,7 @@ fun TapWriteSheet(
     viewModel: TapWriteViewModel,
     onGoToLedger: () -> Unit,
     onSnapNextSpool: () -> Unit,
+    onCompletedSpoolClosed: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val variant = state.variant ?: return
@@ -102,7 +103,11 @@ fun TapWriteSheet(
         when {
             state.isWriteLocked -> Unit
             state.needsAbandonConfirmationToDismiss -> showAbandonConfirmDialog = true
-            else -> viewModel.dismiss()
+            else -> {
+                val wasCompleted = state.stage == TapWriteStage.SPOOL_COMPLETE
+                viewModel.dismiss()
+                if (wasCompleted) onCompletedSpoolClosed()
+            }
         }
     }
 
@@ -270,8 +275,9 @@ fun TapWriteSheet(
                 TapWriteStage.EXHAUSTED -> {
                     val exhausted = state.exhaustedPlan
                     ExhaustedPoolCard(
+                        isSecondTagTopUpMode = state.isSecondTagTopUpMode,
                         isUpstreamOnlyOne = exhausted?.isUpstreamOnlyOne == true,
-                        hasActiveSpools = exhausted?.oldestActiveSpool != null,
+                        hasActiveSpools = !state.isSecondTagTopUpMode && exhausted?.oldestActiveSpool != null,
                         onGoToLedger = {
                             viewModel.dismiss()
                             onGoToLedger()
@@ -358,7 +364,7 @@ fun TapWriteSheet(
                             viewModel.dismiss()
                             onSnapNextSpool()
                         },
-                        onDone = viewModel::dismiss,
+                        onDone = handleDismissAttempt,
                     )
                 }
 
@@ -394,7 +400,7 @@ fun TapWriteSheet(
                         viewModel.dismiss()
                     },
                 ) {
-                    Text("确认放弃并关闭", color = colors.warning, fontWeight = FontWeight.SemiBold)
+                    Text("确认放弃并关闭", color = colors.warningText, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
@@ -606,7 +612,7 @@ private fun WaitingForTapPanel(
                 Text(
                     text = "CUID 实验模式：写入后将自动执行无损 Block-0 防改写自检",
                     style = MaterialTheme.typography.labelMedium,
-                    color = colors.alert,
+                    color = colors.alertText,
                 )
             }
         }
@@ -681,11 +687,12 @@ private fun RecoveryPanel(
     onAbandon: () -> Unit,
 ) {
     val colors = HarmonyTheme.colors
-    val accent = if (isBlueReTap) colors.info else colors.alert
+    val accent = if (isBlueReTap) colors.infoText else colors.alertText
+    val borderAccent = if (isBlueReTap) colors.info else colors.alert
     val bg = if (isBlueReTap) colors.infoTint else colors.alertTint
     HarmonyCard(
         containerColor = bg,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
+        border = BorderStroke(1.dp, borderAccent.copy(alpha = 0.55f)),
         contentPadding = PaddingValues(16.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -766,7 +773,7 @@ private fun FullLockConfirmationGuard(onConfirm: () -> Unit) {
             Text(
                 text = "高危不可逆模式：CUID 逻辑全锁 (07 87 8F)",
                 style = MaterialTheme.typography.titleSmall,
-                color = colors.warning,
+                color = colors.warningText,
                 fontWeight = FontWeight.Bold,
             )
             Text(
@@ -851,6 +858,7 @@ private fun ScarceSingleDumpCard(
 
 @Composable
 private fun ExhaustedPoolCard(
+    isSecondTagTopUpMode: Boolean,
     isUpstreamOnlyOne: Boolean,
     hasActiveSpools: Boolean,
     onGoToLedger: () -> Unit,
@@ -864,16 +872,23 @@ private fun ExhaustedPoolCard(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
-                text = "该色卡可用 UID 已全部分配给在用料卷",
+                text = if (isSecondTagTopUpMode) {
+                    "暂无空闲 UID 可补写第 2 片"
+                } else {
+                    "该色卡可用 UID 已全部分配给在用料卷"
+                },
                 style = MaterialTheme.typography.titleMedium,
-                color = colors.warning,
+                color = colors.warningText,
                 fontWeight = FontWeight.Bold,
             )
             Text(
-                text = if (isUpstreamOnlyOne) {
-                    "上游开源库中此色卡仅收录 1 个原始 UID，已被在用料卷占用，无法为第 2 卷续打分配不冲突的新 UID。"
-                } else {
-                    "请先在「台账」中将已用完的同色料卷标记为空卷，即可立即回收 UID 供新卷使用。"
+                text = when {
+                    isSecondTagTopUpMode ->
+                        "当前色卡的其余 UID 均已被在用料卷占用，请先在「台账」回收已用完的同色空卷，再回来补写第 2 片。"
+                    isUpstreamOnlyOne ->
+                        "上游开源库中此色卡仅收录 1 个原始 UID，已被在用料卷占用，无法为第 2 卷续打分配不冲突的新 UID。"
+                    else ->
+                        "请先在「台账」中将已用完的同色料卷标记为空卷，即可立即回收 UID 供新卷使用。"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textSecondary,
@@ -1010,17 +1025,17 @@ private fun SpoolCompletePanel(
 @Composable
 private fun NoticeCard(notice: TapNotice) {
     val colors = HarmonyTheme.colors
-    val (accent, bg) = when (notice.tone) {
-        TapNoticeTone.SAFE -> colors.confirmText to colors.confirmTint
-        TapNoticeTone.INFO -> colors.info to colors.infoTint
-        TapNoticeTone.WARN -> colors.alert to colors.alertTint
-        TapNoticeTone.DANGER -> colors.warning to colors.warningTint
+    val (accent, borderAccent, bg) = when (notice.tone) {
+        TapNoticeTone.SAFE -> Triple(colors.confirmText, colors.confirm, colors.confirmTint)
+        TapNoticeTone.INFO -> Triple(colors.infoText, colors.info, colors.infoTint)
+        TapNoticeTone.WARN -> Triple(colors.alertText, colors.alert, colors.alertTint)
+        TapNoticeTone.DANGER -> Triple(colors.warningText, colors.warning, colors.warningTint)
     }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .border(0.5.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+            .border(0.5.dp, borderAccent.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
             .background(bg)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),

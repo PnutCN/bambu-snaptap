@@ -2,6 +2,7 @@ package com.bambusnaptap.ui.inspector
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -137,7 +139,15 @@ fun InspectorScreen(
                     )
                 } else {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .toggleable(
+                                value = state.runBlock0SelfTestOnScan,
+                                role = Role.Switch,
+                                onValueChange = viewModel::setRunBlock0SelfTestOnScan,
+                            )
+                            .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -149,7 +159,7 @@ fun InspectorScreen(
                         )
                         Switch(
                             checked = state.runBlock0SelfTestOnScan,
-                            onCheckedChange = viewModel::setRunBlock0SelfTestOnScan,
+                            onCheckedChange = null,
                         )
                     }
                 }
@@ -158,14 +168,14 @@ fun InspectorScreen(
 
         // 2. Action Outcome Banner
         state.banner?.let { banner ->
-            val (accent, bg) = when {
-                banner.isError -> colors.warning to colors.warningTint
-                banner.isSafe -> colors.confirmText to colors.confirmTint
-                else -> colors.info to colors.infoTint
+            val (accent, borderAccent, bg) = when {
+                banner.isError -> Triple(colors.warningText, colors.warning, colors.warningTint)
+                banner.isSafe -> Triple(colors.confirmText, colors.confirm, colors.confirmTint)
+                else -> Triple(colors.infoText, colors.info, colors.infoTint)
             }
             HarmonyCard(
                 containerColor = bg,
-                border = BorderStroke(0.5.dp, accent.copy(alpha = 0.5f)),
+                border = BorderStroke(0.5.dp, borderAccent.copy(alpha = 0.5f)),
                 contentPadding = PaddingValues(14.dp),
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -472,8 +482,8 @@ private fun SectorGridCell(
         else -> true
     }
     val (bg, fg) = when {
-        !sh.authKeyAOk -> colors.warningTint to colors.warning
-        !isHealthy -> colors.alertTint to colors.alert
+        !sh.authKeyAOk -> colors.warningTint to colors.warningText
+        !isHealthy -> colors.alertTint to colors.alertText
         else -> colors.confirmTint to colors.confirmText
     }
     Column(

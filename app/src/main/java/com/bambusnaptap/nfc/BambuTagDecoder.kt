@@ -47,18 +47,22 @@ object BambuTagDecoder {
                     val off = 4 + (i - 1) * 4
                     if (off + 4 <= 16) {
                         // Extra colors in Block 16 are stored reversed as ABGR -> convert to #RRGGBBAA
+                        // Skip empty 00000000 slots (matching sync_rfid_library.py)
                         val a = b16[off].toInt() and 0xFF
                         val b = b16[off + 1].toInt() and 0xFF
                         val g = b16[off + 2].toInt() and 0xFF
                         val r = b16[off + 3].toInt() and 0xFF
-                        allColors.add("#%02X%02X%02X%02X".format(r, g, b, a))
+                        if (a != 0 || b != 0 || g != 0 || r != 0) {
+                            allColors.add("#%02X%02X%02X%02X".format(r, g, b, a))
+                        }
                     }
                 }
             }
         }
 
         val spoolWeightG = readUInt16Le(b5, 4)
-        val filamentDiameterMm = readFloat32Le(b5, 8)
+        val rawFilamentDia = readFloat32Le(b5, 8)
+        val filamentDiameterMm = if (rawFilamentDia.isFinite() && rawFilamentDia in 0.5f..4.0f) rawFilamentDia else 0f
 
         val dryingTempC = readUInt16Le(b6, 0)
         val dryingTimeH = readUInt16Le(b6, 2)
@@ -66,7 +70,8 @@ object BambuTagDecoder {
         val maxHotendC = readUInt16Le(b6, 8)
         val minHotendC = readUInt16Le(b6, 10)
 
-        val nozzleDiameterMm = if (b8 != null && b8.size == 16) readFloat32Le(b8, 12) else 0f
+        val rawNozzleDia = if (b8 != null && b8.size == 16) readFloat32Le(b8, 12) else 0f
+        val nozzleDiameterMm = if (rawNozzleDia.isFinite() && rawNozzleDia in 0.1f..2.0f) rawNozzleDia else 0f
         val trayUidHex = if (b9 != null && b9.size == 16) b9.toHexUpper() else ""
         val productionDate = if (b12 != null && b12.size == 16) readNullPaddedAscii(b12, 0, 16) else ""
         val filamentLengthM = if (b14 != null && b14.size == 16) readUInt16Le(b14, 4) else 0

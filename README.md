@@ -2,7 +2,7 @@
 
 > **一拍一碰 · 拓竹耗材 NFC 写卡器（Android · HarmonyOS NEXT 设计规范）**
 
-Snap a photo of a filament spool (bundled offline Chinese+English OCR + CIELAB `ΔE2000` crosshair color sampling) to match against the **complete 348-color official Bambu Lab master catalog**, then tap a blank or reusable MIFARE Classic 1K tag (**FUID** / **CUID Gen2**) to write it directly from your Android phone — 100% offline, zero GMS runtime dependency, `arm64-v8a` Release APK **11.66 MiB (12.23 MB)**.
+Snap a photo of a filament spool (bundled offline Chinese+English OCR + CIELAB `ΔE2000` crosshair color sampling) to match against the **complete 348-color official Bambu Lab master catalog**, then tap a blank or reusable MIFARE Classic 1K tag (**FUID** / **CUID Gen2**) to write it directly from your Android phone — 100% offline, zero GMS runtime dependency, `arm64-v8a` Release APK **11.68 MiB (12.25 MB)**.
 
 ---
 
@@ -10,8 +10,8 @@ Snap a photo of a filament spool (bundled offline Chinese+English OCR + CIELAB `
 
 1. **一拍 (Full-Bleed Camera-First Filament Matching)**
    - **HarmonyOS NEXT Visual System**: Full-bleed edge-to-edge camera viewfinder under transparent status bar, Light (`雪域灰 #F1F3F5`) & OLED Dark (`#000000`) adaptive themes, tabular numerals (`tnum`), `32dp` bottom sheets & dialogs, `>= 40–48dp` touch targets.
-   - **Offline Chinese + English OCR**: Bundled Google ML Kit Text Recognition v2 (`com.google.mlkit:text-recognition-chinese:16.0.1`, containing both `Hani_ctc` and `Latn_ctc` models; zero network / zero GMS runtime required) running off the UI thread with **Sticky OCR Pills** (instant frame-1 latching for unambiguous polymers/finishes/colors, fiber-percentage suffix parsing like `PETG-CF15`, and cross-face persistence when rotating from flange sticker to wound filament).
-   - **Crosshair CIELAB `ΔE2000` Sampling & Sticker Auto-De-weighting**: Zero-copy `YUV_420_888` `cropRect`-aligned central circular ROI sampler with specular glare & strand-groove rejection, 4-frame EMA stability feedback, tap-to-lock AE/AWB, optional `补光稳色` torch toggle, optional 2nd-color capture (`+ 取第二色`), **hard polymer thermal-safety gating** (confirmed polymer e.g. `PETG` cannot drift to `PLA`), and automatic **sticker-surface (white paper / cardboard / overlapping OCR text) color de-weighting**.
+   - **Offline Chinese + English OCR**: Bundled Google ML Kit Text Recognition v2 (`com.google.mlkit:text-recognition-chinese:16.0.1`, containing both `Hani_ctc` and `Latn_ctc` models; zero network / zero GMS runtime required) running off the UI thread with **rotated `cropRect` viewport filtering** (ignoring off-screen neighboring spools) and **scene-aware Sticky OCR Pills** (instant frame-1 latching, neutral Chinese HUD labels, 90° filament-tilt persistence, automatic 2-frame conflicting-spool replacement & stale-finish decay, fiber-percentage suffix parsing like `PETG-CF15` / `PA-CF`, and boilerplate filtering).
+   - **Crosshair CIELAB `ΔE2000` Sampling & Symmetric Ranking**: Zero-copy `YUV_420_888` `cropRect`-aligned central circular ROI sampler with specular glare & strand-groove rejection, 4-frame EMA stability feedback, `previewView.meteringPointFactory` tap-to-lock AE/AWB, optional `补光稳色` torch toggle, optional 2nd-color capture (`+ 取第二色`), **symmetric glare-only `kL`** (zero specialty-finish `ΔE` bias), **hard polymer thermal-safety gating**, `2.85mm` diameter guard, and automatic **sticker-surface (white paper / cardboard / overlapping OCR text) color de-weighting**.
    - **Top 3–5 Swatch Confirmation**: Visual swatches (solid, translucent checkerboard, 2–4 color split/gradient), `< 1 ms` material override chips, `trayGroupId`-aware spool capacity badges, and 1-tap same-polymer closest-color fallback for 0-dump official variants.
 
 2. **色卡 (Complete 348-Color Official Master Catalog — Build-Time Packed)**
@@ -43,9 +43,10 @@ Snap a photo of a filament spool (bundled offline Chinese+English OCR + CIELAB `
 |---|---|
 | Python packer tests (`scripts/test_sync_rfid_library.py`) | **6 / 6 PASS** |
 | Official Master Catalog (`d27781108dc0` + `2273faba1db5`) | **348 variants** (`281` writable · `67` official-only · `6` legacy) · **9,595 dumps** · **1,991 factory pairs** |
-| Android JVM unit tests (`./gradlew testDebugUnitTest`) | **74 / 74 PASS** (`nfc/` 33, `domain/` 26, `vision/` 11, `data/` 4; **0 Kotlin warnings**) |
-| Release `arm64-v8a` APK (`app-release.apk`) | **12,230,193 B (11.66 MiB / 12.23 MB)** — **7.77 MB under 20 MB gate** |
-| 12-photo real-spool benchmark on 348 variants (exact `n=10`) | **10 / 10 (100%) Hit@1** (both instant 1-frame & 2-frame sticker capture) · **12 / 12 Polymer@1 & All Top-5** |
+| Android JVM unit tests (`./gradlew testDebugUnitTest`) | **88 / 88 PASS** (`nfc/` 36, `domain/` 32, `vision/` 15, `data/` 5; **0 Kotlin warnings**) |
+| Release `arm64-v8a` APK (`app-release.apk`) | **12,246,269 B (11.68 MiB / 12.25 MB)** — **7.75 MB under 20 MB gate** |
+| 12-photo real-spool benchmark on 348 variants (exact `n=10`) | **10 / 10 (100%) Hit@1** · **11 / 12 Hit@3** · **12 / 12 Polymer@1 & All Top-5** |
+| 5,939-case 348-color stress matrix & 27 3rd-party labels | **27 / 27 (100%) Exact #1** · `0` PA-CF polymer / `2.85mm` / `PLA PRO` / `丝绸白` / `Clear` hijacks · **8 / 8 WCAG-AA contrast PASS** |
 | Hygiene & signing | `arm64-v8a` only · zero barcode libs · ML Kit `datatransport` schedulers stripped · `allowBackup=false` · `apksigner` PASS |
 
 ---

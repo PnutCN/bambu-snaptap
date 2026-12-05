@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bambusnaptap.data.FilamentVariant
+import com.bambusnaptap.data.db.AllocationState
 import com.bambusnaptap.data.db.SpoolStatus
 import com.bambusnaptap.ui.components.BadgeTone
 import com.bambusnaptap.ui.components.HarmonyCapsuleSearchBar
@@ -137,12 +138,12 @@ fun LedgerScreen(
                     Text(
                         text = err,
                         style = MaterialTheme.typography.bodySmall,
-                        color = colors.warning,
+                        color = colors.warningText,
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(8.dp))
                     TextButton(onClick = viewModel::retryLoadCatalog) {
-                        Text("重试", color = colors.warning, fontWeight = FontWeight.SemiBold)
+                        Text("重试", color = colors.warningText, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -230,6 +231,12 @@ fun LedgerScreen(
     pendingReclaimItem?.let { target ->
         val mode = target.record.spool.accessMode
         val isLockedSticker = mode == "878787" || mode == "07878F"
+        // APP-P1-1 Fix: Count distinct active (WRITTEN/RESERVED) UIDs rather than raw DB rows
+        val activeDistinctUidCount = target.record.allocations
+            .filter { it.state == AllocationState.WRITTEN || it.state == AllocationState.RESERVED }
+            .map { it.uidHex.uppercase() }
+            .distinct()
+            .size
         AlertDialog(
             onDismissRequest = { pendingReclaimSpoolId = null },
             shape = RoundedCornerShape(32.dp),
@@ -244,7 +251,7 @@ fun LedgerScreen(
             text = {
                 Text(
                     text = buildString {
-                        append("回收后，该料卷占用的 ${target.record.allocations.size} 个 UID 将归还可用池供新卷使用。")
+                        append("回收后，该料卷占用的 $activeDistinctUidCount 个 UID 将归还可用池供新卷使用。")
                         if (isLockedSticker) {
                             append("\n\n⚠️ 提醒（$mode 锁卡）：若旧标签仍贴在废弃料盘上，请撕除或切勿再将该料盘装入 AMS，以免与新料卷发生 UID 冲突！")
                         }
@@ -403,12 +410,22 @@ private fun SpoolLedgerCard(
                 )
             }
 
-            // UID chips for Side 1 & Side 2 (FlowRow prevents clipping on narrow phones!)
+            // UID chips for Side 1 & Side 2 (APP-P1-1 Fix: filter ACTIVE spools to WRITTEN only; deduplicate)
+            val displayedAllocs = if (spool.status == SpoolStatus.ACTIVE) {
+                item.record.allocations
+                    .filter { it.state == AllocationState.WRITTEN }
+                    .sortedBy { it.side }
+                    .distinctBy { it.side to it.uidHex.uppercase() }
+            } else {
+                item.record.allocations
+                    .sortedBy { it.side }
+                    .distinctBy { it.side to it.uidHex.uppercase() }
+            }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                item.record.allocations.sortedBy { it.side }.forEach { alloc ->
+                displayedAllocs.forEach { alloc ->
                     StatusPill(
                         text = "面${alloc.side}: ${alloc.uidHex}${if (alloc.isMirroredSameUid) "(镜像)" else ""}",
                         tone = if (spool.status == SpoolStatus.ACTIVE) BadgeTone.INFO else BadgeTone.NEUTRAL,

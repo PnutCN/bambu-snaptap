@@ -1,12 +1,12 @@
 package com.bambusnaptap.ui.snap
 
 import android.util.Log
+import android.view.View
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
-import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
@@ -91,7 +91,7 @@ fun SnapScreen(
     onRequestCameraPermission: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onOpenSettings: () -> Unit,
-    onNavigateToCatalog: (seedQuery: String) -> Unit,
+    onNavigateToCatalog: (seed: SnapCatalogSeed) -> Unit,
     onStartWriteVariant: (FilamentVariant) -> Unit,
     modifier: Modifier = Modifier,
     nfcBanner: (@Composable () -> Unit)? = null,
@@ -108,7 +108,7 @@ fun SnapScreen(
             permanentlyDenied = isCameraPermissionPermanentlyDenied,
             onRequestPermission = onRequestCameraPermission,
             onOpenAppSettings = onOpenAppSettings,
-            onGoToCatalog = { onNavigateToCatalog("") },
+            onGoToCatalog = { onNavigateToCatalog(SnapCatalogSeed()) },
             modifier = modifier,
         )
         return
@@ -116,17 +116,20 @@ fun SnapScreen(
 
     val lifecycleOwner = LocalLifecycleOwner.current
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
+    var previewViewRef by remember { mutableStateOf<PreviewView?>(null) }
     var hasFlashUnit by remember { mutableStateOf(true) }
     var resumeTick by remember { mutableIntStateOf(0) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
 
-    // Track lifecycle & disposal cleanly (Bug #5 & #12)
+    // Track lifecycle, viewport readiness & disposal cleanly (Bug #5, #12, APP-P1-5)
     val bindState = remember {
         object {
             @Volatile
             var disposed: Boolean = false
+            var bound: Boolean = false
             var cameraProvider: ProcessCameraProvider? = null
             var imageAnalysis: ImageAnalysis? = null
+            var pendingLayoutListener: View.OnLayoutChangeListener? = null
         }
     }
 
@@ -140,11 +143,16 @@ fun SnapScreen(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             bindState.disposed = true
+            bindState.pendingLayoutListener?.let { listener ->
+                runCatching { previewViewRef?.removeOnLayoutChangeListener(listener) }
+            }
+            bindState.pendingLayoutListener = null
             viewModel.setAnalysisPaused(true)
             runCatching { bindState.imageAnalysis?.clearAnalyzer() }
             runCatching { boundCamera?.cameraControl?.enableTorch(false) }
             runCatching { bindState.cameraProvider?.unbindAll() }
             boundCamera = null
+            previewViewRef = null
             bindState.cameraProvider = null
             bindState.imageAnalysis = null
             analysisExecutor.shutdown()
@@ -162,8 +170,11 @@ fun SnapScreen(
 
     fun lockCenterAeAwb() {
         val cam = boundCamera ?: return
+        val pv = previewViewRef ?: return
+        if (pv.width <= 0 || pv.height <= 0) return
         runCatching {
-            val point = SurfaceOrientedMeteringPointFactory(1f, 1f).createPoint(0.5f, 0.5f)
+            // APP-P1-5 Fix: Use PreviewView's transform-aware MeteringPointFactory for exact center focus/AE/AWB
+            val point = pv.meteringPointFactory.createPoint(pv.width / 2f, pv.height / 2f)
             val action = FocusMeteringAction.Builder(
                 point,
                 FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE or FocusMeteringAction.FLAG_AWB,
@@ -175,7 +186,7 @@ fun SnapScreen(
     }
 
     Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
-        // 1. Full-bleed CameraX Preview + ViewPort-matched ImageAnalysis (Bug #5 & #9)
+        // 1. Full-bleed CameraX Preview + ViewPort-matched ImageAnalysis (Bug #5, #9 & APP-P1-5)
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
@@ -183,42 +194,82 @@ fun SnapScreen(
                     implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                     scaleType = PreviewView.ScaleType.FILL_CENTER
                 }
+                previewViewRef = previewView
                 val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
+
+                fun bindCameraWithViewPort(cameraProvider: ProcessCameraProvider): Boolean {
+                    if (bindState.disposed || bindState.bound || analysisExecutor.isShutdown) {
+                        if (bindState.disposed) cameraProvider.unbindAll()
+                        return true
+                    }
+                    val viewPort = previewView.viewPort
+                    if (viewPort == null || previewView.width <= 0 || previewView.height <= 0) {
+                        return false
+                    }
+                    bindState.bound = true
+                    runCatching {
+                        val preview = Preview.Builder().build().also {
+                            it.surfaceProvider = previewView.surfaceProvider
+                        }
+                        val analysis = ImageAnalysis.Builder()
+                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                            .build()
+                            .also {
+                                it.setAnalyzer(analysisExecutor, viewModel.pipeline)
+                            }
+                        val group = UseCaseGroup.Builder()
+                            .addUseCase(preview)
+                            .addUseCase(analysis)
+                            .setViewPort(viewPort)
+                            .build()
+
+                        cameraProvider.unbindAll()
+                        val camera = cameraProvider.bindToLifecycle(
+                            lifecycleOwner,
+                            CameraSelector.DEFAULT_BACK_CAMERA,
+                            group,
+                        )
+                        bindState.cameraProvider = cameraProvider
+                        bindState.imageAnalysis = analysis
+                        hasFlashUnit = camera.cameraInfo.hasFlashUnit()
+                        boundCamera = camera
+                    }.onFailure { err ->
+                        bindState.bound = false
+                        Log.e("SnapScreen", "CameraX bind failed", err)
+                    }
+                    return true
+                }
+
                 cameraProviderFuture.addListener(
                     {
                         previewView.post {
                             runCatching {
                                 val cameraProvider = cameraProviderFuture.get()
-                                if (bindState.disposed || analysisExecutor.isShutdown) {
-                                    cameraProvider.unbindAll()
-                                    return@runCatching
-                                }
-                                val preview = Preview.Builder().build().also {
-                                    it.surfaceProvider = previewView.surfaceProvider
-                                }
-                                val analysis = ImageAnalysis.Builder()
-                                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                    .build()
-                                    .also {
-                                        it.setAnalyzer(analysisExecutor, viewModel.pipeline)
+                                if (!bindCameraWithViewPort(cameraProvider) && !bindState.disposed) {
+                                    // APP-P1-5 Fix: Wait for first layout pass when viewPort is null on cold start
+                                    val listener = object : View.OnLayoutChangeListener {
+                                        override fun onLayoutChange(
+                                            v: View?,
+                                            left: Int,
+                                            top: Int,
+                                            right: Int,
+                                            bottom: Int,
+                                            oldLeft: Int,
+                                            oldTop: Int,
+                                            oldRight: Int,
+                                            oldBottom: Int,
+                                        ) {
+                                            if (bindCameraWithViewPort(cameraProvider)) {
+                                                previewView.removeOnLayoutChangeListener(this)
+                                                bindState.pendingLayoutListener = null
+                                            }
+                                        }
                                     }
-                                val groupBuilder = UseCaseGroup.Builder()
-                                    .addUseCase(preview)
-                                    .addUseCase(analysis)
-                                previewView.viewPort?.let { groupBuilder.setViewPort(it) }
-
-                                cameraProvider.unbindAll()
-                                val camera = cameraProvider.bindToLifecycle(
-                                    lifecycleOwner,
-                                    CameraSelector.DEFAULT_BACK_CAMERA,
-                                    groupBuilder.build(),
-                                )
-                                bindState.cameraProvider = cameraProvider
-                                bindState.imageAnalysis = analysis
-                                hasFlashUnit = camera.cameraInfo.hasFlashUnit()
-                                boundCamera = camera
+                                    bindState.pendingLayoutListener = listener
+                                    previewView.addOnLayoutChangeListener(listener)
+                                }
                             }.onFailure { err ->
-                                Log.e("SnapScreen", "CameraX bind failed", err)
+                                Log.e("SnapScreen", "CameraX provider init failed", err)
                             }
                         }
                     },

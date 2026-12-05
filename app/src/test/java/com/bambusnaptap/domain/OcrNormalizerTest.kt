@@ -197,6 +197,15 @@ class OcrNormalizerTest {
         assertTrue("PA" in ppaCf.basePolymers)
         assertTrue(FinishType.CF in ppaCf.finishes)
 
+        // Generic glossy packaging copy must NOT false-trigger FinishType.SILK
+        val glossyPackaging = OcrNormalizer.extractFrameTokens("PLA 白色 表面光泽度高 高亮质感", sampleCatalog)
+        assertTrue("PLA" in glossyPackaging.basePolymers)
+        assertFalse("Generic 光泽/高亮 copy must not latch SILK", FinishType.SILK in glossyPackaging.finishes)
+
+        // Explicit Silk / 丝绸 / 丝光 MUST trigger FinishType.SILK
+        val realSilk = OcrNormalizer.extractFrameTokens("PLA 丝绸 白色", sampleCatalog)
+        assertTrue(FinishType.SILK in realSilk.finishes)
+
         // Exercise cached regex paths repeatedly (Bug #11)
         repeat(10) {
             val sig = OcrNormalizer.extractFrameTokens("PETG-CF15 黑色 PLA Matte 橙色", sampleCatalog)
@@ -204,5 +213,192 @@ class OcrNormalizerTest {
             assertTrue("PLA" in sig.basePolymers)
             assertTrue("black" in sig.colorKeywords)
         }
+    }
+
+    @Test
+    fun auditC1_C2_C4_C5_C6_C7_C8_C11_C13_ocrHygieneAndGuards() {
+        val auditCatalog = sampleCatalog + listOf(
+            FilamentVariant(
+                id = "PLA/PLA Silk+/White",
+                category = "PLA",
+                material = "PLA Silk+",
+                nameEn = "White",
+                nameZh = "丝绸白",
+                finish = FinishType.SILK,
+                colorsRgba = listOf("FFFFFFFF"),
+                colorsLab = listOf(listOf(100.0, 0.0, 0.0)),
+                dumps = listOf(DumpEntry(10, "11111111", 10, 1000)),
+            ),
+            FilamentVariant(
+                id = "PLA/PLA Basic Gradient/Arctic Whisper",
+                category = "PLA",
+                material = "PLA Basic Gradient",
+                nameEn = "Arctic Whisper",
+                nameZh = "极光蓝白",
+                aliases = listOf("PLA Basic", "蓝白渐变"), // Simulated stale material alias -> must be skipped by C2 guard!
+                finish = FinishType.BASIC,
+                colorType = ColorType.GRADIENT,
+                colorsRgba = listOf("FFFFFFFF", "0086D6FF"),
+                colorsLab = listOf(listOf(100.0, 0.0, 0.0), listOf(54.0, -10.0, -45.0)),
+                dumps = listOf(DumpEntry(11, "22222222", 11, 1000)),
+            ),
+            FilamentVariant(
+                id = "PLA/PLA Basic/Hot Pink",
+                category = "PLA",
+                material = "PLA Basic",
+                nameEn = "Hot Pink",
+                nameZh = "桃红色",
+                finish = FinishType.BASIC,
+                colorsRgba = listOf("F5547CFF"),
+                colorsLab = listOf(listOf(60.0, 62.0, 14.0)),
+                dumps = listOf(DumpEntry(12, "33333333", 12, 1000)),
+            ),
+            FilamentVariant(
+                id = "PLA/PLA Silk/Bronze",
+                category = "PLA",
+                material = "PLA Silk",
+                nameEn = "Bronze",
+                nameZh = "青铜色",
+                finish = FinishType.SILK,
+                colorsRgba = listOf("8E6339FF"),
+                colorsLab = listOf(listOf(46.0, 14.0, 29.0)),
+                dumps = listOf(DumpEntry(13, "44444444", 13, 1000)),
+            ),
+        )
+
+        // C1: "SUNLU PLA+ White" MUST show neutral "颜色: 白色" (NEVER "颜色: 丝绸白"!) and emit only 1 color pill
+        val whiteEn = OcrNormalizer.extractFrameTokens("SUNLU PLA+ White", auditCatalog)
+        val whiteColorPills = whiteEn.pills.filter { it.kind == TokenKind.COLOR_NAME }
+        assertEquals(1, whiteColorPills.size)
+        assertEquals("COLOR_NAME:white", whiteColorPills.first().id)
+        assertEquals("颜色: 白色", whiteColorPills.first().displayLabel)
+
+        val whiteZh = OcrNormalizer.extractFrameTokens("PLA 白色", auditCatalog)
+        assertEquals(1, whiteZh.pills.count { it.kind == TokenKind.COLOR_NAME })
+        assertEquals("颜色: 白色", whiteZh.pills.first { it.kind == TokenKind.COLOR_NAME }.displayLabel)
+
+        // C2: "Bambu Lab PLA Basic 1.75mm 1kg Refill" MUST NOT emit fake COLOR_NAME:pla basic!
+        val plaBasicLabel = OcrNormalizer.extractFrameTokens("Bambu Lab PLA Basic 1.75mm 1kg Refill", auditCatalog)
+        assertTrue("Expected zero COLOR_NAME pills on PLA Basic label, got ${plaBasicLabel.colorKeywords}", plaBasicLabel.colorKeywords.isEmpty())
+
+        // C4 + Invariant #4: Single-char CJK false positives eliminated; valid forms preserved
+        val uvAsa = OcrNormalizer.extractFrameTokens("抗紫外线 ASA 白色", auditCatalog)
+        assertFalse("抗紫外线 must not lock purple", "purple" in uvAsa.colorKeywords)
+        assertTrue("white" in uvAsa.colorKeywords)
+
+        val sparkleBlack = OcrNormalizer.extractFrameTokens("PLA 闪粉 黑色", auditCatalog)
+        assertTrue(FinishType.SPARKLE in sparkleBlack.finishes)
+        assertFalse("闪粉 must not lock pink", "pink" in sparkleBlack.colorKeywords)
+        assertTrue("black" in sparkleBlack.colorKeywords)
+
+        val cjkTraps = OcrNormalizer.extractFrameTokens("防灰尘 五金 青岛 蓝牙 空白", auditCatalog)
+        assertTrue("Non-color CJK traps must produce zero colors, got ${cjkTraps.colorKeywords}", cjkTraps.colorKeywords.isEmpty())
+
+        val pinkRed = OcrNormalizer.extractFrameTokens("PLA 粉红色", auditCatalog)
+        assertTrue("pink" in pinkRed.colorKeywords)
+        assertFalse("粉红色 must not also lock red", "red" in pinkRed.colorKeywords)
+
+        val brightPink = OcrNormalizer.extractFrameTokens("PLA 亮粉色", auditCatalog)
+        assertTrue("亮粉色 must still detect pink", "pink" in brightPink.colorKeywords)
+
+        for (validRed in listOf("PLA红", "颜色:红", "PLA 深红", "PLA 大红", "PLA 红色")) {
+            val sig = OcrNormalizer.extractFrameTokens(validRed, auditCatalog)
+            assertTrue("Expected red on '$validRed', got ${sig.colorKeywords}", "red" in sig.colorKeywords)
+        }
+        val redWood = OcrNormalizer.extractFrameTokens("PLA 红木 红外", auditCatalog)
+        assertFalse("红木/红外 must not trigger red", "red" in redWood.colorKeywords)
+
+        // C5: PA-CF / PA-GF detected as PA
+        val paCf = OcrNormalizer.extractFrameTokens("eSUN PA-CF Black 1.75mm 1kg", auditCatalog)
+        assertTrue("PA" in paCf.basePolymers)
+        assertTrue(FinishType.CF in paCf.finishes)
+        assertTrue("black" in paCf.colorKeywords)
+
+        // C6 + Invariant #3: Boilerplate traps neutralized + 1.00kg weight parsed
+        val boilerplate = OcrNormalizer.extractFrameTokens(
+            "Customer Support: support@sunlu.com 技术支撑 Print Speed: 50-100mm/s 执行标准 GB/T 通用 Qty: 1/pc Apple iOS App Nature Friendly Biodegradable 净重1.00kg",
+            auditCatalog,
+        )
+        assertTrue("Boilerplate must detect 0 polymers, got ${boilerplate.basePolymers}", boilerplate.basePolymers.isEmpty())
+        assertTrue("Boilerplate must detect 0 finishes, got ${boilerplate.rawFinishHints}", boilerplate.rawFinishHints.isEmpty())
+        assertTrue("Boilerplate must detect 0 colors, got ${boilerplate.colorKeywords}", boilerplate.colorKeywords.isEmpty())
+        assertEquals(1000, boilerplate.preferredWeightG)
+
+        val neonPink = OcrNormalizer.extractFrameTokens("天瑞 PLA 荧光粉", auditCatalog)
+        assertFalse("荧光粉 must NOT lock Night Glow", FinishType.GLOW in neonPink.finishes)
+
+        // C7: 2.85mm / 75A flag
+        assertTrue(OcrNormalizer.extractFrameTokens("TPU 75A 2.85mm Black", auditCatalog).mentions285mm)
+        assertFalse(OcrNormalizer.extractFrameTokens("TPU 95A 1.75mm Black", auditCatalog).mentions285mm)
+
+        // C8: Gray & Translucent Orange are NOT white-neutral; Translucent Clear IS
+        assertFalse(OcrNormalizer.mentionsWhiteOrLightNeutral(OcrNormalizer.extractFrameTokens("PLA Gray", auditCatalog)))
+        assertFalse(OcrNormalizer.mentionsWhiteOrLightNeutral(OcrNormalizer.extractFrameTokens("PLA Translucent Orange", auditCatalog)))
+        assertTrue(OcrNormalizer.mentionsWhiteOrLightNeutral(OcrNormalizer.extractFrameTokens("PETG Translucent Clear", auditCatalog)))
+
+        // C11: Multi-word specific colors suppress subsumed generic parent pills
+        val hotPink = OcrNormalizer.extractFrameTokens("PLA Basic Hot Pink", auditCatalog)
+        assertTrue("hot pink" in hotPink.colorKeywords)
+        assertFalse("Generic pink must be suppressed by Hot Pink", "pink" in hotPink.colorKeywords)
+
+        val bronze = OcrNormalizer.extractFrameTokens("PLA Silk Bronze", auditCatalog)
+        assertTrue("bronze" in bronze.colorKeywords)
+        assertFalse("Generic gold must be suppressed by Bronze", "gold" in bronze.colorKeywords)
+
+        // C13: extractFrameTokens().colorKeywords matches pills 1:1
+        assertEquals(
+            hotPink.pills.filter { it.kind == TokenKind.COLOR_NAME }.map { it.canonical }.toSet(),
+            hotPink.colorKeywords,
+        )
+    }
+
+    @Test
+    fun stickyOcrAccumulator_preservesFilamentTilt_evictsConflictingSpool_andDecaysStaleFinish() {
+        val acc = StickyOcrAccumulator(latchThreshold = 2)
+        var t = 1_000L
+
+        // Workflow A: Scan Spool A ("PLA Silk 白色") then tilt 90° to bare filament (20 empty frames) -> pills MUST persist!
+        acc.observeFrame("PLA Silk 白色", sampleCatalog, nowMs = t)
+        t += 300L
+        var sig = acc.observeFrame("PLA Silk 白色", sampleCatalog, nowMs = t)
+        assertTrue("PLA" in sig.basePolymers)
+        assertTrue(FinishType.SILK in sig.finishes)
+        assertTrue("white" in sig.colorKeywords)
+
+        repeat(20) {
+            t += 300L
+            sig = acc.observeFrame("", sampleCatalog, nowMs = t)
+        }
+        assertTrue("Empty frames must preserve PLA", "PLA" in sig.basePolymers)
+        assertTrue("Empty frames must preserve Silk", FinishType.SILK in sig.finishes)
+        assertTrue("Empty frames must preserve white", "white" in sig.colorKeywords)
+
+        // Workflow C: Switch to Spool B ("SUNLU PLA 白色" — same polymer & color, NO finish word!)
+        // After >= 10 text-bearing frames AND >= 3000 ms, stale Silk finish decays automatically!
+        repeat(12) {
+            t += 300L
+            sig = acc.observeFrame("SUNLU PLA 白色", sampleCatalog, nowMs = t)
+        }
+        assertTrue("PLA must remain", "PLA" in sig.basePolymers)
+        assertTrue("white must remain", "white" in sig.colorKeywords)
+        assertFalse("Stale Silk finish must decay on plain PLA White spool", FinishType.SILK in sig.finishes)
+
+        // Workflow B: Switch to Spool C ("PETG 黑色") -> 2 consecutive frames evict PLA + white cleanly!
+        t += 300L
+        acc.observeFrame("PETG 黑色", sampleCatalog, nowMs = t)
+        t += 300L
+        sig = acc.observeFrame("PETG 黑色", sampleCatalog, nowMs = t)
+        assertEquals(setOf("PETG"), sig.basePolymers)
+        assertEquals(setOf("black"), sig.colorKeywords)
+
+        // Workflow D: Scene-scoped dismissal clears after >= 8000 ms absence
+        val petgId = sig.pills.first { it.kind == TokenKind.BASE_POLYMER }.id
+        acc.dismissPill(petgId, nowMs = t)
+        t += 500L
+        assertFalse("PETG" in acc.observeFrame("PETG 黑色", sampleCatalog, nowMs = t).basePolymers)
+        t += 9_000L
+        acc.observeFrame("", sampleCatalog, nowMs = t) // expires absence
+        t += 300L
+        assertTrue("Dismissal must expire after 8s absence", "PETG" in acc.observeFrame("PETG 黑色", sampleCatalog, nowMs = t).basePolymers)
     }
 }

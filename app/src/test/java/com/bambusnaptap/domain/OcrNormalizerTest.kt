@@ -449,6 +449,99 @@ class OcrNormalizerTest {
         }
     }
 
+    @Test
+    fun img4243Regression_batchCode50101AndTemp90ANeverHijackToTpu_whileGenuineBambuCodesWork() {
+        val codeCatalog = sampleCatalog + listOf(
+            FilamentVariant(
+                id = "PLA/PLA Basic/Jade White",
+                category = "PLA",
+                material = "PLA Basic",
+                materialIds = listOf("GFA00"),
+                variantIds = listOf("A00-W1"),
+                filamentCode = "10100",
+                nameEn = "Jade White",
+                nameZh = "玉石白",
+                finish = FinishType.BASIC,
+                colorsRgba = listOf("FFFFFFFF"),
+                colorsLab = listOf(listOf(100.0, 0.0, 0.0)),
+                dumps = listOf(DumpEntry(20, "AABB0001", 20, 1000)),
+            ),
+            FilamentVariant(
+                id = "TPU/TPU 95A/Black",
+                category = "TPU",
+                material = "TPU 95A",
+                materialIds = listOf("GFU01"),
+                variantIds = listOf("U01-K0"),
+                filamentCode = "50101",
+                nameEn = "Black",
+                nameZh = "黑色",
+                finish = FinishType.FLEXIBLE,
+                colorsRgba = listOf("000000FF"),
+                colorsLab = listOf(listOf(0.0, 0.0, 0.0)),
+                dumps = emptyList(),
+            ),
+            FilamentVariant(
+                id = "TPU/TPU 95A HF/Black",
+                category = "TPU",
+                material = "TPU 95A HF",
+                materialIds = listOf("GFU00"),
+                variantIds = listOf("U00-K0"),
+                filamentCode = "51100",
+                nameEn = "Black",
+                nameZh = "黑色",
+                finish = FinishType.FLEXIBLE,
+                colorsRgba = listOf("101820FF"),
+                colorsLab = listOf(listOf(8.0, -1.0, -4.0)),
+                dumps = emptyList(),
+            ),
+        )
+
+        // 1) IMG_4243 R3D batch codes (exact, I-misread, space-split) MUST NEVER extract 50101 or TPU!
+        for (batch in listOf(
+            "CBK96P335B2504150101D",
+            "CBK96P335B2504I50101D",
+            "CBK96P335B25041 50101D",
+            "ABC-50101",
+            "50101-01",
+        )) {
+            val sig = OcrNormalizer.extractFrameTokens(
+                "R3D PETG 经济型 黑色 70-90°C 230-260°C $batch",
+                codeCatalog,
+            )
+            assertFalse("Batch '$batch' must NOT extract 50101, got ${sig.exactCodes}", "50101" in sig.exactCodes)
+            assertFalse("Batch '$batch' must NOT infer TPU, got ${sig.basePolymers}", "TPU" in sig.basePolymers)
+            assertEquals(setOf("PETG"), sig.basePolymers)
+            assertTrue("black" in sig.colorKeywords)
+        }
+
+        // Even bare "50101" on an R3D label (3rd-party brand) or without Bambu context MUST NOT latch!
+        assertTrue(OcrNormalizer.extractFrameTokens("R3D PETG 50101 黑色", codeCatalog).exactCodes.isEmpty())
+        assertTrue(OcrNormalizer.extractFrameTokens("Batch 50101 黑色", codeCatalog).exactCodes.isEmpty())
+
+        // 2) Misread temperature ranges "70-90A" / "70 - 90A" / "PETG 70-90A 黑色" MUST NEVER infer TPU!
+        for (tempMisread in listOf("70-90A", "70 - 90A", "PETG 70-90A 黑色", "PETG 90A 黑色")) {
+            val sig = OcrNormalizer.extractFrameTokens(tempMisread, codeCatalog)
+            assertFalse("'$tempMisread' must NOT infer TPU", "TPU" in sig.basePolymers)
+            assertFalse("'$tempMisread' must NOT emit locked TPU pill", sig.pills.any { it.canonical == "TPU" && it.locked })
+        }
+
+        // Bare "95A" without TPU/Shore stays pending (locked=false) on 1 frame, latches on 2 frames
+        val acc = StickyOcrAccumulator(latchThreshold = 2)
+        val f1 = acc.observeFrame("95A Black", codeCatalog, nowMs = 1000L)
+        assertFalse("Bare 95A must not lock TPU on frame 1", "TPU" in f1.basePolymers)
+        val f2 = acc.observeFrame("95A Black", codeCatalog, nowMs = 1300L)
+        assertTrue("2 consistent frames of 95A may latch TPU", "TPU" in f2.basePolymers)
+
+        // 3) Genuine Bambu labels STILL latch 5-digit codes cleanly!
+        val bambuWhite = OcrNormalizer.extractFrameTokens("Bambu Lab PLA Basic Jade White 10100", codeCatalog)
+        assertTrue("10100" in bambuWhite.exactCodes)
+        assertTrue("PLA" in bambuWhite.basePolymers)
+
+        val bambuTpu = OcrNormalizer.extractFrameTokens("Bambu Lab TPU 95A HF Black 51100", codeCatalog)
+        assertTrue("51100" in bambuTpu.exactCodes)
+        assertTrue("TPU" in bambuTpu.basePolymers)
+    }
+
     private fun extractLookbehindBodies(pattern: String): List<String> {
         val result = ArrayList<String>()
         var i = 0

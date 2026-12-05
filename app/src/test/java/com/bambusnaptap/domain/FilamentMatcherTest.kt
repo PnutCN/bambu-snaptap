@@ -455,4 +455,36 @@ class FilamentMatcherTest {
         )
         assertEquals("PLA/PLA Silk Multi-Color/Aurora Purple", aurora.candidates.first().variant.id)
     }
+
+    @Test
+    fun thermalPolymerGate_blocksConflictingBare5DigitCode_whileHonoringMatchingBambuCodes() {
+        val tpu95aBlack = variant("TPU/TPU 95A/Black", "TPU", "TPU 95A", "Black", "黑色", FinishType.FLEXIBLE, listOf("000000FF"), code = "50101", prior = 0.01)
+        val tpu95aHfBlack = variant("TPU/TPU 95A HF/Black", "TPU", "TPU 95A HF", "Black", "黑色", FinishType.FLEXIBLE, listOf("101820FF"), code = "51100", prior = 0.02)
+        val pool = catalog + listOf(tpu95aBlack, tpu95aHfBlack)
+        val whitePaper = LabColor(92.0, -0.55, 4.73)
+
+        // Layer 2: Even if a stray 5-digit code "50101" (TPU) ever entered OcrSignals alongside confirmed PETG,
+        // the thermal polymer gate MUST keep PETG HF/Black #1 and NEVER let TPU override PETG!
+        val conflictingOcr = OcrSignals(
+            exactCodes = setOf("50101"),
+            basePolymers = setOf("PETG"),
+            colorKeywords = setOf("black"),
+        )
+        val petgRes = matcher.match(pool, SnapQuery(primaryLab = whitePaper, ocrSignals = conflictingOcr))
+        assertEquals("PETG/PETG HF/Black", petgRes.candidates.first().variant.id)
+        assertTrue("Top-5 must stay 100% PETG", petgRes.candidates.all { it.variant.category == "PETG" })
+
+        // Genuine matching Bambu codes STILL hit #1!
+        val bambuWhiteRes = matcher.match(
+            pool,
+            SnapQuery(primaryLab = whitePaper, ocrSignals = OcrSignals(exactCodes = setOf("10100"), basePolymers = setOf("PLA"))),
+        )
+        assertEquals("PLA/PLA Basic/Jade White", bambuWhiteRes.candidates.first().variant.id)
+
+        val bambuTpuRes = matcher.match(
+            pool,
+            SnapQuery(primaryLab = whitePaper, ocrSignals = OcrSignals(exactCodes = setOf("51100"), basePolymers = setOf("TPU"), colorKeywords = setOf("black"))),
+        )
+        assertEquals("TPU/TPU 95A HF/Black", bambuTpuRes.candidates.first().variant.id)
+    }
 }

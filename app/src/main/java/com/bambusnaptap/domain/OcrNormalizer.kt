@@ -88,13 +88,17 @@ object OcrNormalizer {
         '樹' to '树', '脂' to '脂', '麗' to '丽', '鑽' to '钻', '寶' to '宝',
     )
 
-    private val CODE_5_DIGIT_REGEX = Regex("(?<![0-9])[1-7][0-9]{4}(?![0-9])")
+    // Layer 1 (IMG_4243 50101D -> TPU fix): strict alphanumeric/delimiter boundary + Bambu context gate
+    private val CODE_5_DIGIT_REGEX = Regex("(?<![A-Z0-9_-])[1-7][0-9]{4}(?![A-Z0-9_-])")
     private val MATERIAL_ID_REGEX = Regex("(?<![A-Z0-9])GF[A-Z][0-9O]{2}(?![A-Z0-9])")
     private val VARIANT_ID_REGEX = Regex("(?<![A-Z0-9])[A-Z][0-9O]{2}-[A-Z0-9]{2,3}(?![A-Z0-9])")
     private val WEIGHT_KG_REGEX = Regex("(?<![0-9])(1(?:\\.\\d{1,2})?)\\s*kg(?![a-z])")
     private val WEIGHT_G_REGEX = Regex("(?<![0-9])(250|500|1000)\\s*g(?![a-z])")
     private val TEMP_RANGE_REGEX = Regex("(?<![0-9])(1[789][0-9]|2[0-9]{2}|300)\\s*[-~–—to]+\\s*(1[89][0-9]|2[0-9]{2}|3[0-2][0-9])\\s*°?c?")
     private val DIAMETER_285_REGEX = Regex("(?<![0-9])2\\.85(?![0-9])|(?<![a-z0-9])75a(?![a-z0-9])")
+    // Layer 3 (Shore-A guard, Android ICU-safe): masks temperature ranges like "70-90A" / "70 - 90A" before matching Shore hardness
+    private val TEMP_DASH_SHORE_A_REGEX = Regex("\\d{2,3}\\s*[-~–—]\\s*(?:95|90|85|75)a")
+    private val SHORE_A_REGEX = Regex("(?<![a-z0-9\\-~–—])(?:95|90|85|75)a(?![a-z0-9°℃])")
 
     // Fiber-percentage suffix patterns (e.g. PETG-CF15, PLA-CF10, PA6-GF30, PA-CF, -CF, -GF) without matching GFA00
     private val CF_SUFFIX_REGEX = Regex("(?<![a-z0-9])(?:(?:pla|petg|abs|asa|pa\\d*|paht|ppa|pps|pet)[-\\s]?)?cf(?:\\d{1,2})?(?![a-z])")
@@ -148,7 +152,9 @@ object OcrNormalizer {
         KeywordRule("PLA", "PLA", listOf("pla", "聚乳酸")),
         KeywordRule("ABS", "ABS", listOf("abs")),
         KeywordRule("ASA", "ASA", listOf("asa")),
-        KeywordRule("TPU", "TPU", listOf("tpu", "软胶", "弹性体", "95a", "85a", "75a", "90a")),
+        // Layer 3: Bare Shore-A numbers (95A/90A/85A/75A) removed from instant frame-1 TPU rule
+        // and guarded separately against misread bed temperatures ("70-90°C" -> "70-90A").
+        KeywordRule("TPU", "TPU", listOf("tpu", "软胶", "弹性体")),
         // C5: Include PA-CF / PA-GF / PACF / PAGF so nylon-CF never drifts to PLA-CF (50°C thermal hazard!)
         KeywordRule("PA", "PA/尼龙", listOf("paht", "pa6", "pa12", "ppa", "pa-cf", "pa cf", "pacf", "pa-gf", "pa gf", "pagf", "nylon", "尼龙", "碳纤尼龙", "玻纤尼龙")),
         KeywordRule("PC", "PC", listOf("polycarbonate", "聚碳酸酯", "pc fr", "pc-fr")),
@@ -275,6 +281,16 @@ object OcrNormalizer {
         "透明", "全透明", "无色", "本色", "原色", "琉璃", "冰透", "水晶", "白色",
     )
 
+    // Layer 1: Known 3rd-party brands & Bambu/SKU context cues gating bare 5-digit numeric codes
+    private val THIRD_PARTY_BRAND_TOKENS = listOf(
+        "r3d", "elegoo", "sunlu", "jayo", "esun", "polymaker", "aliz", "b.bamboo", "b.ba mboo",
+        "tinmorry", "creality", "anycubic", "overture", "hatchbox", "eryone", "kingroon", "flashforge",
+        "三绿", "天瑞", "彩格", "兰博", "易生", "创想", "纵维", "爱丽兹",
+    )
+    private val BAMBU_OR_CODE_CONTEXT_TOKENS = listOf(
+        "bambu", "拓竹", "filament code", "color code", "sku", "料号", "色号", "编码", "code",
+    )
+
     /** Explicit high-precision finish canonicals that safely latch on frame 1. */
     private val HIGH_PRECISION_FINISH_CANONICALS = setOf(
         "cf", "gf", "matte", "silk", "silk+", "translucent",
@@ -391,14 +407,10 @@ object OcrNormalizer {
         val finishes = LinkedHashSet<FinishType>()
         val rawFinishHints = LinkedHashSet<String>()
 
-        // 1. Exact Bambu codes (5-digit filament code, materialId GFxxx, variantId A00-A0)
-        for (m in CODE_5_DIGIT_REGEX.findAll(upper)) {
-            val code = m.value
-            if (code in index.validCodes) {
-                exactCodes += code
-                addPill(pills, TokenKind.EXACT_CODE, code, "编码 $code", locked = true)
-            }
-        }
+        // 1. Exact Bambu codes:
+        //    - Globally unique Bambu materialId (GFxxx) & variantId (A00-A0) always match.
+        //    - Bare 5-digit numeric codes (10100..76100) require strict alphanumeric boundaries AND
+        //      Bambu/SKU context with NO known 3rd-party brand (blocks R3D batch "2504I50101D" -> 50101 TPU!).
         for (m in MATERIAL_ID_REGEX.findAll(upper)) {
             val code = m.value.replace('O', '0')
             if (code in index.validMatIds) {
@@ -411,6 +423,18 @@ object OcrNormalizer {
             if (code in index.validVarIds) {
                 exactCodes += code
                 addPill(pills, TokenKind.EXACT_CODE, code, code, locked = true)
+            }
+        }
+        val hasBambuStructId = exactCodes.isNotEmpty()
+        val hasThirdPartyBrand = THIRD_PARTY_BRAND_TOKENS.any { matchesToken(lower, it) }
+        val hasBambuCodeContext = hasBambuStructId || BAMBU_OR_CODE_CONTEXT_TOKENS.any { matchesToken(lower, it) }
+        if (!hasThirdPartyBrand && hasBambuCodeContext) {
+            for (m in CODE_5_DIGIT_REGEX.findAll(upper)) {
+                val code = m.value
+                if (code in index.validCodes) {
+                    exactCodes += code
+                    addPill(pills, TokenKind.EXACT_CODE, code, "编码 $code", locked = true)
+                }
             }
         }
 
@@ -427,6 +451,18 @@ object OcrNormalizer {
         ) {
             basePolymers += "PC"
             addPill(pills, TokenKind.BASE_POLYMER, "PC", "材质: PC", locked = true)
+        }
+        // Layer 3: Guarded Shore-A fallback (75A/85A/90A/95A) — only when NO other explicit polymer
+        // is present and NOT preceded by a temperature dash ("70-90°C" misread as "70-90A").
+        if (basePolymers.isEmpty()) {
+            val shoreScan = TEMP_DASH_SHORE_A_REGEX.replace(polymerScanLower, " ")
+            if (SHORE_A_REGEX.containsMatchIn(shoreScan)) {
+                val hasShoreCue = matchesToken(lower, "shore") || lower.contains("硬度")
+                if (hasShoreCue) {
+                    basePolymers += "TPU"
+                }
+                addPill(pills, TokenKind.BASE_POLYMER, "TPU", "材质: TPU", locked = hasShoreCue)
+            }
         }
 
         // 3. Finish & 3rd-party sub-line aliases (incl. fiber-percentage suffixes PETG-CF15 / PA6-GF30)

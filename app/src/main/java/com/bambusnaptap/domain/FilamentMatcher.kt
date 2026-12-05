@@ -117,9 +117,9 @@ class FilamentMatcher {
         val features = ArrayList<CandidateFeatures>(pool.size)
         var maxCnameScore = 0.0
         for (v in pool) {
-            val exactCodeHit = isExactCodeHit(v, ocr)
             val polymerMatches = ocr.basePolymers.isEmpty() ||
                 ocr.basePolymers.any { it.equals(v.category, ignoreCase = true) }
+            val exactCodeHit = isExactCodeHit(v, ocr, polymerMatches)
             val deltaE = if (hasColor) computeVariantDeltaE(v, query) else null
             val sColor = if (deltaE != null) exp(-(deltaE / COLOR_SIGMA).pow(2)) else 0.0
             val sMat = computeMaterialScore(v, ocr)
@@ -393,10 +393,23 @@ class FilamentMatcher {
         return singleColorDist(sample1, 0)
     }
 
-    private fun isExactCodeHit(variant: FilamentVariant, ocr: OcrSignals): Boolean {
+    /**
+     * Layer 2 (Hard Thermal Polymer Gate Over Bare 5-Digit Codes):
+     * - Globally unique Bambu RFID `variantIds` (e.g. `A00-A0`) always count as exact hits.
+     * - Bare 5-digit `filamentCode` (e.g. `50101`) is ONLY accepted when it agrees with any
+     *   confirmed OCR base polymer (or when `ocr.basePolymers` is empty), so a misread batch
+     *   number can NEVER override a confirmed polymer like `PETG` with `TPU`!
+     */
+    private fun isExactCodeHit(
+        variant: FilamentVariant,
+        ocr: OcrSignals,
+        polymerMatches: Boolean,
+    ): Boolean {
         if (ocr.exactCodes.isEmpty()) return false
-        if (variant.filamentCode != null && variant.filamentCode in ocr.exactCodes) return true
         if (variant.variantIds.any { it.uppercase() in ocr.exactCodes }) return true
+        if (variant.filamentCode != null && variant.filamentCode in ocr.exactCodes) {
+            return polymerMatches || ocr.basePolymers.isEmpty()
+        }
         return false
     }
 

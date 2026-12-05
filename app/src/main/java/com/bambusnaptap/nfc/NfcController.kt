@@ -8,6 +8,7 @@ import android.nfc.tech.MifareClassic
 import android.nfc.tech.NfcA
 import android.os.Bundle
 import android.util.Log
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -40,6 +41,12 @@ class NfcController(
     }
 
     private val scope = CoroutineScope(SupervisorJob() + nfcDispatcher + exceptionHandler)
+
+    /**
+     * Bug #13 fix: Drops RF micro-bounces immediately while an active NFC probe/write/wipe is in flight
+     * instead of queuing stale [Tag] handles behind [nfcDispatcher].
+     */
+    private val isDispatching = AtomicBoolean(false)
 
     @Volatile
     private var attachedActivity: Activity? = null
@@ -82,29 +89,52 @@ class NfcController(
         adapter.enableReaderMode(
             activity,
             { tag: Tag ->
-                scope.launch {
-                    val event = try {
-                        classifyRawTag(tag)
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (t: Throwable) {
-                        Log.w(TAG, "Failed to classify discovered NFC tag", t)
-                        return@launch
-                    }
-                    try {
-                        onTagEvent(event)
-                    } catch (ce: CancellationException) {
-                        if (event is NfcTagEvent.MifareTagDiscovered) runCatching { event.io.close() }
-                        throw ce
-                    } catch (t: Throwable) {
-                        Log.w(TAG, "NFC tag event handler threw unexpectedly", t)
-                        if (event is NfcTagEvent.MifareTagDiscovered) runCatching { event.io.close() }
-                    }
-                }
+                dispatchTag(
+                    classify = { classifyRawTag(tag) },
+                    onTagEvent = onTagEvent,
+                )
             },
             flags,
             options,
         )
+        return true
+    }
+
+    /**
+     * Serialized, busy-dropping dispatcher entry point (internal for deterministic JVM unit tests).
+     * Returns `true` if accepted for execution, or `false` if dropped because another tag operation is active.
+     */
+    internal fun dispatchTag(
+        classify: () -> NfcTagEvent,
+        onTagEvent: suspend (NfcTagEvent) -> Unit,
+    ): Boolean {
+        if (!isDispatching.compareAndSet(false, true)) {
+            runCatching { Log.d(TAG, "Dropping concurrent NFC tag bounce while previous tag is active") }
+            return false
+        }
+        try {
+            scope.launch {
+                var discoveredIo: MifareTagIo? = null
+                try {
+                    val event = classify()
+                    if (event is NfcTagEvent.MifareTagDiscovered) {
+                        discoveredIo = event.io
+                    }
+                    onTagEvent(event)
+                } catch (ce: CancellationException) {
+                    discoveredIo?.let { runCatching { it.close() } }
+                    throw ce
+                } catch (t: Throwable) {
+                    runCatching { Log.w(TAG, "NFC tag event handling failed", t) }
+                    discoveredIo?.let { runCatching { it.close() } }
+                } finally {
+                    isDispatching.set(false)
+                }
+            }
+        } catch (t: Throwable) {
+            isDispatching.set(false)
+            throw t
+        }
         return true
     }
 

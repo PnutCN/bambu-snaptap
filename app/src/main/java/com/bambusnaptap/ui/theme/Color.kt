@@ -1,45 +1,106 @@
 package com.bambusnaptap.ui.theme
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 
-// Brand & Industrial Craft Accent (Bambu Jade Green inspired)
-val JadePrimary = Color(0xFF009E3D)
-val JadePrimaryDark = Color(0xFF3DDB77)
-val JadeContainerLight = Color(0xFFD6F7E0)
-val JadeContainerDark = Color(0xFF004F1F)
+/**
+ * Official HarmonyOS NEXT Color Token palette mapped for Bambu SnapTap.
+ * Reference: `/Users/pnut/Projects/design-guidelines/content/harmonyos-design/通用设计基础/视觉风格/color-0000001776857164.md`
+ * and `系统特性-能力/系统特性/dark-mode-0000001823255497.md`.
+ */
+@Immutable
+data class HarmonyColors(
+    val isDark: Boolean,
+    // Custom App Brand (Bambu Jade) + 10% / 20% emphasize tints
+    val brand: Color,
+    val brandOnColor: Color,
+    val brandTint: Color,
+    val brandTintStrong: Color,
+    // System Info (HarmonyOS Cosmos Blue #0A59F7 / #317AF7)
+    val info: Color,
+    val infoTint: Color,
+    // Semantic confirm / alert / warning (exact HarmonyOS ARGB tokens)
+    val confirm: Color,
+    val confirmText: Color,
+    val confirmTint: Color,
+    val alert: Color,
+    val alertTint: Color,
+    val warning: Color,
+    val warningTint: Color,
+    // Surface hierarchy (Snow-field Gray #F1F3F5 + #FFFFFF Light; OLED #000000 + #202224 Dark)
+    val canvas: Color,
+    val card: Color,
+    val sheet: Color,
+    val controlFill: Color,
+    val controlFillPressed: Color,
+    val divider: Color,
+    // 4-level HarmonyOS opacity text & icon hierarchy (90% / 60% / 40% / 20%)
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val textTertiary: Color,
+    val textDisabled: Color,
+    // Camera immersive dark-surface overlay tokens (constant legibility over live feed)
+    val cameraGlass: Color,
+    val cameraGlassBorder: Color,
+    val cameraCardBg: Color,
+)
 
-// Semantic Safety Colors (NFC Modes & Verification)
-val SafeGreen = Color(0xFF15803D)
-val SafeGreenBg = Color(0xFFDCFCE7)
-val SafeGreenDark = Color(0xFF4ADE80)
-val SafeGreenBgDark = Color(0xFF143521)
+val HarmonyLightColors = HarmonyColors(
+    isDark = false,
+    brand = Color(0xFF009E3D),
+    brandOnColor = Color.White,
+    brandTint = Color(0x19009E3D),
+    brandTintStrong = Color(0x33009E3D),
+    info = Color(0xFF0A59F7),
+    infoTint = Color(0x190A59F7),
+    confirm = Color(0xFF64BB5C),
+    confirmText = Color(0xFF1F7A36),
+    confirmTint = Color(0x1F64BB5C),
+    alert = Color(0xFFED6F21),
+    alertTint = Color(0x1FED6F21),
+    warning = Color(0xFFE84026),
+    warningTint = Color(0x1FE84026),
+    canvas = Color(0xFFF1F3F5), // 雪域灰 background_secondary
+    card = Color(0xFFFFFFFF),   // comp_background_primary
+    sheet = Color(0xFFF7F8FA),
+    controlFill = Color(0x0C000000),        // comp_background_tertiary (5%)
+    controlFillPressed = Color(0x19000000), // comp_background_secondary (10%)
+    divider = Color(0x19000000),            // subtle 1px hairline
+    textPrimary = Color(0xE5000000),        // font_primary (90%)
+    textSecondary = Color(0x99000000),      // font_secondary (60%)
+    textTertiary = Color(0x66000000),       // font_tertiary (40%)
+    textDisabled = Color(0x33000000),       // font_fourth (20%)
+    cameraGlass = Color(0x8C000000),
+    cameraGlassBorder = Color(0x2EFFFFFF),
+    cameraCardBg = Color(0xE617191C),
+)
 
-val InfoBlue = Color(0xFF1D4ED8)
-val InfoBlueBg = Color(0xFFDBEAFE)
-val InfoBlueDark = Color(0xFF60A5FA)
-val InfoBlueBgDark = Color(0xFF172554)
-
-val WarnAmber = Color(0xFFB45309)
-val WarnAmberBg = Color(0xFFFEF3C7)
-val WarnAmberDark = Color(0xFFFBBF24)
-val WarnAmberBgDark = Color(0xFF452408)
-
-val DangerRed = Color(0xFFB91C1C)
-val DangerRedBg = Color(0xFFFEE2E2)
-val DangerRedDark = Color(0xFFF87171)
-val DangerRedBgDark = Color(0xFF451212)
-
-// Neutrals
-val LightBackground = Color(0xFFF6F7F9)
-val LightSurface = Color(0xFFFFFFFF)
-val LightSurfaceVariant = Color(0xFFECEFF3)
-val LightOnSurface = Color(0xFF111827)
-val LightOnSurfaceVariant = Color(0xFF4B5563)
-val LightOutline = Color(0xFFD1D5DB)
-
-val DarkBackground = Color(0xFF0F1216)
-val DarkSurface = Color(0xFF171B21)
-val DarkSurfaceVariant = Color(0xFF232933)
-val DarkOnSurface = Color(0xFFF3F4F6)
-val DarkOnSurfaceVariant = Color(0xFF9CA3AF)
-val DarkOutline = Color(0xFF374151)
+val HarmonyDarkColors = HarmonyColors(
+    isDark = true,
+    brand = Color(0xFF2BD468),
+    brandOnColor = Color(0xFF00290E),
+    brandTint = Color(0x242BD468),
+    brandTintStrong = Color(0x382BD468),
+    info = Color(0xFF317AF7),
+    infoTint = Color(0x29317AF7),
+    confirm = Color(0xFF5BA854),
+    confirmText = Color(0xFF6FD067),
+    confirmTint = Color(0x265BA854),
+    alert = Color(0xFFDB6B42),
+    alertTint = Color(0x29DB6B42),
+    warning = Color(0xFFD94838),
+    warningTint = Color(0x29D94838),
+    canvas = Color(0xFF000000), // OLED True Black
+    card = Color(0xFF202224),   // comp_background_primary Dark
+    sheet = Color(0xFF191A1C),  // background_secondary Dark
+    controlFill = Color(0x12FFFFFF),        // comp_background_tertiary Dark
+    controlFillPressed = Color(0x1FFFFFFF), // comp_background_secondary Dark
+    divider = Color(0x1FFFFFFF),            // subtle dark hairline
+    textPrimary = Color(0xE5FFFFFF),        // font_primary Dark (90% -> caps contrast <17.6:1)
+    textSecondary = Color(0x99FFFFFF),      // font_secondary Dark (60%)
+    textTertiary = Color(0x66FFFFFF),       // font_tertiary Dark (40%)
+    textDisabled = Color(0x33FFFFFF),       // font_fourth Dark (20%)
+    cameraGlass = Color(0x99000000),
+    cameraGlassBorder = Color(0x2EFFFFFF),
+    cameraCardBg = Color(0xEB17191C),
+)

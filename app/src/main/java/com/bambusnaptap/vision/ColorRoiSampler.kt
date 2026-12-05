@@ -31,15 +31,18 @@ data class RoiSampleResult(
     val isHighGlare: Boolean,
 )
 
+data class RoiCircleBounds(
+    val centerX: Int,
+    val centerY: Int,
+    val radius: Int,
+)
+
 /**
- * Zero-copy YUV_420_888 central circular ROI (`r = 4%` of min dimension) CIELAB sampler.
+ * Zero-copy YUV_420_888 central circular ROI (`r = 4%` of min visible viewport dim) CIELAB sampler.
  *
- * Implements the robust estimator specified in #9 / #18:
- * - Reads only pixels inside the central crosshair circle directly from YUV planes (<0.3 ms)
- * - Rejects specular glare (`max(R,G,B) >= 250`) EXCEPT on genuine white filament (>80% Y>215 & S<0.12)
- * - Rejects dark shadow grooves between strands (bottom 20% luminance) and top bright outliers
- *   via the 25th–75th luminance band
- * - Computes component-wise median D65/2° CIELAB + 4-frame EMA + spatial MAD telemetry
+ * Bug #9 Fix:
+ * - Honors `imageProxy.cropRect` (populated by CameraX `UseCaseGroup` + `previewView.viewPort`)
+ *   so the sampled circle matches the exact visual center of the on-screen crosshair reticle.
  */
 class ColorRoiSampler(
     private val emaAlpha: Double = 0.40,
@@ -72,6 +75,16 @@ class ColorRoiSampler(
         val height = imageProxy.height
         if (width <= 0 || height <= 0) return null
 
+        val crop = imageProxy.cropRect
+        val bounds = computeCropRoiBounds(
+            frameWidth = width,
+            frameHeight = height,
+            cropLeft = crop.left,
+            cropTop = crop.top,
+            cropRight = crop.right,
+            cropBottom = crop.bottom,
+        )
+
         val yPlane = imageProxy.planes[0]
         val uPlane = imageProxy.planes[1]
         val vPlane = imageProxy.planes[2]
@@ -91,9 +104,9 @@ class ColorRoiSampler(
         val uLimit = uBuf.limit()
         val vLimit = vBuf.limit()
 
-        val cx = width / 2
-        val cy = height / 2
-        val radius = max(4, (min(width, height) * 0.04).roundToInt())
+        val cx = bounds.centerX
+        val cy = bounds.centerY
+        val radius = bounds.radius
         val radiusSq = radius * radius
         // Cap sampled pixel count to ~800-1200 even on 1080p frames (<0.3 ms)
         val step = max(1, radius / 16)
@@ -177,7 +190,6 @@ class ColorRoiSampler(
         val isGenuineWhite = (whiteLikeCount.toDouble() / count) > 0.80
         val effectiveGlareRatio = if (isGenuineWhite) 0.0 else glareCount.toDouble() / count
 
-        // Collect surviving indices after glare rejection
         val surviving = IntArray(count)
         var survCount = 0
         for (i in 0 until count) {
@@ -231,7 +243,6 @@ class ColorRoiSampler(
         val medBl = medianInt(bandBl)
         val medY = medianDouble(bandY)
 
-        // Spatial MAD of ΔE76 inside retained band
         val deltas = DoubleArray(bandSize) { k ->
             val dL = bandL[k] - medL
             val dA = bandA[k] - medA
@@ -240,7 +251,6 @@ class ColorRoiSampler(
         }
         val spatialMad = medianDouble(deltas)
 
-        // 4-frame EMA + temporal drift
         val temporalDrift: Double
         if (frameCount == 0) {
             emaL = medL
@@ -299,6 +309,31 @@ class ColorRoiSampler(
         private const val ZN = 1.08883
         private const val EPSILON = 216.0 / 24389.0
         private const val KAPPA = 24389.0 / 27.0
+
+        /**
+         * Pure JVM helper computing circular ROI bounds inside [cropLeft..cropRight, cropTop..cropBottom]
+         * clamped to `[0..frameWidth, 0..frameHeight]`. Falls back to full frame if crop is invalid/empty.
+         */
+        fun computeCropRoiBounds(
+            frameWidth: Int,
+            frameHeight: Int,
+            cropLeft: Int,
+            cropTop: Int,
+            cropRight: Int,
+            cropBottom: Int,
+        ): RoiCircleBounds {
+            val cl = cropLeft.coerceIn(0, frameWidth)
+            val ct = cropTop.coerceIn(0, frameHeight)
+            val cr = cropRight.coerceIn(0, frameWidth)
+            val cb = cropBottom.coerceIn(0, frameHeight)
+            val validCrop = (cr - cl) >= 8 && (cb - ct) >= 8
+            val activeW = if (validCrop) cr - cl else frameWidth
+            val activeH = if (validCrop) cb - ct else frameHeight
+            val cx = if (validCrop) (cl + cr) / 2 else frameWidth / 2
+            val cy = if (validCrop) (ct + cb) / 2 else frameHeight / 2
+            val radius = max(4, (min(activeW, activeH) * 0.04).roundToInt())
+            return RoiCircleBounds(centerX = cx, centerY = cy, radius = radius)
+        }
 
         /**
          * IEC 61966-2-1 sRGB [0..255] -> CIE D65/2° Lab.

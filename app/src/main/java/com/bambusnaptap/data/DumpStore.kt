@@ -7,6 +7,7 @@
 package com.bambusnaptap.data
 
 import android.content.Context
+import com.bambusnaptap.data.db.UserImportedDumpDao
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -27,7 +28,8 @@ data class DumpHeader(
 )
 
 /**
- * Lossless 48-data-block (768-byte) MIFARE Classic 1K payload from Data48 dumps.bin.
+ * Lossless 48-data-block (768-byte) MIFARE Classic 1K payload from Data48 dumps.bin
+ * or local user_imported_dumps table.
  * Contains all data blocks (sectors 0..15, blocks 0..2) in exact sector order; the 16
  * sector trailers are omitted from storage and synthesized via HKDF-SHA256 at write time.
  */
@@ -120,10 +122,21 @@ data class Data48Dump(
 
 class DumpStore(
     private val streamOpener: () -> InputStream,
+    private val importedDumpDao: UserImportedDumpDao?,
 ) {
-    constructor(context: Context) : this({ context.assets.open(CatalogRepository.DUMPS_ASSET_PATH) })
+    constructor(streamOpener: () -> InputStream) : this(
+        streamOpener = streamOpener,
+        importedDumpDao = null,
+    )
+
+    constructor(context: Context, importedDumpDao: UserImportedDumpDao? = null) : this(
+        streamOpener = { context.assets.open(CatalogRepository.DUMPS_ASSET_PATH) },
+        importedDumpDao = importedDumpDao,
+    )
 
     private val headerMutex = Mutex()
+
+    @Volatile
     private var cachedHeader: DumpHeader? = null
 
     suspend fun readHeader(): DumpHeader {
@@ -158,6 +171,27 @@ class DumpStore(
         }
     }
 
+    /**
+     * Unified dump loader supporting both bundled asset records ([dumpIndex] >= 0)
+     * and locally imported genuine spool dumps ([dumpIndex] == [IMPORTED_DUMP_INDEX]).
+     */
+    suspend fun readDumpByAllocation(dumpIndex: Int, uidHex: String): Data48Dump {
+        if (dumpIndex >= 0) {
+            return readDump(dumpIndex)
+        }
+        val dao = requireNotNull(importedDumpDao) {
+            "UserImportedDumpDao is required to load user-imported dump UID=$uidHex"
+        }
+        val normUid = uidHex.trim().uppercase()
+        val entity = withContext(Dispatchers.IO) { dao.getByUid(normUid) }
+            ?: error("User-imported dump not found for UID=$normUid")
+        val dump = Data48Dump(dumpIndex = IMPORTED_DUMP_INDEX, rawBytes768 = entity.rawData48)
+        check(dump.isBccValid) {
+            "Corrupt user-imported dump (UID=${dump.uidHex}): BCC mismatch"
+        }
+        return dump
+    }
+
     /** Verifies header fields and full payload CRC32 across all records. */
     suspend fun verifyIntegrity(): Boolean = withContext(Dispatchers.IO) {
         streamOpener().use { input ->
@@ -184,6 +218,7 @@ class DumpStore(
         const val DATA_BLOCK_COUNT = 48
         const val BLOCK_SIZE = 16
         const val RECORD_STRIDE = DATA_BLOCK_COUNT * BLOCK_SIZE // 768 bytes
+        const val IMPORTED_DUMP_INDEX = -1
 
         internal fun parseHeader(headerBytes: ByteArray): DumpHeader {
             require(headerBytes.size == HEADER_SIZE) { "Header must be $HEADER_SIZE bytes" }

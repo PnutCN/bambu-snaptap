@@ -1,30 +1,36 @@
 package com.bambusnaptap.ui
 
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.nfc.NfcAdapter
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -35,10 +41,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -49,6 +59,7 @@ import com.bambusnaptap.data.AppSettings
 import com.bambusnaptap.nfc.NfcHardwareSupport
 import com.bambusnaptap.ui.catalog.CatalogScreen
 import com.bambusnaptap.ui.catalog.CatalogViewModel
+import com.bambusnaptap.ui.components.HarmonyCircularIconButton
 import com.bambusnaptap.ui.components.SnapTapIcons
 import com.bambusnaptap.ui.inspector.InspectorScreen
 import com.bambusnaptap.ui.inspector.InspectorViewModel
@@ -58,10 +69,8 @@ import com.bambusnaptap.ui.settings.SettingsScreen
 import com.bambusnaptap.ui.settings.SettingsViewModel
 import com.bambusnaptap.ui.snap.SnapScreen
 import com.bambusnaptap.ui.snap.SnapViewModel
-import com.bambusnaptap.ui.theme.DangerRed
-import com.bambusnaptap.ui.theme.DangerRedBg
-import com.bambusnaptap.ui.theme.WarnAmber
-import com.bambusnaptap.ui.theme.WarnAmberBg
+import com.bambusnaptap.ui.theme.HarmonyDarkColors
+import com.bambusnaptap.ui.theme.HarmonyTheme
 import com.bambusnaptap.ui.write.TapWriteSheet
 import com.bambusnaptap.ui.write.TapWriteViewModel
 
@@ -76,13 +85,15 @@ enum class MainTab(
     LEDGER("台账", "料卷与 UID 台账", SnapTapIcons.SpoolLedger),
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BambuSnapTapApp(
     container: AppContainer,
     activity: Activity,
     hasCameraPermission: Boolean,
+    isCameraPermissionPermanentlyDenied: Boolean,
     onRequestCameraPermission: () -> Unit,
+    onOpenAppSettings: () -> Unit,
+    onImmersiveDarkChromeChanged: (Boolean) -> Unit,
 ) {
     val snapViewModel: SnapViewModel = viewModel(factory = SnapViewModel.Factory(container))
     val catalogViewModel: CatalogViewModel = viewModel(factory = CatalogViewModel.Factory(container))
@@ -100,6 +111,26 @@ fun BambuSnapTapApp(
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val colors = HarmonyTheme.colors
+
+    val isFullBleedCamera = !showSettings && currentTab == MainTab.SNAP && hasCameraPermission
+
+    // Sync system status/navigation bar icon polarity with MainActivity (Bug #6)
+    LaunchedEffect(isFullBleedCamera) {
+        onImmersiveDarkChromeChanged(isFullBleedCamera)
+    }
+
+    // Bug #7 Fix & HarmonyOS 2.1.1.1: System Back from Settings returns to the active tab
+    BackHandler(enabled = showSettings) {
+        showSettings = false
+    }
+
+    // Bug #15 Fix: Auto-cancel armed wipe/restore whenever leaving the Inspector tab or opening Settings
+    LaunchedEffect(currentTab, showSettings) {
+        if (showSettings || currentTab != MainTab.INSPECTOR) {
+            inspectorViewModel.onLeaveInspectorTab()
+        }
+    }
 
     var nfcSupport by remember {
         mutableStateOf(
@@ -117,8 +148,7 @@ fun BambuSnapTapApp(
         )
     }
 
-    // Lifecycle-scoped foreground-only NFC ReaderMode:
-    // Active ONLY when TapWriteSheet is open OR InspectorScreen is foregrounded!
+    // Lifecycle-scoped foreground-only NFC ReaderMode + live BroadcastReceiver for NFC toggle (Bug #13)
     val nfcReaderNeeded = tapWriteState.isOpen || (currentTab == MainTab.INSPECTOR && !showSettings)
 
     DisposableEffect(activity, lifecycleOwner, nfcReaderNeeded, settings.unsupportedMifareHardware) {
@@ -153,135 +183,157 @@ fun BambuSnapTapApp(
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
+
+        // Bug #13 Fix: React immediately when user toggles NFC in HyperOS Control Center
+        val nfcStateReceiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action == NfcAdapter.ACTION_ADAPTER_STATE_CHANGED) {
+                    val state = intent.getIntExtra(NfcAdapter.EXTRA_ADAPTER_STATE, NfcAdapter.STATE_OFF)
+                    if (state == NfcAdapter.STATE_ON || state == NfcAdapter.STATE_OFF) {
+                        val resumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                        syncReaderMode(resumed)
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter(NfcAdapter.ACTION_ADAPTER_STATE_CHANGED)
+        runCatching {
+            ContextCompat.registerReceiver(
+                context,
+                nfcStateReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
+
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            runCatching { context.unregisterReceiver(nfcStateReceiver) }
             container.nfcController.disableReaderMode(activity)
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = if (showSettings) "设置" else currentTab.title,
-                        fontWeight = FontWeight.Bold,
-                    )
-                },
-                navigationIcon = {
-                    if (showSettings) {
-                        IconButton(onClick = { showSettings = false }) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                        }
-                    }
-                },
-                actions = {
-                    if (!showSettings) {
-                        IconButton(onClick = { showSettings = true }) {
-                            Icon(Icons.Default.Settings, contentDescription = "设置")
-                        }
-                    }
-                },
+    val openNfcSettings: () -> Unit = {
+        runCatching {
+            context.startActivity(Intent(Settings.ACTION_NFC_SETTINGS))
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(if (isFullBleedCamera) Color.Black else colors.canvas),
+    ) {
+        // HarmonyOS NEXT Flat Title Bar (hidden ONLY on full-bleed camera "一拍" where ⚙️ floats in-viewfinder!)
+        if (!isFullBleedCamera) {
+            HarmonyTitleBar(
+                title = if (showSettings) "设置" else currentTab.title,
+                isSubPage = showSettings,
+                onBack = { showSettings = false },
+                onOpenSettings = { showSettings = true },
             )
-        },
-        bottomBar = {
-            if (!showSettings) {
-                NavigationBar {
-                    MainTab.entries.forEach { tab ->
-                        NavigationBarItem(
-                            selected = currentTab == tab,
-                            onClick = { currentTab = tab },
-                            icon = {
-                                Icon(
-                                    imageVector = tab.icon,
-                                    contentDescription = tab.label,
-                                    modifier = Modifier.size(22.dp),
+            NfcHardwareGuardBanner(
+                support = nfcSupport,
+                onOpenNfcSettings = openNfcSettings,
+            )
+        }
+
+        // Main Content Area
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            if (showSettings) {
+                SettingsScreen(
+                    viewModel = settingsViewModel,
+                    nfcHardwareSupport = nfcSupport,
+                    onRefreshNfcSupport = {
+                        nfcSupport = container.nfcController.checkHardwareSupport(
+                            context = context,
+                            cachedUnsupportedHardware = false,
+                        )
+                    },
+                )
+            } else {
+                when (currentTab) {
+                    MainTab.SNAP -> {
+                        val cameraNfcBanner: (@Composable () -> Unit)? = if (
+                            isFullBleedCamera &&
+                            nfcSupport != NfcHardwareSupport.CONFIRMED_MIFARE &&
+                            nfcSupport != NfcHardwareSupport.UNCONFIRMED_UNTIL_TAP
+                        ) {
+                            {
+                                NfcHardwareGuardBanner(
+                                    support = nfcSupport,
+                                    onOpenNfcSettings = openNfcSettings,
+                                    floatingOnCamera = true,
                                 )
+                            }
+                        } else {
+                            null
+                        }
+                        SnapScreen(
+                            viewModel = snapViewModel,
+                            hasCameraPermission = hasCameraPermission,
+                            isCameraPermissionPermanentlyDenied = isCameraPermissionPermanentlyDenied,
+                            isScreenActive = !tapWriteState.isOpen,
+                            onRequestCameraPermission = onRequestCameraPermission,
+                            onOpenAppSettings = onOpenAppSettings,
+                            onOpenSettings = { showSettings = true },
+                            onNavigateToCatalog = { seed ->
+                                if (seed.isNotBlank()) {
+                                    catalogViewModel.applySnapSeedQuery(seed)
+                                }
+                                currentTab = MainTab.CATALOG
                             },
-                            label = { Text(tab.label) },
+                            onStartWriteVariant = { variant ->
+                                tapWriteViewModel.openForVariant(variant)
+                            },
+                            nfcBanner = cameraNfcBanner,
+                        )
+                    }
+
+                    MainTab.CATALOG -> {
+                        CatalogScreen(
+                            viewModel = catalogViewModel,
+                            onSelectVariant = { variant ->
+                                tapWriteViewModel.openForVariant(variant)
+                            },
+                        )
+                    }
+
+                    MainTab.INSPECTOR -> {
+                        InspectorScreen(
+                            viewModel = inspectorViewModel,
+                            onCloneVariantToNewTag = { variant ->
+                                tapWriteViewModel.openForVariant(variant)
+                            },
+                        )
+                    }
+
+                    MainTab.LEDGER -> {
+                        LedgerScreen(
+                            viewModel = ledgerViewModel,
+                            onWriteAnotherSpool = { variant ->
+                                tapWriteViewModel.openForVariant(variant)
+                            },
+                            onTopUpSecondTag = { spoolId, variant ->
+                                tapWriteViewModel.openForSecondTagTopUp(spoolId, variant)
+                            },
                         )
                     }
                 }
             }
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        ) {
-            // Non-blocking NFC capability banner (never warns falsely on UNCONFIRMED_UNTIL_TAP!)
-            NfcHardwareGuardBanner(
-                support = nfcSupport,
-                onOpenNfcSettings = {
-                    runCatching {
-                        context.startActivity(Intent(Settings.ACTION_NFC_SETTINGS))
-                    }
-                },
+        }
+
+        // HarmonyOS NEXT Flat 56dp BottomTab (hidden on sub-page Settings; dark OLED bar on full-bleed camera)
+        if (!showSettings) {
+            HarmonyBottomTabBar(
+                currentTab = currentTab,
+                darkCameraSurface = isFullBleedCamera,
+                onSelectTab = { currentTab = it },
             )
-
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                if (showSettings) {
-                    SettingsScreen(
-                        viewModel = settingsViewModel,
-                        nfcHardwareSupport = nfcSupport,
-                        onRefreshNfcSupport = {
-                            nfcSupport = container.nfcController.checkHardwareSupport(
-                                context = context,
-                                cachedUnsupportedHardware = false,
-                            )
-                        },
-                    )
-                } else {
-                    when (currentTab) {
-                        MainTab.SNAP -> {
-                            SnapScreen(
-                                viewModel = snapViewModel,
-                                hasCameraPermission = hasCameraPermission,
-                                isScreenActive = !tapWriteState.isOpen,
-                                onRequestCameraPermission = onRequestCameraPermission,
-                                onNavigateToCatalog = { seed ->
-                                    if (seed.isNotBlank()) catalogViewModel.setQuery(seed)
-                                    currentTab = MainTab.CATALOG
-                                },
-                                onStartWriteVariant = { variant ->
-                                    tapWriteViewModel.openForVariant(variant)
-                                },
-                            )
-                        }
-
-                        MainTab.CATALOG -> {
-                            CatalogScreen(
-                                viewModel = catalogViewModel,
-                                onSelectVariant = { variant ->
-                                    tapWriteViewModel.openForVariant(variant)
-                                },
-                            )
-                        }
-
-                        MainTab.INSPECTOR -> {
-                            InspectorScreen(
-                                viewModel = inspectorViewModel,
-                                onCloneVariantToNewTag = { variant ->
-                                    tapWriteViewModel.openForVariant(variant)
-                                },
-                            )
-                        }
-
-                        MainTab.LEDGER -> {
-                            LedgerScreen(
-                                viewModel = ledgerViewModel,
-                                onWriteAnotherSpool = { variant ->
-                                    tapWriteViewModel.openForVariant(variant)
-                                },
-                                onTopUpSecondTag = { spoolId, variant ->
-                                    tapWriteViewModel.openForSecondTagTopUp(spoolId, variant)
-                                },
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -302,61 +354,193 @@ fun BambuSnapTapApp(
     }
 }
 
+/**
+ * HarmonyOS NEXT Flat `56dp` Title Bar (`titlebar-0000001929842344.md`):
+ * - Seamless canvas background (`0dp` elevation), `16dp` outer horizontal padding
+ * - Root tabs: `Title_M 24sp Bold` + circular `40dp` Settings icon button (`48dp` touch target)
+ * - Sub-page (`设置`): circular `40dp` Back icon button + `Title_S 20sp Bold`
+ */
+@Composable
+private fun HarmonyTitleBar(
+    title: String,
+    isSubPage: Boolean,
+    onBack: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val colors = HarmonyTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.canvas)
+            .statusBarsPadding()
+            .height(56.dp)
+            .padding(start = if (isSubPage) 8.dp else 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (isSubPage) {
+            HarmonyCircularIconButton(
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "返回",
+                onClick = onBack,
+            )
+            Spacer(Modifier.width(4.dp))
+        }
+
+        Text(
+            text = title,
+            style = if (isSubPage) {
+                MaterialTheme.typography.headlineSmall
+            } else {
+                MaterialTheme.typography.headlineMedium
+            },
+            color = colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+
+        if (!isSubPage) {
+            HarmonyCircularIconButton(
+                icon = Icons.Default.Settings,
+                contentDescription = "设置",
+                onClick = onOpenSettings,
+            )
+        }
+    }
+}
+
+/**
+ * HarmonyOS NEXT Flat `56dp` BottomTab (`bottomtab-0000001929842352.md`):
+ * - `24dp` icons + `10sp` labels, clean `0.5dp` hairline top divider, zero Material pill bubbles
+ * - Adapts seamlessly to dark OLED surface on the full-bleed camera tab
+ */
+@Composable
+private fun HarmonyBottomTabBar(
+    currentTab: MainTab,
+    darkCameraSurface: Boolean,
+    onSelectTab: (MainTab) -> Unit,
+) {
+    val colors = HarmonyTheme.colors
+    val barBg = if (darkCameraSurface) Color(0xFF0E1012) else colors.canvas
+    val dividerColor = if (darkCameraSurface) HarmonyDarkColors.cameraGlassBorder else colors.divider
+    val activeTint = if (darkCameraSurface) HarmonyDarkColors.brand else colors.brand
+    val inactiveTint = if (darkCameraSurface) Color.White.copy(alpha = 0.62f) else colors.textSecondary
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(barBg)
+            .navigationBarsPadding(),
+    ) {
+        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MainTab.entries.forEach { tab ->
+                val selected = currentTab == tab
+                val tint = if (selected) activeTint else inactiveTint
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(56.dp)
+                        .clickable { onSelectTab(tab) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = tab.icon,
+                        contentDescription = tab.label,
+                        tint = tint,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = tab.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = tint,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun NfcHardwareGuardBanner(
     support: NfcHardwareSupport,
     onOpenNfcSettings: () -> Unit,
+    floatingOnCamera: Boolean = false,
 ) {
+    val colors = HarmonyTheme.colors
+    val shapeMod = if (floatingOnCamera) Modifier.clip(RoundedCornerShape(14.dp)) else Modifier
     when (support) {
         NfcHardwareSupport.NFC_DISABLED -> {
+            val bg = if (floatingOnCamera) HarmonyDarkColors.cameraCardBg else colors.alertTint
+            val fg = if (floatingOnCamera) HarmonyDarkColors.alert else colors.alert
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(WarnAmberBg)
+                    .then(shapeMod)
+                    .background(bg)
                     .clickable(onClick = onOpenNfcSettings)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = "NFC 未开启 · 点此前往系统设置打开",
-                    color = WarnAmber,
+                    color = fg,
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                Spacer(Modifier.width(8.dp))
                 Text(
                     text = "去打开 →",
-                    color = WarnAmber,
+                    color = fg,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                 )
             }
         }
         NfcHardwareSupport.UNSUPPORTED_MIFARE_HARDWARE -> {
+            val bg = if (floatingOnCamera) HarmonyDarkColors.cameraCardBg else colors.warningTint
+            val fg = if (floatingOnCamera) HarmonyDarkColors.warning else colors.warning
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(DangerRedBg)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .then(shapeMod)
+                    .background(bg)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
                 Text(
                     text = "当前手机硬件不支持 MIFARE Classic 1K 写卡（仅可浏览目录与拍照识别）",
-                    color = DangerRed,
+                    color = fg,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
         }
         NfcHardwareSupport.NO_NFC_HARDWARE -> {
+            val bg = if (floatingOnCamera) HarmonyDarkColors.cameraCardBg else colors.controlFill
+            val fg = if (floatingOnCamera) Color.White.copy(alpha = 0.85f) else colors.textSecondary
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                    .then(shapeMod)
+                    .background(bg)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
                 Text(
                     text = "当前设备无 NFC 模块（仅可浏览色卡与拍照识别）",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = fg,
                     style = MaterialTheme.typography.labelMedium,
                 )
             }

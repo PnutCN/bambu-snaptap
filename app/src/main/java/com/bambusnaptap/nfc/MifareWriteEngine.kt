@@ -81,15 +81,43 @@ class MifareWriteEngine(
                 TagClassification.BAMBU_ORIGINAL_878787,
                 TagClassification.BAMBU_UNLOCKED_RECOVERY,
                 -> {
-                    // Check if this is actually an already-complete write of the SAME target UID
+                    // Bug #3 fix: Even if recoveredFromTear == false (e.g. Step 5 dropped RF before
+                    // recovery state was persisted, or user re-tapped an already-locked target FUID/CUID),
+                    // verify full 64-block readback whenever UID & ACL match the active target dump.
                     val isSameTargetAlreadyDone = probe.uidHex == targetUidHex &&
                         probe.primaryAccessMode == effectiveMode &&
                         probe.classification != TagClassification.BAMBU_UNLOCKED_RECOVERY
-                    if (isSameTargetAlreadyDone && recoveredFromTear) {
-                        val verifyError = verifyFullReadback(io, payload, targetKeys, effectiveMode)
+                    if (isSameTargetAlreadyDone) {
+                        var verifiedSectors = 0
+                        val verifySession = workingSession.copy(
+                            phaseReached = WritePhase.VERIFYING_AND_SELF_TEST,
+                            uidAlreadyWritten = true,
+                        )
+                        val verifyError = try {
+                            verifyFullReadback(io, payload, targetKeys, effectiveMode) { sectorDone ->
+                                verifiedSectors = sectorDone
+                                onProgress(
+                                    WriteProgress(
+                                        WritePhase.VERIFYING_AND_SELF_TEST,
+                                        sectorDone,
+                                        17,
+                                        "4/4 回读校验扇区 $sectorDone/16",
+                                    ),
+                                )
+                            }
+                        } catch (e: IOException) {
+                            return WriteOutcome.TearInterrupted(
+                                phase = WritePhase.VERIFYING_AND_SELF_TEST,
+                                completedUnits = verifiedSectors,
+                                totalUnits = 16,
+                                uidAlreadyWritten = true,
+                                updatedSession = verifySession,
+                                reason = "扇区已锁定但回读校验中断（已校验 $verifiedSectors/16），请轻贴同一标签完成最终验证",
+                            )
+                        }
                         if (verifyError == null) {
                             val selfTest = runCuidBlock0SelfTest(io, session.tagType, targetBlock0, targetKeys, effectiveMode)
-                            onProgress(WriteProgress(WritePhase.COMPLETED, 16, 16, "写入已完成并验证通过"))
+                            onProgress(WriteProgress(WritePhase.COMPLETED, 17, 17, "写入已完成并验证通过"))
                             return WriteOutcome.Success(
                                 uidHex = targetUidHex,
                                 accessMode = effectiveMode,
@@ -255,11 +283,13 @@ class MifareWriteEngine(
                     io.writeBlock(0, targetBlock0)
                 } catch (e: IOException) {
                     // Distinguish genuine read-only Block 0 (still old UID after reconnect) from UID-change RF drop!
-                    val reconnectedOldUid = runCatching {
+                    val reconnectedOldUid = try {
                         io.reconnect()
-                        if (!io.authenticateSectorWithKeyA(0, AccessBitMode.KEY_DEFAULT_FF)) return@runCatching null
-                        io.readBlock(0)
-                    }.getOrNull()
+                        if (!io.authenticateSectorWithKeyA(0, AccessBitMode.KEY_DEFAULT_FF)) null
+                        else io.readBlock(0)
+                    } catch (_: IOException) {
+                        null
+                    }
 
                     if (reconnectedOldUid != null && !reconnectedOldUid.contentEquals(targetBlock0)) {
                         return WriteOutcome.Error(
@@ -322,14 +352,37 @@ class MifareWriteEngine(
             }
 
             // Step 5: Full Readback Verification + Automatic Post-Write CUID Block-0 ACL Self-Test
-            workingSession = workingSession.copy(phaseReached = WritePhase.VERIFYING_AND_SELF_TEST)
+            workingSession = workingSession.copy(
+                phaseReached = WritePhase.VERIFYING_AND_SELF_TEST,
+                uidAlreadyWritten = true,
+            )
             onProgress(WriteProgress(WritePhase.VERIFYING_AND_SELF_TEST, 0, 17, "4/4 正在全量回读校验 64 块数据..."))
 
-            // Reconnect cleanly so verification authenticates against the freshly written UID & keys
-            runCatching { io.reconnect() }
-
-            val verifyError = verifyFullReadback(io, payload, targetKeys, effectiveMode) { sectorDone ->
-                onProgress(WriteProgress(WritePhase.VERIFYING_AND_SELF_TEST, sectorDone, 17, "4/4 回读校验扇区 $sectorDone/16"))
+            // Bug #2 & #3 fix: Do NOT swallow reconnect IOException, and wrap Step 5 readback in
+            // TearInterrupted recovery so lifting slightly early after Step 4 never locks out an FUID/CUID!
+            var verifiedSectors = 0
+            val verifyError = try {
+                io.reconnect()
+                verifyFullReadback(io, payload, targetKeys, effectiveMode) { sectorDone ->
+                    verifiedSectors = sectorDone
+                    onProgress(
+                        WriteProgress(
+                            WritePhase.VERIFYING_AND_SELF_TEST,
+                            sectorDone,
+                            17,
+                            "4/4 回读校验扇区 $sectorDone/16",
+                        ),
+                    )
+                }
+            } catch (e: IOException) {
+                return WriteOutcome.TearInterrupted(
+                    phase = WritePhase.VERIFYING_AND_SELF_TEST,
+                    completedUnits = verifiedSectors,
+                    totalUnits = 16,
+                    uidAlreadyWritten = true,
+                    updatedSession = workingSession,
+                    reason = "16 扇区已锁定，回读校验中断（已校验 $verifiedSectors/16），请轻贴同一标签完成最终验证并记录台账",
+                )
             }
             if (verifyError != null) {
                 return WriteOutcome.Error(NfcErrorCode.VERIFY_MISMATCH, verifyError)
@@ -353,6 +406,8 @@ class MifareWriteEngine(
             )
         } catch (e: IOException) {
             WriteOutcome.Error(NfcErrorCode.RF_IO_ERROR, "NFC 通信中断：${e.message ?: "请保持标签紧贴手机背面 NFC 区域"}", e)
+        } catch (e: IllegalStateException) {
+            WriteOutcome.Error(NfcErrorCode.RF_IO_ERROR, "NFC 连接状态异常：${e.message ?: "请重新轻贴标签"}", e)
         } finally {
             io.close()
         }

@@ -59,7 +59,9 @@ data class LabColor(
 
 /**
  * Compact 4-tuple serialized in catalog.json as [dumpIndex, uidHex, trayGroupId, weightG].
- * Two entries sharing [trayGroupId] share the exact same 16-byte Block 9 tray_uid (factory spool pair).
+ * - Bundled dumps have dumpIndex >= 0 and trayGroupId >= 1.
+ * - Locally imported genuine dumps have dumpIndex == [DumpStore.IMPORTED_DUMP_INDEX] (-1)
+ *   and trayGroupId <= -1.
  */
 @Serializable(with = DumpEntrySerializer::class)
 data class DumpEntry(
@@ -67,7 +69,10 @@ data class DumpEntry(
     val uidHex: String,
     val trayGroupId: Int,
     val weightG: Int,
-)
+) {
+    val isUserImported: Boolean
+        get() = dumpIndex == DumpStore.IMPORTED_DUMP_INDEX
+}
 
 object DumpEntrySerializer : KSerializer<DumpEntry> {
     override val descriptor: SerialDescriptor = buildClassSerialDescriptor("DumpEntry")
@@ -125,7 +130,9 @@ data class FilamentVariant(
     val minNozzleMm: Double = 0.2,
     val prior: Double = 0.0,
     val naturalPairCount: Int = 0,
-    val dumps: List<DumpEntry>,
+    val isOfficial: Boolean = true,
+    val closestWritableVariantId: String? = null,
+    val dumps: List<DumpEntry> = emptyList(),
 ) {
     val primaryRgbaHex: String
         get() = colorsRgba.firstOrNull() ?: "808080FF"
@@ -148,8 +155,11 @@ data class FilamentVariant(
     val isMultiColor: Boolean
         get() = colorsRgba.size > 1
 
+    val hasBundledDumps: Boolean
+        get() = dumps.isNotEmpty()
+
     val isSingleDumpOnly: Boolean
-        get() = dumps.size <= 1
+        get() = dumps.size == 1
 
     val displayNameBilingual: String
         get() = if (nameZh.isNotBlank() && !nameZh.equals(nameEn, ignoreCase = true)) {
@@ -163,6 +173,7 @@ data class FilamentVariant(
 data class CatalogData(
     val schemaVersion: Int,
     val upstreamCommit: String,
+    val officialCatalogCommit: String = "",
     val builtAt: String,
     val dumpCount: Int,
     val variants: List<FilamentVariant>,
@@ -170,10 +181,13 @@ data class CatalogData(
 
 data class CatalogStats(
     val variantCount: Int,
+    val writableVariantCount: Int,
+    val officialOnlyVariantCount: Int,
     val dumpCount: Int,
     val materialCount: Int,
     val categoryCount: Int,
     val upstreamCommit: String,
+    val officialCatalogCommit: String,
     val builtAt: String,
     val singleDumpVariantCount: Int,
     val totalNaturalPairs: Int,

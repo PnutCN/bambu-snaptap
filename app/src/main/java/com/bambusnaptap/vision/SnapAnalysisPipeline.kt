@@ -34,8 +34,11 @@ data class SnapLiveState(
 
 /**
  * Coordinates CameraX [ImageAnalysis] frames through [ColorRoiSampler] (fast synchronous ROI)
- * and throttled [OcrAnalyzer] (bundled ML Kit CN+EN) + [StickyOcrAccumulator] + [FilamentMatcher],
- * emitting debounced (~400ms hysteresis) live Top-3 swatch previews.
+ * and throttled background-thread [OcrAnalyzer] + [StickyOcrAccumulator] + [FilamentMatcher].
+ *
+ * Bug #11 & #24 Fixes:
+ * - Strict `try/finally` around `analyze(imageProxy)` ensures unclaimed frames are ALWAYS closed.
+ * - `dismissOcrPill` updates `lastPillCount = updated.pills.size` so subsequent latches still fire haptics.
  */
 class SnapAnalysisPipeline(
     private val matcher: FilamentMatcher,
@@ -51,6 +54,9 @@ class SnapAnalysisPipeline(
     private var catalogVariants: List<FilamentVariant> = emptyList()
 
     @Volatile
+    private var importedVariantIds: Set<String> = emptySet()
+
+    @Volatile
     private var paused: Boolean = false
 
     private val closed = AtomicBoolean(false)
@@ -63,6 +69,11 @@ class SnapAnalysisPipeline(
 
     fun setCatalog(variants: List<FilamentVariant>) {
         catalogVariants = variants
+        recomputeLiveRanking(force = true)
+    }
+
+    fun setImportedVariantIds(ids: Set<String>) {
+        importedVariantIds = ids
         recomputeLiveRanking(force = true)
     }
 
@@ -95,7 +106,9 @@ class SnapAnalysisPipeline(
 
     fun dismissOcrPill(tokenId: String) {
         val updated = synchronized(lock) {
-            stickyOcr.dismissPill(tokenId)
+            val next = stickyOcr.dismissPill(tokenId)
+            lastPillCount = next.pills.size // Bug #24 fix: keep pill count synced so next latch fires haptics
+            next
         }
         _state.update { it.copy(ocrSignals = updated) }
         recomputeLiveRanking(force = true)
@@ -123,11 +136,6 @@ class SnapAnalysisPipeline(
         }
     }
 
-    /**
-     * Freezes the current live signals into a [SnapQuery] snapshot for the Candidate Sheet.
-     * Merges latest-frame pending OCR tokens (`includePending = true`) so instant Shutter taps
-     * never drop recognized tokens!
-     */
     fun snapshotQuery(materialOverride: String? = null, topK: Int = 5): SnapQuery {
         val cur = _state.value
         val nowMs = System.currentTimeMillis()
@@ -147,43 +155,43 @@ class SnapAnalysisPipeline(
             materialOverride = materialOverride,
             topK = topK,
             crosshairOverlapsText = overlapsText,
+            importedVariantIds = importedVariantIds,
         )
     }
 
     override fun analyze(imageProxy: ImageProxy) {
-        if (closed.get() || paused) {
-            imageProxy.close()
-            return
-        }
+        var claimedByOcr = false
+        try {
+            if (closed.get() || paused) return
 
-        val nowMs = System.currentTimeMillis()
-        val torchOn = _state.value.torchOn
+            val nowMs = System.currentTimeMillis()
+            val torchOn = _state.value.torchOn
 
-        // 1. Synchronous zero-copy circular ROI color sampling (<0.3 ms)
-        val roiResult = runCatching {
-            synchronized(lock) {
-                colorSampler.sample(imageProxy, torchOn = torchOn)
-            }
-        }.getOrNull()
-
-        if (roiResult != null) {
-            val overlapNow = synchronized(lock) { isTextOverlapActiveLocked(nowMs) }
-            _state.update { it.copy(liveSample = roiResult, crosshairOverlapsText = overlapNow) }
-            recomputeLiveRanking(force = false, nowMs = nowMs)
-        }
-
-        // 2. Throttled bundled ML Kit Chinese+Latin OCR (~3-4 fps); closes imageProxy on completion
-        val claimedByOcr = ocrAnalyzer.tryAnalyzeFrame(
-            imageProxy = imageProxy,
-            nowMs = nowMs,
-            onResult = { frameResult ->
-                if (!closed.get() && !paused) {
-                    handleOcrFrame(frameResult, System.currentTimeMillis())
+            val roiResult = runCatching {
+                synchronized(lock) {
+                    colorSampler.sample(imageProxy, torchOn = torchOn)
                 }
-            },
-        )
-        if (!claimedByOcr) {
-            imageProxy.close()
+            }.getOrNull()
+
+            if (roiResult != null && !paused && !closed.get()) {
+                val overlapNow = synchronized(lock) { isTextOverlapActiveLocked(nowMs) }
+                _state.update { it.copy(liveSample = roiResult, crosshairOverlapsText = overlapNow) }
+                recomputeLiveRanking(force = false, nowMs = nowMs)
+            }
+
+            claimedByOcr = ocrAnalyzer.tryAnalyzeFrame(
+                imageProxy = imageProxy,
+                nowMs = nowMs,
+                onResult = { frameResult ->
+                    if (!closed.get() && !paused) {
+                        handleOcrFrame(frameResult, System.currentTimeMillis())
+                    }
+                },
+            )
+        } finally {
+            if (!claimedByOcr) {
+                runCatching { imageProxy.close() }
+            }
         }
     }
 
@@ -195,7 +203,6 @@ class SnapAnalysisPipeline(
             if (frameResult.crosshairOverlapsText) {
                 lastTextOverlapAtMs = nowMs
             } else if (frameResult.rawText.isBlank()) {
-                // Frame has zero text (e.g. rotated squarely onto wound filament) -> clear overlap immediately
                 lastTextOverlapAtMs = 0L
             }
             val signals = if (frameResult.rawText.isNotBlank()) {
@@ -205,10 +212,11 @@ class SnapAnalysisPipeline(
             }
             if (signals.pills.size > lastPillCount) {
                 newlyLatched = true
-                lastPillCount = signals.pills.size
             }
+            lastPillCount = signals.pills.size
             signals to isTextOverlapActiveLocked(nowMs)
         }
+        if (closed.get() || paused) return
         _state.update { cur ->
             cur.copy(
                 ocrSignals = updatedSignals,
@@ -245,6 +253,7 @@ class SnapAnalysisPipeline(
             materialOverride = null,
             topK = 3,
             crosshairOverlapsText = overlapActive,
+            importedVariantIds = importedVariantIds,
         )
         val result = matcher.match(variants, query)
         _state.update {
@@ -266,7 +275,6 @@ class SnapAnalysisPipeline(
     }
 
     companion object {
-        /** Hold center-text overlap flag across ~2-3 throttled OCR ticks so live UI does not flicker. */
         private const val TEXT_OVERLAP_HOLD_MS = 850L
     }
 }

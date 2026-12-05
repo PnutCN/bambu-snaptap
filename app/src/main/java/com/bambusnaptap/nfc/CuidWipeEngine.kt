@@ -108,6 +108,8 @@ class CuidWipeEngine {
             }
         } catch (e: IOException) {
             WipeOutcome.Error(NfcErrorCode.RF_IO_ERROR, "擦除过程中通信中断：${e.message ?: "请重新贴卡"}", e)
+        } catch (e: IllegalStateException) {
+            WipeOutcome.Error(NfcErrorCode.RF_IO_ERROR, "NFC 连接状态异常：${e.message ?: "请重新贴卡"}", e)
         } finally {
             io.close()
         }
@@ -139,6 +141,8 @@ class CuidWipeEngine {
             WipeOutcome.RestoredUnlockedTag(uidHex = uidHex, restoredAcl = restoreMode)
         } catch (e: IOException) {
             WipeOutcome.Error(NfcErrorCode.RF_IO_ERROR, "恢复扇区 0 权限位失败：${e.message}", e)
+        } catch (e: IllegalStateException) {
+            WipeOutcome.Error(NfcErrorCode.RF_IO_ERROR, "NFC 连接状态异常：${e.message}", e)
         } finally {
             io.close()
         }
@@ -166,102 +170,145 @@ class CuidWipeEngine {
         val derived = BambuHkdf.deriveKeys(currentUid)
 
         // Step W0: Snapshot Sector 0 (ZERO writes)
+        // Bug #15 fix: Support PARTIAL_TEAR CUID tags where Sector 0 is still factory FF..FF
+        // while Sectors 1..N already hold Bambu derived keys! Still run Block-0 mutability probe FIRST.
         onProgress(WriteProgress(WritePhase.WIPING_CUID, 0, 20, "正在对扇区 0 执行无损 Block 0 探测..."))
-        if (!TagProbe.safeAuthA(io, 0, derived.keyA(0))) {
-            return UnlockResult.Error(NfcErrorCode.FOREIGN_OR_LOCKED_TAG, "无法使用拓竹 Key A 认证扇区 0")
-        }
-        val origBlock0 = io.readBlock(0)
-        val origTrailer0 = io.readBlock(3)
-        val actualOrigMode = AccessBitMode.fromAccessBytes(origTrailer0[6], origTrailer0[7], origTrailer0[8])
-            ?: origMode
-        val origGpb = origTrailer0[9]
-
-        if (actualOrigMode == AccessBitMode.CUID_FULL_LOCK_07878F) {
-            return UnlockResult.Error(
-                NfcErrorCode.PERMANENTLY_LOCKED_07878F,
-                "此标签扇区 0 为 07 87 8F 永久锁死状态，无法解锁",
-            )
-        }
-
-        // Step W1: Unlock Sector 0 ACL ONLY to FF 07 80 while KEEPING derivedA[0] & derivedB[0] intact!
-        val unlockedS0KeepKeys = SectorTrailerBuilder.build(
-            keyA = derived.keyA(0),
-            mode = AccessBitMode.FACTORY_BLANK_FF0780,
-            keyB = derived.keyB(0),
-            gpb = origGpb,
-        )
-        if (actualOrigMode != AccessBitMode.FACTORY_BLANK_FF0780) {
-            val s0UnlockAuthed = when (actualOrigMode) {
-                AccessBitMode.BAMBU_ORIGINAL_878787 -> TagProbe.safeAuthB(io, 0, derived.keyB(0))
-                AccessBitMode.CUID_REUSABLE_8F0787 ->
-                    TagProbe.safeAuthA(io, 0, derived.keyA(0)) || TagProbe.safeAuthB(io, 0, derived.keyB(0))
-                else -> false
-            }
-            if (!s0UnlockAuthed) {
-                return UnlockResult.Error(
-                    NfcErrorCode.RF_IO_ERROR,
-                    "扇区 0 解锁认证失败（当前权限位 ${actualOrigMode.hexCode}）",
-                )
-            }
-            io.writeBlock(3, unlockedS0KeepKeys)
-        }
-
-        // Step W2: Non-Destructive Block-0 Write Probe (exact identical 16 bytes!)
-        // Under FF 07 80, Key A has full R/W access to Block 0 & Trailer 3.
-        if (!TagProbe.safeAuthA(io, 0, derived.keyA(0))) {
-            return UnlockResult.Error(NfcErrorCode.RF_IO_ERROR, "扇区 0 解锁后 Key A 重新认证失败")
-        }
-        val block0Writable = try {
-            io.writeBlock(0, origBlock0)
-            true
-        } catch (_: IOException) {
-            false
-        }
-
-        if (!block0Writable) {
-            // Genuine Bambu spool tag or fused FUID!
-            // MIFARE NAK drops auth / HALTs the card -> MUST reconnect & re-auth before rollback!
-            val restoreMode = if (actualOrigMode == AccessBitMode.FACTORY_BLANK_FF0780) {
-                AccessBitMode.BAMBU_ORIGINAL_878787
-            } else {
-                actualOrigMode
-            }
-            val rollbackOk = runCatching {
-                io.reconnect()
-                if (!io.authenticateSectorWithKeyA(0, derived.keyA(0))) return@runCatching false
-                val restoredTrailer0 = SectorTrailerBuilder.build(
-                    keyA = derived.keyA(0),
-                    mode = restoreMode,
-                    keyB = derived.keyB(0),
-                    gpb = origGpb,
-                )
-                io.writeBlock(3, restoredTrailer0)
-                // Readback verify rollback
-                if (!io.authenticateSectorWithKeyA(0, derived.keyA(0))) return@runCatching false
-                val verifyTr = io.readBlock(3)
-                AccessBitMode.fromAccessBytes(verifyTr[6], verifyTr[7], verifyTr[8]) == restoreMode
-            }.getOrDefault(false)
-
-            val msg = if (rollbackOk) {
-                "检测到只读 Block 0（原厂拓竹标签或已锁死 FUID），已自动回滚原权限位 (${restoreMode.hexCode}) 且未修改任何数据，请更换空白卡或可复写 CUID"
-            } else {
-                "检测到只读 Block 0（原厂标签或已锁 FUID），回滚时卡片移开；原数据 100% 完整，请在「读卡」页轻贴一键恢复 ${restoreMode.hexCode}"
-            }
-            return UnlockResult.ReadOnlyBlock0AbortedSafely(
-                uidHex = uidHex,
-                restoredAcl = restoreMode,
-                message = msg,
-            )
-        }
-
-        // Block 0 is CONFIRMED WRITABLE (CUID Gen2)! Now safe to unlock S1..S15 and reset all 16 trailers to FF..FF.
         val blankTrailer = SectorTrailerBuilder.buildFactoryBlankTrailer(AccessBitMode.GPB_BAMBU)
+        val s0IsFactoryBlank = TagProbe.safeAuthA(io, 0, AccessBitMode.KEY_DEFAULT_FF)
+        val actualOrigMode: AccessBitMode
 
-        // Reset Sector 0 trailer to FF..FF + FF 07 80 69 + FF..FF first (already unlocked with derivedA[0])
-        if (!TagProbe.safeAuthA(io, 0, derived.keyA(0))) {
-            return UnlockResult.Error(NfcErrorCode.RF_IO_ERROR, "重置扇区 0 密钥失败")
+        if (s0IsFactoryBlank) {
+            val origBlock0 = io.readBlock(0)
+            val origTrailer0 = io.readBlock(3)
+            actualOrigMode = AccessBitMode.fromAccessBytes(origTrailer0[6], origTrailer0[7], origTrailer0[8])
+                ?: AccessBitMode.FACTORY_BLANK_FF0780
+
+            // Non-destructive Block-0 write probe via FF..FF (protects torn FUID with fused Block 0!)
+            val block0Writable = try {
+                io.writeBlock(0, origBlock0)
+                true
+            } catch (_: IOException) {
+                false
+            }
+            if (!block0Writable) {
+                try {
+                    io.reconnect()
+                } catch (_: IOException) {
+                    // Card lifted; zero sectors were modified anyway
+                }
+                return UnlockResult.ReadOnlyBlock0AbortedSafely(
+                    uidHex = uidHex,
+                    restoredAcl = actualOrigMode,
+                    message = "检测到只读 Block 0（已熔断 FUID 或普通只读卡），已安全中止且未修改扇区 1–15 数据",
+                )
+            }
+            if (actualOrigMode != AccessBitMode.FACTORY_BLANK_FF0780) {
+                if (!TagProbe.safeAuthA(io, 0, AccessBitMode.KEY_DEFAULT_FF)) {
+                    return UnlockResult.Error(NfcErrorCode.RF_IO_ERROR, "重置扇区 0 权限位失败")
+                }
+                io.writeBlock(3, blankTrailer)
+            }
+        } else {
+            if (!TagProbe.safeAuthA(io, 0, derived.keyA(0))) {
+                return UnlockResult.Error(NfcErrorCode.FOREIGN_OR_LOCKED_TAG, "无法使用拓竹 Key A 认证扇区 0")
+            }
+            val origBlock0 = io.readBlock(0)
+            val origTrailer0 = io.readBlock(3)
+            actualOrigMode = AccessBitMode.fromAccessBytes(origTrailer0[6], origTrailer0[7], origTrailer0[8])
+                ?: origMode
+            val origGpb = origTrailer0[9]
+
+            if (actualOrigMode == AccessBitMode.CUID_FULL_LOCK_07878F) {
+                return UnlockResult.Error(
+                    NfcErrorCode.PERMANENTLY_LOCKED_07878F,
+                    "此标签扇区 0 为 07 87 8F 永久锁死状态，无法解锁",
+                )
+            }
+
+            // Step W1: Unlock Sector 0 ACL ONLY to FF 07 80 while KEEPING derivedA[0] & derivedB[0] intact!
+            val unlockedS0KeepKeys = SectorTrailerBuilder.build(
+                keyA = derived.keyA(0),
+                mode = AccessBitMode.FACTORY_BLANK_FF0780,
+                keyB = derived.keyB(0),
+                gpb = origGpb,
+            )
+            if (actualOrigMode != AccessBitMode.FACTORY_BLANK_FF0780) {
+                val s0UnlockAuthed = when (actualOrigMode) {
+                    AccessBitMode.BAMBU_ORIGINAL_878787 -> TagProbe.safeAuthB(io, 0, derived.keyB(0))
+                    AccessBitMode.CUID_REUSABLE_8F0787 ->
+                        TagProbe.safeAuthA(io, 0, derived.keyA(0)) || TagProbe.safeAuthB(io, 0, derived.keyB(0))
+                    else -> false
+                }
+                if (!s0UnlockAuthed) {
+                    return UnlockResult.Error(
+                        NfcErrorCode.RF_IO_ERROR,
+                        "扇区 0 解锁认证失败（当前权限位 ${actualOrigMode.hexCode}）",
+                    )
+                }
+                io.writeBlock(3, unlockedS0KeepKeys)
+            }
+
+            // Step W2: Non-Destructive Block-0 Write Probe (exact identical 16 bytes!)
+            // Under FF 07 80, Key A has full R/W access to Block 0 & Trailer 3.
+            if (!TagProbe.safeAuthA(io, 0, derived.keyA(0))) {
+                return UnlockResult.Error(NfcErrorCode.RF_IO_ERROR, "扇区 0 解锁后 Key A 重新认证失败")
+            }
+            val block0Writable = try {
+                io.writeBlock(0, origBlock0)
+                true
+            } catch (_: IOException) {
+                false
+            }
+
+            if (!block0Writable) {
+                // Genuine Bambu spool tag or fused FUID!
+                // MIFARE NAK drops auth / HALTs the card -> MUST reconnect & re-auth before rollback!
+                val restoreMode = if (actualOrigMode == AccessBitMode.FACTORY_BLANK_FF0780) {
+                    AccessBitMode.BAMBU_ORIGINAL_878787
+                } else {
+                    actualOrigMode
+                }
+                val rollbackOk = try {
+                    io.reconnect()
+                    if (!io.authenticateSectorWithKeyA(0, derived.keyA(0))) {
+                        false
+                    } else {
+                        val restoredTrailer0 = SectorTrailerBuilder.build(
+                            keyA = derived.keyA(0),
+                            mode = restoreMode,
+                            keyB = derived.keyB(0),
+                            gpb = origGpb,
+                        )
+                        io.writeBlock(3, restoredTrailer0)
+                        if (!io.authenticateSectorWithKeyA(0, derived.keyA(0))) {
+                            false
+                        } else {
+                            val verifyTr = io.readBlock(3)
+                            AccessBitMode.fromAccessBytes(verifyTr[6], verifyTr[7], verifyTr[8]) == restoreMode
+                        }
+                    }
+                } catch (_: IOException) {
+                    false
+                }
+
+                val msg = if (rollbackOk) {
+                    "检测到只读 Block 0（原厂拓竹标签或已锁死 FUID），已自动回滚原权限位 (${restoreMode.hexCode}) 且未修改任何数据，请更换空白卡或可复写 CUID"
+                } else {
+                    "检测到只读 Block 0（原厂标签或已锁 FUID），回滚时卡片移开；原数据 100% 完整，请在「读卡」页轻贴一键恢复 ${restoreMode.hexCode}"
+                }
+                return UnlockResult.ReadOnlyBlock0AbortedSafely(
+                    uidHex = uidHex,
+                    restoredAcl = restoreMode,
+                    message = msg,
+                )
+            }
+
+            // Block 0 is CONFIRMED WRITABLE (CUID Gen2)! Reset Sector 0 trailer to FF..FF first.
+            if (!TagProbe.safeAuthA(io, 0, derived.keyA(0))) {
+                return UnlockResult.Error(NfcErrorCode.RF_IO_ERROR, "重置扇区 0 密钥失败")
+            }
+            io.writeBlock(3, blankTrailer)
         }
-        io.writeBlock(3, blankTrailer)
         onProgress(WriteProgress(WritePhase.WIPING_CUID, 1, 20, "已确认可复写 CUID，正在解锁扇区 1–15..."))
 
         for (s in 1..15) {

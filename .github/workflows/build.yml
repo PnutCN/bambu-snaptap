@@ -30,22 +30,32 @@ jobs:
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Resolve upstream Bambu-Lab-RFID-Library commit SHA
-        id: rfid_sha
+      - name: Resolve upstream RFID Library & BambuStudio commits
+        id: upstream_sha
         run: |
-          SHA=$(git ls-remote https://github.com/queengooborg/Bambu-Lab-RFID-Library.git refs/heads/main | awk '{print $1}')
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          echo "Upstream RFID library HEAD: $SHA"
+          RFID_SHA=$(git ls-remote https://github.com/queengooborg/Bambu-Lab-RFID-Library.git refs/heads/main | awk '{print $1}')
+          BS_SHA=$(git ls-remote https://github.com/bambulab/BambuStudio.git refs/heads/master | awk '{print $1}')
+          echo "rfid_sha=$RFID_SHA" >> "$GITHUB_OUTPUT"
+          echo "bs_sha=$BS_SHA" >> "$GITHUB_OUTPUT"
+          echo "RFID-Library HEAD: $RFID_SHA | BambuStudio HEAD: $BS_SHA"
 
       - name: Cache upstream Bambu-Lab-RFID-Library
         uses: actions/cache@v4
         with:
           path: third_party/Bambu-Lab-RFID-Library
-          key: rfid-lib-${{ steps.rfid_sha.outputs.sha }}
+          key: rfid-lib-${{ steps.upstream_sha.outputs.rfid_sha }}
           restore-keys: |
             rfid-lib-
 
-      - name: Sync & pack RFID dump library
+      - name: Cache upstream BambuStudio official color codes
+        uses: actions/cache@v4
+        with:
+          path: third_party/bambustudio
+          key: bambustudio-colors-${{ steps.upstream_sha.outputs.bs_sha }}
+          restore-keys: |
+            bambustudio-colors-
+
+      - name: Sync & pack official catalog + RFID dump library
         run: |
           python3 scripts/sync_rfid_library.py
           ls -lh app/src/main/assets/rfid/

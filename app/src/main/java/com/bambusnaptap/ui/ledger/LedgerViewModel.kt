@@ -8,7 +8,9 @@ import com.bambusnaptap.data.FilamentVariant
 import com.bambusnaptap.data.db.AllocationState
 import com.bambusnaptap.data.db.SpoolStatus
 import com.bambusnaptap.data.db.SpoolWithAllocations
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,40 +34,74 @@ data class LedgerUiState(
     val activeUidCount: Int = 0,
     val emptySpoolCount: Int = 0,
     val items: List<LedgerSpoolItem> = emptyList(),
+    val catalogLoadError: String? = null,
 )
 
 class LedgerViewModel(
     private val container: AppContainer,
 ) : ViewModel() {
 
+    @Volatile
     private var variantsById: Map<String, FilamentVariant> = emptyMap()
+
+    @Volatile
     private var rawSpools: List<SpoolWithAllocations> = emptyList()
+
+    private var catalogJob: Job? = null
+    private var rebuildJob: Job? = null
 
     private val _uiState = MutableStateFlow(LedgerUiState())
     val uiState: StateFlow<LedgerUiState> = _uiState.asStateFlow()
 
     init {
-        viewModelScope.launch(Dispatchers.IO) {
-            variantsById = container.catalogRepository.getVariants().associateBy { it.id }
-            rebuildItems()
-        }
+        loadCatalogVariants()
 
         viewModelScope.launch(Dispatchers.IO) {
             container.database.spoolLedgerDao().observeAllSpools().collectLatest { list ->
                 rawSpools = list
-                rebuildItems()
+                scheduleRebuild()
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            container.uidAllocator.observeImportedDumpCount().collectLatest {
+                if (rawSpools.isNotEmpty()) {
+                    scheduleRebuild()
+                }
+            }
+        }
+    }
+
+    fun retryLoadCatalog() {
+        loadCatalogVariants()
+    }
+
+    private fun loadCatalogVariants() {
+        catalogJob?.cancel()
+        catalogJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                variantsById = container.catalogRepository.getVariants().associateBy { it.id }
+                _uiState.update { it.copy(catalogLoadError = null) }
+                scheduleRebuild()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(catalogLoadError = "色卡元数据加载失败：${e.message ?: "请重试"}")
+                }
             }
         }
     }
 
     fun setFilter(filter: LedgerFilter) {
+        if (_uiState.value.filter == filter) return
         _uiState.update { it.copy(filter = filter) }
-        viewModelScope.launch(Dispatchers.IO) { rebuildItems() }
+        scheduleRebuild()
     }
 
     fun setSearchQuery(query: String) {
         _uiState.update { it.copy(searchQuery = query) }
-        viewModelScope.launch(Dispatchers.IO) { rebuildItems() }
+        scheduleRebuild()
     }
 
     fun markSpoolEmptyAndReclaim(spoolId: String) {
@@ -80,10 +116,20 @@ class LedgerViewModel(
         }
     }
 
+    private fun scheduleRebuild() {
+        rebuildJob?.cancel()
+        rebuildJob = viewModelScope.launch(Dispatchers.IO) {
+            rebuildItems()
+        }
+    }
+
     private suspend fun rebuildItems() {
         val state = _uiState.value
-        val activeList = rawSpools.filter { it.spool.status == SpoolStatus.ACTIVE }
-        val emptyList = rawSpools.filter { it.spool.status == SpoolStatus.EMPTY }
+        val spoolsSnapshot = rawSpools
+        val variantsSnapshot = variantsById
+
+        val activeList = spoolsSnapshot.filter { it.spool.status == SpoolStatus.ACTIVE }
+        val emptyList = spoolsSnapshot.filter { it.spool.status == SpoolStatus.EMPTY }
         val activeUidCount = activeList.sumOf { swa ->
             swa.allocations.count { it.state == AllocationState.WRITTEN || it.state == AllocationState.RESERVED }
         }
@@ -91,31 +137,40 @@ class LedgerViewModel(
         val targetList = if (state.filter == LedgerFilter.ACTIVE) activeList else emptyList
         val q = state.searchQuery.trim().lowercase()
 
-        val filtered = targetList.mapNotNull { swa ->
-            val variant = variantsById[swa.spool.variantId]
-            if (q.isNotEmpty()) {
-                val haystack = buildString {
-                    append(variant?.nameZh.orEmpty()).append(' ')
-                    append(variant?.nameEn.orEmpty()).append(' ')
-                    append(variant?.material.orEmpty()).append(' ')
-                    append(swa.spool.note.orEmpty()).append(' ')
-                    swa.allocations.forEach { append(it.uidHex).append(' ') }
-                }.lowercase()
-                if (q !in haystack) return@mapNotNull null
-            }
+        val matchedSpools = targetList.filter { swa ->
+            if (q.isEmpty()) return@filter true
+            val variant = variantsSnapshot[swa.spool.variantId]
+            val haystack = buildString {
+                append(variant?.nameZh.orEmpty()).append(' ')
+                append(variant?.nameEn.orEmpty()).append(' ')
+                append(variant?.material.orEmpty()).append(' ')
+                append(swa.spool.note.orEmpty()).append(' ')
+                swa.allocations.forEach { append(it.uidHex).append(' ') }
+            }.lowercase()
+            q in haystack
+        }
 
+        // Bug #16 Fix: Zero-N+1 batch prefetch (2-3 queries total for the entire ledger!)
+        val prefetch = if (state.filter == LedgerFilter.ACTIVE && matchedSpools.isNotEmpty()) {
+            container.uidAllocator.prefetchLedgerSnapshot(
+                spools = matchedSpools,
+                variantsById = variantsSnapshot,
+            )
+        } else {
+            null
+        }
+
+        val filtered = matchedSpools.map { swa ->
+            val variant = variantsSnapshot[swa.spool.variantId]
             val writtenSides = swa.allocations.filter { it.state == AllocationState.WRITTEN }
             val isSingleActive = swa.spool.status == SpoolStatus.ACTIVE &&
                 writtenSides.size == 1 &&
                 swa.allocations.none { it.side == 2 && it.state == AllocationState.WRITTEN }
 
-            val hasSibling = if (isSingleActive) {
-                container.uidAllocator.hasFactorySiblingForSpool(swa)
-            } else {
-                false
-            }
+            val hasSibling = isSingleActive && (prefetch?.factorySiblingSpoolIds?.contains(swa.spool.spoolId) == true)
+            val cap = prefetch?.capacityByVariant?.get(swa.spool.variantId)
             val canAddSecond = isSingleActive && variant != null && (
-                hasSibling || container.uidAllocator.computeCapacity(variant).maxNewSingleTagSpools >= 1
+                hasSibling || (cap?.maxNewSingleTagSpools ?: 0) >= 1
             )
 
             LedgerSpoolItem(

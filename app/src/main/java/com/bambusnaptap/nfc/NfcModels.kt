@@ -150,7 +150,42 @@ data class TagProbeResult(
     val sectorHealth: List<SectorHealth>,
     val decodedInfo: DecodedBambuTagInfo?,
     val block0Hex: String?,
-)
+    /**
+     * Full lossless 768-byte `Data48` payload (48 data blocks × 16 B, including RSA-2048 signature blocks
+     * 40..62) populated during full Tag Inspector reads of complete Bambu tags (`87 87 87`, `8F 07 87`,
+     * or `07 87 8F`) so users can import genuine spools into the local dump pool.
+     */
+    val rawData48: ByteArray? = null,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is TagProbeResult) return false
+        return uidHex == other.uidHex &&
+            atqaHex == other.atqaHex &&
+            sakHex == other.sakHex &&
+            classification == other.classification &&
+            primaryAccessMode == other.primaryAccessMode &&
+            sectorHealth == other.sectorHealth &&
+            decodedInfo == other.decodedInfo &&
+            block0Hex == other.block0Hex &&
+            (rawData48 contentEquals other.rawData48)
+    }
+
+    override fun hashCode(): Int {
+        var result = uidHex.hashCode()
+        result = 31 * result + atqaHex.hashCode()
+        result = 31 * result + sakHex.hashCode()
+        result = 31 * result + classification.hashCode()
+        result = 31 * result + (primaryAccessMode?.hashCode() ?: 0)
+        result = 31 * result + sectorHealth.hashCode()
+        result = 31 * result + (decodedInfo?.hashCode() ?: 0)
+        result = 31 * result + (block0Hex?.hashCode() ?: 0)
+        result = 31 * result + (rawData48?.contentHashCode() ?: 0)
+        return result
+    }
+}
+
+typealias TagInspectionResult = TagProbe.TagInspectOutcome
 
 enum class CuidBlock0SelfTestResult {
     NOT_APPLICABLE,

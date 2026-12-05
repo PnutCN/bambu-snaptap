@@ -32,7 +32,9 @@ object TagProbe {
     data class TagInspectOutcome(
         val probe: TagProbeResult,
         val block0SelfTest: CuidBlock0SelfTestResult,
-    )
+    ) {
+        val rawData48: ByteArray? get() = probe.rawData48
+    }
 
     /**
      * One-shot lifecycle-managed inspection for Tag Inspector (handles `io.connect()` & `finally { io.close() }`).
@@ -109,8 +111,7 @@ object TagProbe {
                     return CuidBlock0SelfTestResult.FAILED_LEAKY_CUID_WARNING
                 }
             } else {
-                val quirkyKeyBAuthed = runCatching { io.authenticateSectorWithKeyB(0, targetKeys.keyB(0)) }
-                    .getOrDefault(false)
+                val quirkyKeyBAuthed = io.authenticateSectorWithKeyB(0, targetKeys.keyB(0))
                 if (quirkyKeyBAuthed) {
                     val keyBWriteSucceeded = try {
                         io.writeBlock(0, targetBlock0)
@@ -264,21 +265,35 @@ object TagProbe {
         val primaryMode = AccessBitMode.fromAccessBytes(trailer0[6], trailer0[7], trailer0[8])
         val blocksForDecode = mutableMapOf<Int, ByteArray>()
         blocksForDecode[0] = block0
+        val capturedData48 = if (fullInspect) ByteArray(WritePayload.DATA48_BYTE_SIZE) else null
+        if (capturedData48 != null) {
+            System.arraycopy(block0, 0, capturedData48, 0, 16)
+        }
 
         val health = mutableListOf<SectorHealth>()
         val sectorsToInspect = if (fullInspect) (0..15).toList() else listOf(0, 1, 2, 3, 4, 15)
         var anyBlankSector = false
+        var all16SectorsRead = fullInspect
 
         for (s in sectorsToInspect) {
             val authA = safeAuthA(io, s, derived.keyA(s))
             if (authA) {
                 val tr = io.readBlock(s * 4 + 3)
                 val m = AccessBitMode.fromAccessBytes(tr[6], tr[7], tr[8])
-                // Read decode blocks while authenticated with Key A
+                // Read data blocks while authenticated with Key A:
+                // Full inspect reads all 48 data blocks (for lossless Data48 local dump import);
+                // fast write probe reads only decode metadata blocks.
                 for (b in 0..2) {
                     val absBlk = s * 4 + b
-                    if (absBlk in PAYLOAD_DECODE_BLOCKS && absBlk !in blocksForDecode) {
-                        blocksForDecode[absBlk] = io.readBlock(absBlk)
+                    val needBlock = fullInspect || (absBlk in PAYLOAD_DECODE_BLOCKS && absBlk !in blocksForDecode)
+                    if (needBlock) {
+                        val blkBytes = if (absBlk == 0) block0 else io.readBlock(absBlk)
+                        if (absBlk in PAYLOAD_DECODE_BLOCKS) {
+                            blocksForDecode[absBlk] = blkBytes
+                        }
+                        if (capturedData48 != null) {
+                            System.arraycopy(blkBytes, 0, capturedData48, (s * 3 + b) * 16, 16)
+                        }
                     }
                 }
                 val keyBMatch = checkPlaintextKeyB(tr, m, derived.keyB(s))
@@ -300,6 +315,7 @@ object TagProbe {
                 )
             } else if (safeAuthA(io, s, AccessBitMode.KEY_DEFAULT_FF)) {
                 anyBlankSector = true
+                all16SectorsRead = false
                 val tr = io.readBlock(s * 4 + 3)
                 health.add(
                     SectorHealth(
@@ -313,6 +329,7 @@ object TagProbe {
                     ),
                 )
             } else {
+                all16SectorsRead = false
                 health.add(
                     SectorHealth(
                         sector = s,
@@ -336,6 +353,21 @@ object TagProbe {
             else -> TagClassification.FOREIGN_OR_LOCKED
         }
 
+        val exportableData48 = if (
+            capturedData48 != null &&
+            all16SectorsRead &&
+            classification in setOf(
+                TagClassification.BAMBU_ORIGINAL_878787,
+                TagClassification.BAMBU_REUSABLE_8F0787,
+                TagClassification.BAMBU_LOCKED_07878F,
+            ) &&
+            AccessBits.validateBlock0(capturedData48.copyOfRange(0, 16)).valid
+        ) {
+            capturedData48
+        } else {
+            null
+        }
+
         return TagProbeResult(
             uidHex = uidHex,
             atqaHex = atqaHex,
@@ -345,6 +377,7 @@ object TagProbe {
             sectorHealth = health,
             decodedInfo = BambuTagDecoder.decode(blocksForDecode),
             block0Hex = block0.toHexUpper(),
+            rawData48 = exportableData48,
         )
     }
 
@@ -365,20 +398,16 @@ object TagProbe {
             // Per NXP MF1S50 Table 6 Note 1, Key B auth is disabled when Key B is readable (e.g. 8F 07 87).
             return null
         }
-        val ok = safeAuthB(io, sector, keyB)
-        if (!ok) {
-            // Reconnect cleanly after failed auth so subsequent sectors are not left in HALT state
-            runCatching { io.reconnect() }
-        }
-        return ok
+        // safeAuthB already reconnects on failed auth (and propagates IOException if RF dropped)
+        return safeAuthB(io, sector, keyB)
     }
 
     @Throws(IOException::class)
     internal fun safeAuthA(io: MifareTagIo, sector: Int, key: ByteArray): Boolean {
         val ok = io.authenticateSectorWithKeyA(sector, key)
         if (!ok) {
-            // Some NFC stacks require a reconnect after failed crypto-1 auth before next key try
-            runCatching { io.reconnect() }
+            // Propagate IOException on reconnect failure rather than leaving mfc disconnected (Bug #2)
+            io.reconnect()
         }
         return ok
     }
@@ -387,7 +416,8 @@ object TagProbe {
     internal fun safeAuthB(io: MifareTagIo, sector: Int, key: ByteArray): Boolean {
         val ok = io.authenticateSectorWithKeyB(sector, key)
         if (!ok) {
-            runCatching { io.reconnect() }
+            // Propagate IOException on reconnect failure rather than leaving mfc disconnected (Bug #2)
+            io.reconnect()
         }
         return ok
     }

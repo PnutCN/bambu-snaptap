@@ -6,10 +6,16 @@
  */
 package com.bambusnaptap.data
 
+import com.bambusnaptap.data.db.UserImportedDumpDao
+import com.bambusnaptap.data.db.UserImportedDumpEntity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -115,6 +121,50 @@ class DumpStoreTest {
     }
 
     @Test
+    fun readDumpByAllocation_loadsBundledAndUserImportedDumps() = runTest {
+        val bundledBytes = buildRecord768(byteArrayOf(0x0A, 0x8B.toByte(), 0xD1.toByte(), 0xF2.toByte()), 1)
+        val importedBytes = buildRecord768(byteArrayOf(0xDE.toByte(), 0xAD.toByte(), 0xBE.toByte(), 0xEF.toByte()), 9)
+        val bin = buildDumpsBin(listOf(bundledBytes))
+
+        val importedEntity = UserImportedDumpEntity(
+            uidHex = "DEADBEEF",
+            variantId = "PETG/PETG Matte/Yellow",
+            trayUidHex = "11223344556677889900AABBCCDDEEFF",
+            trayGroupId = -1,
+            weightG = 1000,
+            rawData48 = importedBytes,
+            importedAt = 1234L,
+        )
+        val fakeImportDao = object : UserImportedDumpDao {
+            override fun observeAll(): Flow<List<UserImportedDumpEntity>> = flowOf(listOf(importedEntity))
+            override fun observeCount(): Flow<Int> = flowOf(1)
+            override suspend fun getAll(): List<UserImportedDumpEntity> = listOf(importedEntity)
+            override suspend fun getByVariant(variantId: String): List<UserImportedDumpEntity> =
+                listOf(importedEntity).filter { it.variantId == variantId }
+            override suspend fun getByUid(uidHex: String): UserImportedDumpEntity? =
+                if (uidHex.equals(importedEntity.uidHex, ignoreCase = true)) importedEntity else null
+            override suspend fun findTrayGroupIdByTrayUid(trayUidHex: String): Int? = null
+            override suspend fun getMinTrayGroupId(): Int? = -1
+            override suspend fun insert(entity: UserImportedDumpEntity) = Unit
+            override suspend fun deleteByUid(uidHex: String): Int = 0
+        }
+
+        val store = DumpStore(
+            streamOpener = { ByteArrayInputStream(bin) },
+            importedDumpDao = fakeImportDao,
+        )
+
+        val dBundled = store.readDumpByAllocation(0, "0A8BD1F2")
+        assertEquals("0A8BD1F2", dBundled.uidHex)
+        assertEquals(0, dBundled.dumpIndex)
+
+        val dImported = store.readDumpByAllocation(DumpStore.IMPORTED_DUMP_INDEX, "deadbeef")
+        assertEquals("DEADBEEF", dImported.uidHex)
+        assertEquals(DumpStore.IMPORTED_DUMP_INDEX, dImported.dumpIndex)
+        assertArrayEquals(importedBytes, dImported.rawBytes768)
+    }
+
+    @Test
     fun realGeneratedAssets_passFullIntegrityAndCatalogConsistencyIfPresent() = runTest {
         // Locate assets/rfid from either module root (app/) or repo root
         val candidates = listOf(
@@ -133,7 +183,38 @@ class DumpStoreTest {
         }
         val catalog = repo.loadCatalog()
         assertEquals(header.recordCount, catalog.dumpCount)
-        assertTrue(catalog.variants.size >= 270)
+        assertTrue("Expected >= 340 variants in official merged catalog, got ${catalog.variants.size}", catalog.variants.size >= 340)
+        assertTrue("Expected non-blank officialCatalogCommit", catalog.officialCatalogCommit.isNotBlank())
+
+        // Bug #18: Blue Gray / Blue Grey merged into one canonical variant with >= 80 dumps
+        assertNull("Blue Grey duplicate must be merged into Blue Gray", repo.getVariantById("PLA/PLA Basic/Blue Grey"))
+        val blueGray = repo.getVariantById("PLA/PLA Basic/Blue Gray")
+        assertNotNull(blueGray)
+        assertTrue("Merged Blue Gray must have >= 80 dumps, got ${blueGray!!.dumps.size}", blueGray.dumps.size >= 80)
+
+        // Official-only 0-dump catalog lookup & closestWritableVariantId verification
+        val petgMatteYellow = repo.findByTagMetadata("GFG03", "G03-Y00", "FFD100FF")
+        assertNotNull("Tag Inspector metadata lookup must resolve 0-dump official PETG Matte/Yellow", petgMatteYellow)
+        assertEquals("PETG/PETG Matte/Yellow", petgMatteYellow!!.id)
+        assertFalse(petgMatteYellow.hasBundledDumps)
+        assertFalse("0-dump official variant must NOT report isSingleDumpOnly", petgMatteYellow.isSingleDumpOnly)
+        assertTrue(petgMatteYellow.isOfficial)
+        assertNotNull("0-dump PETG variant must have same-polymer closestWritableVariantId", petgMatteYellow.closestWritableVariantId)
+        val fallback = repo.getVariantById(petgMatteYellow.closestWritableVariantId!!)
+        assertNotNull(fallback)
+        assertTrue(fallback!!.hasBundledDumps)
+        assertEquals("PETG", fallback.category)
+
+        // Search writableOnly toggle + importedVariantIds unlock
+        val writableOnly = repo.search("PETG Matte Yellow", writableOnly = true)
+        assertFalse(writableOnly.any { it.id == petgMatteYellow.id })
+        val unlocked = repo.search("PETG Matte Yellow", writableOnly = true, importedVariantIds = setOf(petgMatteYellow.id))
+        assertTrue(unlocked.any { it.id == petgMatteYellow.id })
+
+        val stats = repo.getStats()
+        assertEquals(catalog.variants.size, stats.variantCount)
+        assertTrue(stats.writableVariantCount >= 280)
+        assertTrue(stats.officialOnlyVariantCount >= 60)
 
         // Spot-check first and last dumps against catalog UID index
         val firstDump = store.readDump(0)

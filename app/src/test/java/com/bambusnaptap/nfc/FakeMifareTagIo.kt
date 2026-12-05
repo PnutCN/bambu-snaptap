@@ -45,11 +45,17 @@ class FakeMifareTagIo(
     var writeAttemptCount: Int = 0
         private set
 
-    /** Optional fault injection hooks for tear-recovery tests. */
+    /** Optional fault injection hooks for tear-recovery and reconnect-failure tests. */
     var failWriteOnAttemptNumber: Int? = null
+    var failReadOnAttemptNumber: Int? = null
+    var failReconnectOnCallNumber: Int? = null
     var dropRfImmediatelyAfterBlock0Write: Boolean = false
     var dropRfOnFirstAuthAfterBlock0Write: Boolean = false
     private var block0WrittenThisConnection = false
+    var readAttemptCount: Int = 0
+        private set
+    var reconnectCallCount: Int = 0
+        private set
 
     override val uid: ByteArray get() = sessionUid.copyOf()
     override val atqa: ByteArray get() = byteArrayOf(blocks[0][6], blocks[0][7])
@@ -103,10 +109,19 @@ class FakeMifareTagIo(
 
     fun rawBlock(absBlock: Int): ByteArray = blocks[absBlock].copyOf()
 
+    fun preloadSectorFactoryBlank(sector: Int) {
+        val blankTrailer = SectorTrailerBuilder.buildFactoryBlankTrailer()
+        blocks[sector * 4 + 3] = blankTrailer
+    }
+
     fun clearHistoryAndFaults() {
         writeHistory.clear()
         writeAttemptCount = 0
+        readAttemptCount = 0
+        reconnectCallCount = 0
         failWriteOnAttemptNumber = null
+        failReadOnAttemptNumber = null
+        failReconnectOnCallNumber = null
         dropRfImmediatelyAfterBlock0Write = false
         dropRfOnFirstAuthAfterBlock0Write = false
     }
@@ -130,6 +145,11 @@ class FakeMifareTagIo(
 
     override fun reconnect() {
         connected = false
+        reconnectCallCount++
+        val failAt = failReconnectOnCallNumber
+        if (failAt != null && reconnectCallCount == failAt) {
+            throw IOException("Simulated reconnect RF drop on call #$reconnectCallCount")
+        }
         connect()
     }
 
@@ -194,6 +214,12 @@ class FakeMifareTagIo(
 
     override fun readBlock(blockIndex: Int): ByteArray {
         checkConnectedAndActive()
+        readAttemptCount++
+        val failAt = failReadOnAttemptNumber
+        if (failAt != null && readAttemptCount == failAt) {
+            connected = false
+            throw IOException("Simulated RF tear on read attempt #$readAttemptCount (block $blockIndex)")
+        }
         val sector = blockIndex / 4
         val blkInSec = blockIndex % 4
         if (authedSector != sector) throw IOException("Not authenticated for sector $sector")

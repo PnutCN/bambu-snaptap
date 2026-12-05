@@ -7,7 +7,9 @@
 package com.bambusnaptap.domain
 
 import com.bambusnaptap.data.CatalogRepository
+import com.bambusnaptap.data.Data48Dump
 import com.bambusnaptap.data.DumpEntry
+import com.bambusnaptap.data.DumpStore
 import com.bambusnaptap.data.FilamentVariant
 import com.bambusnaptap.data.db.AllocationState
 import com.bambusnaptap.data.db.SpoolLedgerDao
@@ -15,10 +17,15 @@ import com.bambusnaptap.data.db.SpoolRecordEntity
 import com.bambusnaptap.data.db.SpoolStatus
 import com.bambusnaptap.data.db.SpoolWithAllocations
 import com.bambusnaptap.data.db.TagAllocationEntity
+import com.bambusnaptap.data.db.UserImportedDumpDao
+import com.bambusnaptap.data.db.UserImportedDumpEntity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import java.util.UUID
 
 /**
- * Exact trayGroupId-aware capacity telemetry for a single filament variant.
+ * Exact trayGroupId-aware capacity telemetry for a single filament variant (merging bundled +
+ * locally user-imported genuine dumps).
  * - [freeNaturalPairs] (P): free distinct trayGroupIds with >= 2 free dumps (each yields 1 dual-tag spool).
  * - [freeSingletons] (S): free distinct trayGroupIds with == 1 free dump (every 2 yield 1 dual-tag spool).
  * - [maxNewDualTagSpools] = P + floor(S / 2).
@@ -35,6 +42,15 @@ data class VariantCapacity(
     val preferredWeightAvailable: Boolean,
     val activeSpoolCount: Int,
     val isUpstreamSingleDump: Boolean,
+    val importedDumps: Int = 0,
+) {
+    val isWritable: Boolean
+        get() = totalDumps > 0
+}
+
+data class LedgerPrefetchSnapshot(
+    val capacityByVariant: Map<String, VariantCapacity>,
+    val factorySiblingSpoolIds: Set<String>,
 )
 
 data class PlannedTag(
@@ -68,14 +84,102 @@ sealed class AllocationPlan {
     ) : AllocationPlan()
 }
 
+sealed class ImportDumpResult {
+    data class Imported(
+        val uidHex: String,
+        val variantId: String,
+        val weightG: Int,
+        val trayGroupId: Int,
+    ) : ImportDumpResult()
+
+    data class AlreadyExists(
+        val uidHex: String,
+        val source: String, // "BUNDLED" or "IMPORTED"
+    ) : ImportDumpResult()
+
+    data class Invalid(val reason: String) : ImportDumpResult()
+}
+
 /**
- * Collision-free UID & Block 9 tray_uid allocator backed by Room [SpoolLedgerDao].
+ * Collision-free UID & Block 9 tray_uid allocator backed by Room [SpoolLedgerDao] and optional
+ * [UserImportedDumpDao].
  * Guarantees that no two ACTIVE spools share a Card UID (uidHex) or Block 9 tray_uid (trayGroupId).
  */
 class UidAllocator(
     private val catalogRepository: CatalogRepository,
     private val dao: SpoolLedgerDao,
+    private val importedDumpDao: UserImportedDumpDao? = null,
 ) {
+
+    fun observeImportedDumpCount(): Flow<Int> =
+        importedDumpDao?.observeCount() ?: flowOf(0)
+
+    fun observeImportedDumps(): Flow<List<UserImportedDumpEntity>> =
+        importedDumpDao?.observeAll() ?: flowOf(emptyList())
+
+    suspend fun getImportedVariantIds(): Set<String> =
+        importedDumpDao?.getAll()?.mapTo(HashSet()) { it.variantId } ?: emptySet()
+
+    suspend fun isUidKnown(uidHex: String): Boolean {
+        val norm = uidHex.trim().uppercase()
+        if (catalogRepository.findByUid(norm) != null) return true
+        return importedDumpDao?.getByUid(norm) != null
+    }
+
+    /**
+     * Imports a user-scanned genuine Bambu 768-byte Data48 dump into Room so it immediately
+     * unlocks cloning for official variants missing from the bundled community dump pool.
+     */
+    suspend fun importGenuineDump(
+        rawData48: ByteArray,
+        variantId: String,
+        weightG: Int,
+        nowMs: Long = System.currentTimeMillis(),
+    ): ImportDumpResult {
+        val importDao = importedDumpDao
+            ?: return ImportDumpResult.Invalid("本地导入存储未初始化")
+        if (rawData48.size != DumpStore.RECORD_STRIDE) {
+            return ImportDumpResult.Invalid("数据长度无效 (${rawData48.size} B，期望 768 B)")
+        }
+        val dump = Data48Dump(dumpIndex = DumpStore.IMPORTED_DUMP_INDEX, rawBytes768 = rawData48.copyOf())
+        if (!dump.isBccValid) {
+            return ImportDumpResult.Invalid("Block 0 BCC 校验失败，拒绝导入损坏固件")
+        }
+        val uidHex = dump.uidHex
+        if (catalogRepository.findByUid(uidHex) != null) {
+            return ImportDumpResult.AlreadyExists(uidHex = uidHex, source = "BUNDLED")
+        }
+        if (importDao.getByUid(uidHex) != null) {
+            return ImportDumpResult.AlreadyExists(uidHex = uidHex, source = "IMPORTED")
+        }
+        val trayUidHex = dump.trayUidHex
+        // Reuse negative trayGroupId if the opposite flange of the same genuine spool was already imported!
+        val trayGroupId = importDao.findTrayGroupIdByTrayUid(trayUidHex)
+            ?: ((importDao.getMinTrayGroupId() ?: 0).coerceAtMost(0) - 1)
+        val safeWeight = if (weightG > 0) weightG else DEFAULT_WEIGHT_G
+
+        importDao.insert(
+            UserImportedDumpEntity(
+                uidHex = uidHex,
+                variantId = variantId,
+                trayUidHex = trayUidHex,
+                trayGroupId = trayGroupId,
+                weightG = safeWeight,
+                rawData48 = rawData48.copyOf(),
+                importedAt = nowMs,
+            )
+        )
+        return ImportDumpResult.Imported(
+            uidHex = uidHex,
+            variantId = variantId,
+            weightG = safeWeight,
+            trayGroupId = trayGroupId,
+        )
+    }
+
+    /** Startup hygiene (Bug #4c): cleans up stale unwritten RESERVED spools. */
+    suspend fun purgeStaleUnwrittenReservedSpools(): Int =
+        dao.deleteStaleUnwrittenReservedSpools()
 
     suspend fun computeCapacity(
         variant: FilamentVariant,
@@ -83,7 +187,8 @@ class UidAllocator(
     ): VariantCapacity {
         val activeAllocs = dao.getActiveAllocations()
         val activeSpools = dao.getActiveSpoolsForVariant(variant.id)
-        return computeCapacityInternal(variant, activeAllocs, activeSpools.size, preferredWeightG)
+        val imported = importedDumpDao?.getByVariant(variant.id).orEmpty()
+        return computeCapacityInternal(variant, imported, activeAllocs, activeSpools.size, preferredWeightG)
     }
 
     suspend fun computeCapacityMap(
@@ -95,15 +200,71 @@ class UidAllocator(
             .filter { it.spool.status == SpoolStatus.ACTIVE }
             .groupingBy { it.spool.variantId }
             .eachCount()
+        val importedByVariant = importedDumpDao?.getAll()
+            ?.groupBy { it.variantId }
+            ?: emptyMap()
 
         return variants.associate { v ->
             v.id to computeCapacityInternal(
                 variant = v,
+                importedForVariant = importedByVariant[v.id].orEmpty(),
                 activeAllocs = activeAllocs,
                 activeSpoolCount = activeSpoolsByVariant[v.id] ?: 0,
                 preferredWeightG = preferredWeightG,
             )
         }
+    }
+
+    /**
+     * Zero-N+1 batch prefetcher for LedgerViewModel (Bug #16):
+     * Computes variant capacities and factory-sibling top-up eligibility for all spools in 2-3 queries total.
+     */
+    suspend fun prefetchLedgerSnapshot(
+        spools: List<SpoolWithAllocations>,
+        variantsById: Map<String, FilamentVariant>,
+        preferredWeightG: Int = DEFAULT_WEIGHT_G,
+    ): LedgerPrefetchSnapshot {
+        val activeAllocs = dao.getActiveAllocations()
+        val activeUids = activeAllocs.mapTo(HashSet()) { it.uidHex.uppercase() }
+        val importedByVariant = importedDumpDao?.getAll()
+            ?.groupBy { it.variantId }
+            ?: emptyMap()
+        val activeSpoolsByVariant = spools
+            .filter { it.spool.status == SpoolStatus.ACTIVE }
+            .groupingBy { it.spool.variantId }
+            .eachCount()
+
+        val capacityByVariant = HashMap<String, VariantCapacity>(variantsById.size)
+        for (spoolVariantId in spools.map { it.spool.variantId }.distinct()) {
+            val variant = variantsById[spoolVariantId] ?: continue
+            capacityByVariant[spoolVariantId] = computeCapacityInternal(
+                variant = variant,
+                importedForVariant = importedByVariant[spoolVariantId].orEmpty(),
+                activeAllocs = activeAllocs,
+                activeSpoolCount = activeSpoolsByVariant[spoolVariantId] ?: 0,
+                preferredWeightG = preferredWeightG,
+            )
+        }
+
+        val factorySiblingIds = HashSet<String>()
+        for (swa in spools) {
+            if (swa.spool.status != SpoolStatus.ACTIVE) continue
+            if (swa.allocations.any { it.side == 2 && it.state == AllocationState.WRITTEN }) continue
+            val side1 = swa.allocations.firstOrNull { it.side == 1 } ?: continue
+            val variant = variantsById[swa.spool.variantId] ?: continue
+            val combined = mergeDumps(variant, importedByVariant[variant.id].orEmpty())
+            val hasSibling = combined.any { d ->
+                d.trayGroupId == side1.trayGroupId && d.uidHex.uppercase() !in activeUids
+            }
+            if (hasSibling) {
+                factorySiblingIds += swa.spool.spoolId
+            }
+        }
+
+        return LedgerPrefetchSnapshot(
+            capacityByVariant = capacityByVariant,
+            factorySiblingSpoolIds = factorySiblingIds,
+        )
     }
 
     suspend fun planAndReserveSpool(
@@ -124,7 +285,10 @@ class UidAllocator(
         val lastReclaimedMap = dao.getLastReclaimedAtByUid()
             .associate { it.uidHex.uppercase() to (it.lastReclaimedAt ?: 0L) }
 
-        val freeDumps = variant.dumps.filter { d ->
+        val combinedDumps = mergeDumps(variant, importedDumpDao?.getByVariant(variant.id).orEmpty())
+        val isSingleTotalDump = combinedDumps.size == 1
+
+        val freeDumps = combinedDumps.filter { d ->
             d.uidHex.uppercase() !in activeUids && d.trayGroupId !in activeGroups
         }
 
@@ -134,6 +298,7 @@ class UidAllocator(
                 .thenBy { if (it.uidHex.uppercase() in lastReclaimedMap) 1 else 0 }
                 .thenBy { lastReclaimedMap[it.uidHex.uppercase()] ?: 0L }
                 .thenBy { it.dumpIndex }
+                .thenBy { it.uidHex }
         )
 
         if (orderedFree.isEmpty()) {
@@ -142,7 +307,7 @@ class UidAllocator(
             if (forceReuseOldestActive && oldest != null && oldest.allocations.isNotEmpty()) {
                 val chosen = oldest.allocations.sortedBy { it.side }.take(requestedTags)
                 val mappedDumps = chosen.mapNotNull { a ->
-                    variant.dumps.firstOrNull { it.dumpIndex == a.dumpIndex }
+                    combinedDumps.firstOrNull { it.uidHex.equals(a.uidHex, ignoreCase = true) }
                 }
                 if (mappedDumps.isNotEmpty()) {
                     val tags = if (requestedTags == 2 && mappedDumps.size == 1) {
@@ -170,7 +335,7 @@ class UidAllocator(
                 variant = variant,
                 activeSpools = activeSpools,
                 oldestActiveSpool = oldest,
-                isUpstreamOnlyOne = variant.isSingleDumpOnly,
+                isUpstreamOnlyOne = isSingleTotalDump,
             )
         }
 
@@ -202,6 +367,7 @@ class UidAllocator(
                     .thenBy { if (it[0].uidHex.uppercase() in lastReclaimedMap) 1 else 0 }
                     .thenBy { lastReclaimedMap[it[0].uidHex.uppercase()] ?: 0L }
                     .thenBy { it[0].dumpIndex }
+                    .thenBy { it[0].uidHex }
             )
             .firstOrNull()
 
@@ -220,12 +386,13 @@ class UidAllocator(
             )
         }
 
-        // Tier 2: Disjoint pair from two distinct trayGroupIds (here all remaining groups are singletons)
+        // Tier 2: Disjoint pair from two distinct trayGroupIds (all remaining groups are singletons)
         val distinctGroupDumps = byGroup.values.map { it.first() }.sortedWith(
             compareBy<DumpEntry> { weightTierRank(it.weightG, preferredWeightG) }
                 .thenBy { if (it.uidHex.uppercase() in lastReclaimedMap) 1 else 0 }
                 .thenBy { lastReclaimedMap[it.uidHex.uppercase()] ?: 0L }
                 .thenBy { it.dumpIndex }
+                .thenBy { it.uidHex }
         )
         if (distinctGroupDumps.size >= 2) {
             return commitReservation(
@@ -240,7 +407,7 @@ class UidAllocator(
             )
         }
 
-        // Tier 3: Only 1 free distinct trayGroupId with 1 dump remains (incl. 15 upstream 1-dump variants)
+        // Tier 3: Only 1 free distinct trayGroupId with 1 dump remains
         val onlyDump = distinctGroupDumps.first()
         if (forceMirrorOnSingleDump && allowSameSpoolMirror) {
             return commitReservation(
@@ -260,7 +427,7 @@ class UidAllocator(
         return AllocationPlan.ScarceSingleDump(
             variant = variant,
             onlyDump = onlyDump,
-            isUpstreamOnlyOne = variant.isSingleDumpOnly,
+            isUpstreamOnlyOne = isSingleTotalDump,
             canMirrorSameSpool = allowSameSpoolMirror,
         )
     }
@@ -281,6 +448,7 @@ class UidAllocator(
         }
         val side1 = spoolWithAllocs.allocations.firstOrNull { it.side == 1 } ?: return null
         val variant = catalogRepository.getVariantById(spoolWithAllocs.spool.variantId) ?: return null
+        val combinedDumps = mergeDumps(variant, importedDumpDao?.getByVariant(variant.id).orEmpty())
 
         val activeAllocs = dao.getActiveAllocations()
         val activeUids = activeAllocs.mapTo(HashSet()) { it.uidHex.uppercase() }
@@ -289,10 +457,10 @@ class UidAllocator(
             .mapTo(HashSet()) { it.trayGroupId }
 
         // Priority 1: Exact factory sibling in the SAME trayGroupId!
-        val factorySibling = variant.dumps.firstOrNull { d ->
+        val factorySibling = combinedDumps.firstOrNull { d ->
             d.trayGroupId == side1.trayGroupId && d.uidHex.uppercase() !in activeUids
         }
-        val chosen = factorySibling ?: variant.dumps
+        val chosen = factorySibling ?: combinedDumps
             .filter { d -> d.uidHex.uppercase() !in activeUids && d.trayGroupId !in otherActiveGroups }
             .minByOrNull { weightTierRank(it.weightG, preferredWeightG) }
             ?: return null
@@ -311,14 +479,15 @@ class UidAllocator(
         return if (ok) PlannedTag(side = 2, dump = chosen) else null
     }
 
-    /** True if an active 1-tag spool can add a 2nd tag (especially via its natural factory sibling). */
+    /** True if an active 1-tag spool can add a 2nd tag via its natural factory sibling. */
     suspend fun hasFactorySiblingForSpool(spoolWithAllocs: SpoolWithAllocations): Boolean {
         if (spoolWithAllocs.spool.status != SpoolStatus.ACTIVE) return false
         if (spoolWithAllocs.allocations.any { it.side == 2 && it.state == AllocationState.WRITTEN }) return false
         val side1 = spoolWithAllocs.allocations.firstOrNull { it.side == 1 } ?: return false
         val variant = catalogRepository.getVariantById(spoolWithAllocs.spool.variantId) ?: return false
+        val combinedDumps = mergeDumps(variant, importedDumpDao?.getByVariant(variant.id).orEmpty())
         val activeUids = dao.getActiveAllocations().mapTo(HashSet()) { it.uidHex.uppercase() }
-        return variant.dumps.any { it.trayGroupId == side1.trayGroupId && it.uidHex.uppercase() !in activeUids }
+        return combinedDumps.any { it.trayGroupId == side1.trayGroupId && it.uidHex.uppercase() !in activeUids }
     }
 
     suspend fun markTagWritten(
@@ -423,16 +592,37 @@ class UidAllocator(
         )
     }
 
+    private fun mergeDumps(
+        variant: FilamentVariant,
+        importedForVariant: List<UserImportedDumpEntity>,
+    ): List<DumpEntry> {
+        if (importedForVariant.isEmpty()) return variant.dumps
+        val existingUids = variant.dumps.mapTo(HashSet()) { it.uidHex.uppercase() }
+        val extra = importedForVariant.mapNotNull { imp ->
+            val uid = imp.uidHex.uppercase()
+            if (uid in existingUids) null
+            else DumpEntry(
+                dumpIndex = DumpStore.IMPORTED_DUMP_INDEX,
+                uidHex = uid,
+                trayGroupId = imp.trayGroupId,
+                weightG = imp.weightG,
+            )
+        }
+        return if (extra.isEmpty()) variant.dumps else variant.dumps + extra
+    }
+
     private fun computeCapacityInternal(
         variant: FilamentVariant,
+        importedForVariant: List<UserImportedDumpEntity>,
         activeAllocs: List<TagAllocationEntity>,
         activeSpoolCount: Int,
         preferredWeightG: Int,
     ): VariantCapacity {
+        val combined = mergeDumps(variant, importedForVariant)
         val activeUids = activeAllocs.mapTo(HashSet()) { it.uidHex.uppercase() }
         val activeGroups = activeAllocs.mapTo(HashSet()) { it.trayGroupId }
 
-        val freeDumps = variant.dumps.filter { d ->
+        val freeDumps = combined.filter { d ->
             d.uidHex.uppercase() !in activeUids && d.trayGroupId !in activeGroups
         }
         val groupCounts = freeDumps.groupingBy { it.trayGroupId }.eachCount()
@@ -441,7 +631,7 @@ class UidAllocator(
 
         return VariantCapacity(
             variantId = variant.id,
-            totalDumps = variant.dumps.size,
+            totalDumps = combined.size,
             freeDumps = freeDumps.size,
             freeNaturalPairs = freeNaturalPairs,
             freeSingletons = freeSingletons,
@@ -449,7 +639,8 @@ class UidAllocator(
             maxNewSingleTagSpools = freeNaturalPairs + freeSingletons,
             preferredWeightAvailable = freeDumps.any { it.weightG >= preferredWeightG },
             activeSpoolCount = activeSpoolCount,
-            isUpstreamSingleDump = variant.isSingleDumpOnly,
+            isUpstreamSingleDump = combined.size == 1,
+            importedDumps = importedForVariant.size,
         )
     }
 

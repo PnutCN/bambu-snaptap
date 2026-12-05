@@ -1,51 +1,52 @@
 # Bambu SnapTap
 
-> **一拍一碰 · 拓竹耗材 NFC 写卡器（Android）**
+> **一拍一碰 · 拓竹耗材 NFC 写卡器（Android · HarmonyOS NEXT 设计规范）**
 
-Snap a photo of a filament spool (bundled offline Chinese+English OCR + CIELAB `ΔE2000` crosshair color sampling) to quickly match an official Bambu Lab RFID profile, then tap a blank or reusable MIFARE Classic 1K tag (**FUID** / **CUID Gen2**) to write it directly from your Android phone — 100% offline, zero GMS runtime dependency, `arm64-v8a` Release APK **11.64 MiB (12.20 MB)**.
+Snap a photo of a filament spool (bundled offline Chinese+English OCR + CIELAB `ΔE2000` crosshair color sampling) to match against the **complete 348-color official Bambu Lab master catalog**, then tap a blank or reusable MIFARE Classic 1K tag (**FUID** / **CUID Gen2**) to write it directly from your Android phone — 100% offline, zero GMS runtime dependency, `arm64-v8a` Release APK **11.66 MiB (12.23 MB)**.
 
 ---
 
 ## Features
 
-1. **一拍 (Camera-First Filament Matching)**
-   - **Offline Chinese + English OCR**: Bundled Google ML Kit Text Recognition v2 (`com.google.mlkit:text-recognition-chinese:16.0.1`, containing both `Hani_ctc` and `Latn_ctc` models; zero network / zero GMS runtime required) with **Sticky OCR Pills** (instant frame-1 latching for unambiguous polymers/finishes/colors, fiber-percentage suffix parsing like `PETG-CF15`, and cross-face persistence when rotating from flange sticker to wound filament).
-   - **Crosshair CIELAB `ΔE2000` Sampling & Sticker Auto-De-weighting**: Zero-copy `YUV_420_888` central circular ROI sampler with specular glare & strand-groove rejection, 4-frame EMA stability feedback, tap-to-lock AE/AWB, optional `补光稳色` torch toggle, optional 2nd-color capture (`+ 取第二色`) for Dual/Multi-Color Silk, **hard polymer thermal-safety gating** (confirmed polymer e.g. `PETG` cannot drift to `PLA`), and automatic **sticker-surface (white paper / cardboard / overlapping OCR text) color de-weighting** (`已按标签文字优先匹配`).
-   - **Top 3–5 Swatch Confirmation**: Visual swatches (solid, translucent checkerboard, 2–4 color split/gradient), `< 1 ms` material override chips, and `trayGroupId`-aware spool capacity badges.
+1. **一拍 (Full-Bleed Camera-First Filament Matching)**
+   - **HarmonyOS NEXT Visual System**: Full-bleed edge-to-edge camera viewfinder under transparent status bar, Light (`雪域灰 #F1F3F5`) & OLED Dark (`#000000`) adaptive themes, tabular numerals (`tnum`), `32dp` bottom sheets & dialogs, `>= 40–48dp` touch targets.
+   - **Offline Chinese + English OCR**: Bundled Google ML Kit Text Recognition v2 (`com.google.mlkit:text-recognition-chinese:16.0.1`, containing both `Hani_ctc` and `Latn_ctc` models; zero network / zero GMS runtime required) running off the UI thread with **Sticky OCR Pills** (instant frame-1 latching for unambiguous polymers/finishes/colors, fiber-percentage suffix parsing like `PETG-CF15`, and cross-face persistence when rotating from flange sticker to wound filament).
+   - **Crosshair CIELAB `ΔE2000` Sampling & Sticker Auto-De-weighting**: Zero-copy `YUV_420_888` `cropRect`-aligned central circular ROI sampler with specular glare & strand-groove rejection, 4-frame EMA stability feedback, tap-to-lock AE/AWB, optional `补光稳色` torch toggle, optional 2nd-color capture (`+ 取第二色`), **hard polymer thermal-safety gating** (confirmed polymer e.g. `PETG` cannot drift to `PLA`), and automatic **sticker-surface (white paper / cardboard / overlapping OCR text) color de-weighting**.
+   - **Top 3–5 Swatch Confirmation**: Visual swatches (solid, translucent checkerboard, 2–4 color split/gradient), `< 1 ms` material override chips, `trayGroupId`-aware spool capacity badges, and 1-tap same-polymer closest-color fallback for 0-dump official variants.
 
-2. **色卡 (Full Offline Official Catalog — Build-Time Packed)**
-   - Pulls all official `*-dump.bin` files at build time from [`queengooborg/Bambu-Lab-RFID-Library`](https://github.com/queengooborg/Bambu-Lab-RFID-Library) (GPLv3) via `scripts/sync_rfid_library.py` — **never committed to this repository**.
-   - Packs into lossless `Data48` `dumps.bin` (48 data blocks / 768 B stride; trailers stripped and synthesized via HKDF-SHA256 at write time) + `catalog.json` with clean-room Chinese names & 3rd-party aliases.
-   - Current upstream snapshot (`d27781108dc0`): **281 variants**, **9,595 unique dumps**, **1,991 natural factory dual-tag pairs** (matching Block 9 `tray_uid`), **3.07 MB** combined Deflate footprint in APK.
+2. **色卡 (Complete 348-Color Official Master Catalog — Build-Time Packed)**
+   - Merges official [`bambulab/BambuStudio`](https://github.com/bambulab/BambuStudio) `filaments_color_codes.json` (**342** official colors across **48** materials with official `zh`/`en` names, 5-digit SKU codes, `fila_id`/`color_code`, and RGBA hexes) with [`queengooborg/Bambu-Lab-RFID-Library`](https://github.com/queengooborg/Bambu-Lab-RFID-Library) (`*-dump.bin`) at build time via `scripts/sync_rfid_library.py` — **never committed to this repository**.
+   - Current packed master snapshot (`Bambu-Lab-RFID-Library @ d27781108dc0` + `BambuStudio @ 2273faba1db5`): **348 total variants** (**281** built-in writable, **67** official-only 0-dump with precomputed same-polymer CIEDE2000 `closestWritableVariantId`, **6** legacy RFID-only SKUs), **9,595 unique `Data48` dumps** (768 B stride; trailers synthesized via HKDF-SHA256 at write time), **1,991 natural factory dual-tag pairs** (Block 9 `tray_uid`), **3.08 MB** combined Deflate footprint in APK.
+   - Quick segmented filter (`全部官方` vs `当前可写`) plus live CN/EN/alias/code search.
 
 3. **贴卡写入 (Anti-Brick MIFARE Classic 1K NFC Writer)**
    - **Deterministic HKDF-SHA256 Key Derivation**: Pure JVM RFC 5869 HKDF-SHA256 (`RFID-A\0` / `RFID-B\0`) synthesizes all 16 Sector Trailers at write time with complement-nibble checksum guards and Block 0 BCC/SAK/ATQA pre-flight validation.
-   - **Anti-Brick Write Order & Tear Recovery**: `1/4 Pre-Auth Scan (0 RF writes)` → `2/4 47 Non-Block-0 Data Blocks` → `3/4 Block 0 (UID)` → `4/4 Sector Trailers S1–S15, then Sector 0 Block 3 VERY LAST` → `Full 64-Block Readback`. Supports `PENDING_RE_TAP_FINISH` and mid-write tear recovery (automatically skips already-fused Block 0 on FUID).
+   - **Anti-Brick Write Order & Full Tear Recovery**: `1/4 Pre-Auth Scan (0 RF writes)` → `2/4 47 Non-Block-0 Data Blocks` → `3/4 Block 0 (UID)` → `4/4 Sector Trailers S1–S15, then Sector 0 Block 3 VERY LAST` → `Full 64-Block Readback`. Handles `PENDING_RE_TAP_FINISH`, Step-5 readback tear recovery, same-UID FUID re-tap verification, and RF micro-bounce busy-drop guarding.
    - **Tag & Access-Bit Modes**:
      - **FUID (App Default — Recommended)**: Hardware write-once OTP Block 0 with official Bambu **`87 87 87 69`** (`010 / 101`).
      - **CUID Gen2 (Experimental)** — switchable modes + **automatic Post-Write Block-0 ACL Self-Test** (non-destructive identical-bytes write probe that flags leaky CUID batches before they touch an AMS):
        - **`8F 07 87 69`** (`010 / 001`, **CUID Default**): Experimental reusable mode (`Bambu-Lab-RFID-Tag-Guide#21`; Key A retains trailer write; Key B auth disabled per NXP Table 6 Note 1).
        - **`07 87 8F 69`** (`010 / 111`): Software full-lock mode (permanent OTP-like lock on spec-compliant CUID silicon; Key B auth enabled).
        - **`87 87 87 69`** (`010 / 101`): Official Bambu access-bit control mode (Key B auth enabled; reusable via 3-pass Key B→Key A wipe on spec-compliant CUID).
-   - **Safe CUID Wipe & Overwrite (Zero-Damage Genuine/FUID Guard)**: Runs a **Sector-0-Only Non-Destructive Block-0 Mutability Probe + NAK-Reconnect Rollback** BEFORE touching Sectors 1–15. Accidentally tapping a genuine Bambu spool tag or fused FUID aborts cleanly and restores Sector 0's original ACL with **zero data loss**.
+   - **Safe CUID Wipe & Overwrite (Zero-Damage Genuine/FUID Guard)**: Runs a **Sector-0-Only Non-Destructive Block-0 Mutability Probe + NAK-Reconnect Rollback** BEFORE touching Sectors 1–15 (including `PARTIAL_TEAR` recovery). Accidentally tapping a genuine Bambu spool tag or fused FUID aborts cleanly and restores Sector 0's original ACL with **zero data loss**.
 
-4. **读卡 (Tag Inspector) & 台账 (Spool & UID Ledger)**
-   - **Tag Inspector**: Instant tap decode (UID, ATQA/SAK, filament/colors/temps/`tray_uid`, 16-sector ACL health handling `8F 07 87` Key-B plaintext readback, non-destructive Block-0 safety self-test, armed-UID CUID wipe-to-blank, 1-tap `BAMBU_UNLOCKED_RECOVERY` restore, and clone-to-new-UID).
-   - **Spool & UID Ledger**: Default Dual-Tag (`1/2 → 2/2`) prioritizes natural factory Block 9 `tray_uid` pairs for orientation-free AMS loading, enforces cross-spool `(uidHex, trayGroupId)` exclusivity for **AMS Auto-Refill**, safely downgrades the 15 upstream 1-dump-only variants to Single-Tag (with opt-in same-spool mirror setting), and supports empty-spool UID reclamation.
+4. **读卡 (Tag Inspector + Local Genuine Dump Import) & 台账 (Spool & UID Ledger)**
+   - **Tag Inspector**: Instant tap decode (UID, ATQA/SAK, filament/colors/temps/`tray_uid`, clean **4×4 `S00`–`S15` sector ACL grid** handling `8F 07 87` Key-B plaintext readback, non-destructive Block-0 safety self-test, armed-UID CUID wipe-to-blank, 1-tap `BAMBU_UNLOCKED_RECOVERY` restore, and clone-to-new-UID).
+   - **Local Genuine Spool Dump Import**: Tapping any genuine official Bambu spool captures its lossless 768-byte `Data48` payload (including Blocks 40–62 RSA-2048 signature) and offers 1-tap **`导入为本地可用固件`** into Room (`user_imported_dumps`, DB v2 with `MIGRATION_1_2`) — immediately unlocking any of the 67 official-only colors for cloning!
+   - **Spool & UID Ledger**: Default Dual-Tag (`1/2 → 2/2`) prioritizes natural factory Block 9 `tray_uid` pairs for orientation-free AMS loading, enforces cross-spool `(uidHex, trayGroupId)` exclusivity for **AMS Auto-Refill**, safely handles single-dump variants (with opt-in same-spool mirror setting), and supports empty-spool UID reclamation.
 
 ---
 
-## Verified Build & Size Metrics
+## Verified Build, Test & Benchmark Metrics
 
 | Check | Verified Result |
 |---|---|
-| Python packer tests (`scripts/test_sync_rfid_library.py`) | **4 / 4 PASS** |
-| Packed RFID catalog (`d27781108dc0`) | **281 variants · 9,595 dumps · 1,991 natural pairs** |
-| Android JVM unit tests (`./gradlew testDebugUnitTest`) | **60 / 60 PASS** (`nfc/` 25, `domain/` 22, `vision/` 10, `data/` 3; 0 compiler warnings) |
-| Release `arm64-v8a` APK (`app-release.apk`) | **12,205,233 B (11.64 MiB / 12.21 MB)** — 7.8 MB under 20 MB gate |
-| 12-photo real-spool benchmark (exact catalog, `n=10`) | **10 / 10 (100%) Hit@1** (both instant 1-frame & 2-frame sticker capture; `12/12` Polymer@1) |
-| APK composition | `lib/arm64-v8a/*.so` 4.22 MiB (`useLegacyPackaging=true`), `assets/rfid/*` 2.94 MiB, `classes.dex` 2.02 MiB, `assets/mlkit*` 1.84 MiB, res/other 0.54 MiB |
-| Hygiene & signing | `arm64-v8a` only · zero barcode libs · ML Kit `datatransport` schedulers stripped · `apksigner` verified |
+| Python packer tests (`scripts/test_sync_rfid_library.py`) | **6 / 6 PASS** |
+| Official Master Catalog (`d27781108dc0` + `2273faba1db5`) | **348 variants** (`281` writable · `67` official-only · `6` legacy) · **9,595 dumps** · **1,991 factory pairs** |
+| Android JVM unit tests (`./gradlew testDebugUnitTest`) | **74 / 74 PASS** (`nfc/` 33, `domain/` 26, `vision/` 11, `data/` 4; **0 Kotlin warnings**) |
+| Release `arm64-v8a` APK (`app-release.apk`) | **12,230,193 B (11.66 MiB / 12.23 MB)** — **7.77 MB under 20 MB gate** |
+| 12-photo real-spool benchmark on 348 variants (exact `n=10`) | **10 / 10 (100%) Hit@1** (both instant 1-frame & 2-frame sticker capture) · **12 / 12 Polymer@1 & All Top-5** |
+| Hygiene & signing | `arm64-v8a` only · zero barcode libs · ML Kit `datatransport` schedulers stripped · `allowBackup=false` · `apksigner` PASS |
 
 ---
 
@@ -64,7 +65,7 @@ Snap a photo of a filament spool (bundled offline Chinese+English OCR + CIELAB `
 
 ### Build Steps
 ```bash
-# 1. Sync & pack upstream Bambu Lab RFID dumps (gitignored)
+# 1. Sync & pack official Bambu Studio color catalog + upstream RFID dumps (gitignored)
 python3 scripts/sync_rfid_library.py
 python3 -m unittest discover -s scripts -p "test_*.py" -v
 
@@ -87,7 +88,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk
    - Write a swatch from `色卡` or `一拍`, verify the **Post-Write Block-0 ACL Self-Test** badge:
      - `✅ 通过 AMS 安全硅片自检` → silicon enforces Block-0 ACL; safe to proceed to AMS.
      - `⚠️ 漏写 CUID 批次警告` → silicon ignores Block-0 ACL; do **not** insert into AMS (likely to be soft-bricked).
-   - Inspect in `读卡`, test CUID overwrite & wipe-to-blank, and optionally verify safe read-only rollback against a genuine Bambu tag (data remains 100% intact).
+   - Inspect in `读卡`, test CUID overwrite & wipe-to-blank, and optionally verify safe read-only rollback against a genuine Bambu tag (data remains 100% intact) or test 1-tap `导入为本地可用固件`.
 2. **Real AMS Compatibility Gate (`8F 07 87` & `87 87 87` Control)**:
    - Mount the self-tested CUID on a spool, load into AMS Gen 1, verify automatic filament/color recognition, then immediately remove and re-inspect in `读卡` to confirm Block 0 & all 16 sectors remain intact.
 3. **Irreversible Lock / Production Rollout**:
@@ -99,15 +100,16 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 
 ```text
 scripts/
-  sync_rfid_library.py        # Build-time upstream fetcher & Data48 packer (Apache-2.0)
+  sync_rfid_library.py        # Build-time official catalog + RFID library Data48 packer (Apache-2.0)
   i18n_zh_aliases.json        # Clean-room Chinese names & 3rd-party filament aliases
   test_sync_rfid_library.py   # Python unit tests
 app/src/main/java/com/bambusnaptap/
-  nfc/                        # HKDF-SHA256, AccessBits, TagProbe, MifareWriteEngine, CuidWipeEngine, NfcController
-  data/                       # CatalogRepository, DumpStore (BSRF Data48), Room ledger, SettingsDataStore
-  domain/                     # ColorMath (CIEDE2000), OcrNormalizer, FilamentMatcher, UidAllocator
-  vision/                     # ColorRoiSampler (YUV->Lab), OcrAnalyzer (ML Kit CN+EN), SnapAnalysisPipeline
-  ui/                         # Compose Material 3 screens: snap, catalog, write, inspector, ledger, settings
+  BambuSnapTapApplication.kt  # Process-wide singleton AppContainer + startup stale-reservation cleanup
+  nfc/                        # HKDF-SHA256, AccessBits, TagProbe (+ rawData48), MifareWriteEngine, CuidWipeEngine, NfcController
+  data/                       # CatalogRepository (348 variants), DumpStore (Data48 + local imports), Room v2, SettingsDataStore
+  domain/                     # ColorMath (CIEDE2000), OcrNormalizer (cached regex), FilamentMatcher, UidAllocator
+  vision/                     # ColorRoiSampler (cropRect YUV->Lab), OcrAnalyzer (bg Executor + bbox), SnapAnalysisPipeline
+  ui/                         # HarmonyOS NEXT Material 3 Compose screens: snap, catalog, write, inspector, ledger, settings
 .github/workflows/build.yml   # CI build, tests, and < 20 MiB arm64-only APK gate
 ```
 
@@ -116,4 +118,7 @@ app/src/main/java/com/bambusnaptap/
 ## License & Upstream Attribution
 
 - **Application source code & `scripts/`**: Licensed under the [Apache License 2.0](LICENSE).
-- **Build-time packed RFID data (`app/src/main/assets/rfid/`, gitignored)**: Derived at build time from [`queengooborg/Bambu-Lab-RFID-Library`](https://github.com/queengooborg/Bambu-Lab-RFID-Library) (GPLv3) and bundled as a separate data aggregate accompanied by `LICENSE-RFID-LIBRARY-GPLv3.txt` and `UPSTREAM_NOTICE.txt` (viewable in **Settings → Licenses & Notices**).
+- **Build-time packed catalog & RFID data (`app/src/main/assets/rfid/`, gitignored)**:
+  - Official filament color metadata synced at build time from [`bambulab/BambuStudio`](https://github.com/bambulab/BambuStudio) (`resources/profiles/BBL/filament/filaments_color_codes.json`, AGPL-3.0).
+  - Signed RFID tag dumps synced at build time from [`queengooborg/Bambu-Lab-RFID-Library`](https://github.com/queengooborg/Bambu-Lab-RFID-Library) (GPL-3.0).
+  - Bundled as a separate build-time data aggregate accompanied by `LICENSE-RFID-LIBRARY-GPLv3.txt` and `UPSTREAM_NOTICE.txt` (viewable in **Settings → Licenses & Notices**).

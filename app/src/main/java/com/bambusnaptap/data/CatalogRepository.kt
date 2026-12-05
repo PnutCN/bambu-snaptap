@@ -19,20 +19,26 @@ class CatalogRepository(
 ) {
     constructor(context: Context) : this({ path -> context.assets.open(path) })
 
+    private data class CatalogSnapshot(
+        val data: CatalogData,
+        val variantById: Map<String, FilamentVariant>,
+        val byUid: Map<String, Pair<FilamentVariant, DumpEntry>>,
+    )
+
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = false
     }
 
     private val mutex = Mutex()
-    private var cachedCatalog: CatalogData? = null
-    private var variantById: Map<String, FilamentVariant> = emptyMap()
-    private var byUid: Map<String, Pair<FilamentVariant, DumpEntry>> = emptyMap()
 
-    suspend fun loadCatalog(): CatalogData {
-        cachedCatalog?.let { return it }
+    @Volatile
+    private var snapshot: CatalogSnapshot? = null
+
+    private suspend fun loadSnapshot(): CatalogSnapshot {
+        snapshot?.let { return it }
         return mutex.withLock {
-            cachedCatalog?.let { return it }
+            snapshot?.let { return it }
             val loaded = withContext(Dispatchers.IO) {
                 assetOpener(CATALOG_ASSET_PATH).bufferedReader(Charsets.UTF_8).use { reader ->
                     json.decodeFromString(CatalogData.serializer(), reader.readText())
@@ -41,34 +47,35 @@ class CatalogRepository(
             require(loaded.schemaVersion == EXPECTED_SCHEMA_VERSION) {
                 "Unsupported catalog schemaVersion=${loaded.schemaVersion}"
             }
-            variantById = loaded.variants.associateBy { it.id }
+            val byId = loaded.variants.associateBy { it.id }
             val uidMap = HashMap<String, Pair<FilamentVariant, DumpEntry>>(loaded.dumpCount)
             for (variant in loaded.variants) {
                 for (dump in variant.dumps) {
                     uidMap[dump.uidHex.uppercase()] = variant to dump
                 }
             }
-            byUid = uidMap
-            cachedCatalog = loaded
-            loaded
+            val built = CatalogSnapshot(
+                data = loaded,
+                variantById = byId,
+                byUid = uidMap,
+            )
+            snapshot = built
+            built
         }
     }
 
-    suspend fun getVariants(): List<FilamentVariant> = loadCatalog().variants
+    suspend fun loadCatalog(): CatalogData = loadSnapshot().data
 
-    suspend fun getVariantById(id: String): FilamentVariant? {
-        loadCatalog()
-        return variantById[id]
-    }
+    suspend fun getVariants(): List<FilamentVariant> = loadSnapshot().data.variants
 
-    suspend fun findByUid(uidHex: String): Pair<FilamentVariant, DumpEntry>? {
-        loadCatalog()
-        return byUid[uidHex.trim().uppercase()]
-    }
+    suspend fun getVariantById(id: String): FilamentVariant? = loadSnapshot().variantById[id]
+
+    suspend fun findByUid(uidHex: String): Pair<FilamentVariant, DumpEntry>? =
+        loadSnapshot().byUid[uidHex.trim().uppercase()]
 
     /**
      * Fallback lookup for Tag Inspector when scanning a genuine Bambu spool whose UID
-     * is not present in the upstream dump library.
+     * is not present in the upstream dump library (covers ALL 348 official + legacy variants).
      */
     suspend fun findByTagMetadata(
         materialId: String,
@@ -104,12 +111,17 @@ class CatalogRepository(
         query: String,
         materialFilter: String? = null,
         categoryFilter: String? = null,
+        writableOnly: Boolean = false,
+        importedVariantIds: Set<String> = emptySet(),
     ): List<FilamentVariant> {
         val variants = getVariants()
         val q = query.trim().lowercase()
-        val tokens = if (q.isEmpty()) emptyList() else q.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val tokens = if (q.isEmpty()) emptyList() else q.split(WHITESPACE_REGEX).filter { it.isNotEmpty() }
 
         return variants.filter { v ->
+            if (writableOnly && !v.hasBundledDumps && v.id !in importedVariantIds) {
+                return@filter false
+            }
             if (!categoryFilter.isNullOrBlank() && !v.category.equals(categoryFilter, ignoreCase = true)) {
                 return@filter false
             }
@@ -146,12 +158,16 @@ class CatalogRepository(
 
     suspend fun getStats(): CatalogStats {
         val data = loadCatalog()
+        val writable = data.variants.count { it.hasBundledDumps }
         return CatalogStats(
             variantCount = data.variants.size,
+            writableVariantCount = writable,
+            officialOnlyVariantCount = data.variants.size - writable,
             dumpCount = data.dumpCount,
             materialCount = data.variants.map { it.material }.distinct().size,
             categoryCount = data.variants.map { it.category }.distinct().size,
             upstreamCommit = data.upstreamCommit,
+            officialCatalogCommit = data.officialCatalogCommit,
             builtAt = data.builtAt,
             singleDumpVariantCount = data.variants.count { it.isSingleDumpOnly },
             totalNaturalPairs = data.variants.sumOf { it.naturalPairCount },
@@ -176,5 +192,6 @@ class CatalogRepository(
         const val DUMPS_ASSET_PATH = "rfid/dumps.bin"
         const val NOTICE_ASSET_PATH = "rfid/UPSTREAM_NOTICE.txt"
         const val LICENSE_ASSET_PATH = "rfid/LICENSE-RFID-LIBRARY-GPLv3.txt"
+        private val WHITESPACE_REGEX = Regex("\\s+")
     }
 }

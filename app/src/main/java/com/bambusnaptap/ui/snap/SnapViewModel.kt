@@ -11,7 +11,9 @@ import com.bambusnaptap.domain.SnapQuery
 import com.bambusnaptap.domain.VariantCapacity
 import com.bambusnaptap.vision.SnapAnalysisPipeline
 import com.bambusnaptap.vision.SnapLiveState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,6 +23,9 @@ import kotlinx.coroutines.launch
 
 data class SnapUiState(
     val isLoadingCatalog: Boolean = true,
+    val catalogLoadError: String? = null,
+    val totalVariantCount: Int = 0,
+    val variantsById: Map<String, FilamentVariant> = emptyMap(),
     val live: SnapLiveState = SnapLiveState(),
     val showCandidateSheet: Boolean = false,
     val frozenPrimaryHex: String? = null,
@@ -41,8 +46,13 @@ class SnapViewModel(
 
     val pipeline = SnapAnalysisPipeline(matcher = container.filamentMatcher)
 
+    @Volatile
     private var allVariants: List<FilamentVariant> = emptyList()
+
+    @Volatile
     private var hapticsEnabled: Boolean = true
+
+    private var loadJob: Job? = null
     private var lastObservedPillSeq: Int = 0
     private var torchInitializedFromSettings: Boolean = false
 
@@ -50,20 +60,7 @@ class SnapViewModel(
     val uiState: StateFlow<SnapUiState> = _uiState.asStateFlow()
 
     init {
-        viewModelScope.launch(Dispatchers.IO) {
-            val variants = container.catalogRepository.getVariants()
-            allVariants = variants
-            pipeline.setCatalog(variants)
-            val chips = buildPopularMaterialChips(variants)
-            val caps = container.uidAllocator.computeCapacityMap(variants)
-            _uiState.update {
-                it.copy(
-                    isLoadingCatalog = false,
-                    materialOverrideChips = chips,
-                    capacities = caps,
-                )
-            }
-        }
+        loadCatalog()
 
         // Observe pipeline live output
         viewModelScope.launch {
@@ -90,12 +87,64 @@ class SnapViewModel(
         // Refresh capacity map whenever ledger changes
         viewModelScope.launch(Dispatchers.IO) {
             container.database.spoolLedgerDao().observeActiveSpools().collectLatest {
-                if (allVariants.isNotEmpty()) {
-                    val caps = container.uidAllocator.computeCapacityMap(allVariants)
-                    _uiState.update { it.copy(capacities = caps) }
+                refreshCapacitiesAndImports()
+            }
+        }
+
+        // Refresh capacity map & matcher writable hints whenever user imports a genuine dump
+        viewModelScope.launch(Dispatchers.IO) {
+            container.uidAllocator.observeImportedDumpCount().collectLatest {
+                refreshCapacitiesAndImports()
+            }
+        }
+    }
+
+    fun retryLoadCatalog() {
+        loadCatalog()
+    }
+
+    private fun loadCatalog() {
+        loadJob?.cancel()
+        _uiState.update { it.copy(isLoadingCatalog = true, catalogLoadError = null) }
+        loadJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val variants = container.catalogRepository.getVariants()
+                val importedIds = container.uidAllocator.getImportedVariantIds()
+                allVariants = variants
+                pipeline.setImportedVariantIds(importedIds)
+                pipeline.setCatalog(variants)
+                val chips = buildPopularMaterialChips(variants)
+                val caps = container.uidAllocator.computeCapacityMap(variants)
+                _uiState.update {
+                    it.copy(
+                        isLoadingCatalog = false,
+                        catalogLoadError = null,
+                        totalVariantCount = variants.size,
+                        variantsById = variants.associateBy { v -> v.id },
+                        materialOverrideChips = chips,
+                        capacities = caps,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isLoadingCatalog = false,
+                        catalogLoadError = "离线色卡库加载失败：${e.message ?: "请点击重试"}",
+                    )
                 }
             }
         }
+    }
+
+    private suspend fun refreshCapacitiesAndImports() {
+        val variants = allVariants
+        if (variants.isEmpty()) return
+        val importedIds = runCatching { container.uidAllocator.getImportedVariantIds() }.getOrDefault(emptySet())
+        pipeline.setImportedVariantIds(importedIds)
+        val caps = runCatching { container.uidAllocator.computeCapacityMap(variants) }.getOrNull() ?: return
+        _uiState.update { it.copy(capacities = caps) }
     }
 
     fun toggleTorch() {
@@ -125,10 +174,11 @@ class SnapViewModel(
     }
 
     fun freezeAndOpenCandidates() {
-        if (allVariants.isEmpty()) return
+        val variants = allVariants
+        if (variants.isEmpty()) return
         val live = _uiState.value.live
         val query = pipeline.snapshotQuery(materialOverride = null, topK = 5)
-        val result = container.filamentMatcher.match(allVariants, query)
+        val result = container.filamentMatcher.match(variants, query)
         pipeline.setPaused(true)
         _uiState.update {
             it.copy(

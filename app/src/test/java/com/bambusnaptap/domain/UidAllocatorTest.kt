@@ -9,6 +9,7 @@ package com.bambusnaptap.domain
 import com.bambusnaptap.data.CatalogData
 import com.bambusnaptap.data.CatalogRepository
 import com.bambusnaptap.data.DumpEntry
+import com.bambusnaptap.data.DumpStore
 import com.bambusnaptap.data.FilamentVariant
 import com.bambusnaptap.data.db.AllocationState
 import com.bambusnaptap.data.db.SpoolLedgerDao
@@ -17,8 +18,11 @@ import com.bambusnaptap.data.db.SpoolStatus
 import com.bambusnaptap.data.db.SpoolWithAllocations
 import com.bambusnaptap.data.db.TagAllocationEntity
 import com.bambusnaptap.data.db.UidLastReclaimed
+import com.bambusnaptap.data.db.UserImportedDumpDao
+import com.bambusnaptap.data.db.UserImportedDumpEntity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -163,6 +167,69 @@ class UidAllocatorTest {
             allocs.removeAll { it.spoolId == spoolId }
             notifyChange()
         }
+
+        override suspend fun deleteStaleUnwrittenReservedSpools(): Int {
+            val staleIds = spools.values
+                .filter { s ->
+                    s.status == SpoolStatus.ACTIVE &&
+                        allocs.none { it.spoolId == s.spoolId && it.state == AllocationState.WRITTEN }
+                }
+                .map { it.spoolId }
+            for (id in staleIds) {
+                spools.remove(id)
+                allocs.removeAll { it.spoolId == id }
+            }
+            if (staleIds.isNotEmpty()) notifyChange()
+            return staleIds.size
+        }
+    }
+
+    private class FakeUserImportedDumpDao : UserImportedDumpDao {
+        private val rows = LinkedHashMap<String, UserImportedDumpEntity>()
+        private val tick = MutableStateFlow(0)
+
+        override fun observeAll(): Flow<List<UserImportedDumpEntity>> =
+            tick.map { rows.values.sortedByDescending { it.importedAt } }
+
+        override fun observeCount(): Flow<Int> = tick.map { rows.size }
+
+        override suspend fun getAll(): List<UserImportedDumpEntity> =
+            rows.values.sortedBy { it.importedAt }
+
+        override suspend fun getByVariant(variantId: String): List<UserImportedDumpEntity> =
+            rows.values.filter { it.variantId == variantId }.sortedBy { it.importedAt }
+
+        override suspend fun getByUid(uidHex: String): UserImportedDumpEntity? =
+            rows[uidHex.uppercase()]
+
+        override suspend fun findTrayGroupIdByTrayUid(trayUidHex: String): Int? =
+            rows.values.firstOrNull { it.trayUidHex == trayUidHex }?.trayGroupId
+
+        override suspend fun getMinTrayGroupId(): Int? =
+            rows.values.minOfOrNull { it.trayGroupId }
+
+        override suspend fun insert(entity: UserImportedDumpEntity) {
+            val key = entity.uidHex.uppercase()
+            require(key !in rows) { "Duplicate uidHex=$key" }
+            rows[key] = entity
+            tick.value += 1
+        }
+
+        override suspend fun deleteByUid(uidHex: String): Int {
+            val removed = rows.remove(uidHex.uppercase()) != null
+            if (removed) tick.value += 1
+            return if (removed) 1 else 0
+        }
+    }
+
+    private fun buildValidData48(uidBytes: ByteArray, trayUidBytes: ByteArray, corruptBcc: Boolean = false): ByteArray {
+        val raw = ByteArray(DumpStore.RECORD_STRIDE)
+        uidBytes.copyInto(raw, 0)
+        val bcc = (uidBytes[0].toInt() xor uidBytes[1].toInt() xor uidBytes[2].toInt() xor uidBytes[3].toInt()).toByte()
+        raw[4] = if (corruptBcc) (bcc.toInt() xor 0xFF).toByte() else bcc
+        // Block 9 (sector 2, block 1) lives at Data48 slot 7 (offset 7 * 16 = 112)
+        trayUidBytes.copyInto(raw, 7 * 16)
+        return raw
     }
 
     private fun buildRepo(variants: List<FilamentVariant>): CatalogRepository {
@@ -315,5 +382,114 @@ class UidAllocatorTest {
 
         // Inspector CUID wipe reclaims active UID
         assertTrue(allocator.reclaimWipedCuidUid(dual.tags[0].dump.uidHex, nowMs = 500L))
+    }
+
+    @Test
+    fun importGenuineDump_unlocksZeroDumpVariantAndPairsOppositeFlanges() = runTest {
+        val officialZeroDump = FilamentVariant(
+            id = "PETG/PETG Matte/Yellow",
+            category = "PETG",
+            material = "PETG Matte",
+            nameEn = "Yellow",
+            nameZh = "黄色",
+            colorsRgba = listOf("FFD100FF"),
+            colorsLab = listOf(listOf(85.0, 2.0, 84.0)),
+            isOfficial = true,
+            closestWritableVariantId = "PETG/PETG HF/Yellow",
+            dumps = emptyList(),
+        )
+        val dao = FakeSpoolLedgerDao()
+        val importDao = FakeUserImportedDumpDao()
+        val allocator = UidAllocator(buildRepo(listOf(richVariant, officialZeroDump)), dao, importDao)
+
+        // Initially 0-dump official variant is NOT writable
+        val initialCap = allocator.computeCapacity(officialZeroDump)
+        assertFalse(initialCap.isWritable)
+        assertEquals(0, initialCap.totalDumps)
+        assertEquals(0, initialCap.importedDumps)
+        assertTrue(allocator.planAndReserveSpool(officialZeroDump, 1, "8F0787") is AllocationPlan.Exhausted)
+
+        // Reject invalid length & invalid BCC
+        assertTrue(allocator.importGenuineDump(ByteArray(100), officialZeroDump.id, 1000) is ImportDumpResult.Invalid)
+        val badBcc = buildValidData48(byteArrayOf(0x11, 0x22, 0x33, 0x44), ByteArray(16) { 0x5A }, corruptBcc = true)
+        assertTrue(allocator.importGenuineDump(badBcc, officialZeroDump.id, 1000) is ImportDumpResult.Invalid)
+
+        // Reject bundled UID duplicate (AA000001 belongs to richVariant)
+        val bundledDup = buildValidData48(byteArrayOf(0xAA.toByte(), 0x00, 0x00, 0x01), ByteArray(16) { 0x11 })
+        val dupBundledRes = allocator.importGenuineDump(bundledDup, officialZeroDump.id, 1000)
+        assertTrue(dupBundledRes is ImportDumpResult.AlreadyExists && dupBundledRes.source == "BUNDLED")
+
+        // Import Side A of genuine spool -> negative trayGroupId = -1
+        val sharedTray = ByteArray(16) { (0xC0 + it).toByte() }
+        val sideA = buildValidData48(byteArrayOf(0x12, 0x34, 0x56, 0x78), sharedTray)
+        val impA = allocator.importGenuineDump(sideA, officialZeroDump.id, 1000, nowMs = 1000L)
+        assertTrue(impA is ImportDumpResult.Imported)
+        assertEquals(-1, (impA as ImportDumpResult.Imported).trayGroupId)
+        assertTrue(allocator.isUidKnown("12345678"))
+        assertEquals(setOf(officialZeroDump.id), allocator.getImportedVariantIds())
+        assertEquals(1, allocator.observeImportedDumpCount().first())
+
+        // Duplicate import of Side A -> AlreadyExists(IMPORTED)
+        val dupImp = allocator.importGenuineDump(sideA, officialZeroDump.id, 1000)
+        assertTrue(dupImp is ImportDumpResult.AlreadyExists && dupImp.source == "IMPORTED")
+
+        // Import opposite flange Side B sharing the SAME Block 9 tray_uid -> reuses trayGroupId = -1!
+        val sideB = buildValidData48(byteArrayOf(0x87.toByte(), 0x65, 0x43, 0x21), sharedTray)
+        val impB = allocator.importGenuineDump(sideB, officialZeroDump.id, 1000, nowMs = 2000L)
+        assertTrue(impB is ImportDumpResult.Imported)
+        assertEquals(-1, (impB as ImportDumpResult.Imported).trayGroupId)
+
+        // Capacity now shows writable with 1 natural factory pair from local imports!
+        val unlockedCap = allocator.computeCapacity(officialZeroDump)
+        assertTrue(unlockedCap.isWritable)
+        assertEquals(2, unlockedCap.totalDumps)
+        assertEquals(2, unlockedCap.importedDumps)
+        assertEquals(1, unlockedCap.freeNaturalPairs)
+        assertEquals(1, unlockedCap.maxNewDualTagSpools)
+
+        // Dual-tag allocation immediately uses the imported natural factory pair with dumpIndex = -1
+        val plan = allocator.planAndReserveSpool(officialZeroDump, tagCount = 2, accessMode = "878787")
+        assertTrue(plan is AllocationPlan.Ready)
+        val ready = plan as AllocationPlan.Ready
+        assertTrue(ready.isNaturalFactoryPair)
+        assertEquals(2, ready.tags.size)
+        assertTrue(ready.tags.all { it.dump.isUserImported && it.dump.dumpIndex == DumpStore.IMPORTED_DUMP_INDEX })
+        assertTrue(ready.tags.all { it.dump.trayGroupId == -1 })
+    }
+
+    @Test
+    fun purgeStaleUnwrittenReservedSpools_andPrefetchLedgerSnapshot_workAccurately() = runTest {
+        val dao = FakeSpoolLedgerDao()
+        val allocator = UidAllocator(buildRepo(listOf(richVariant)), dao)
+
+        // Spool 1: reserved only (process killed before NFC write) -> stale orphan!
+        val stale = allocator.planAndReserveSpool(richVariant, tagCount = 2, accessMode = "8F0787", nowMs = 100L) as AllocationPlan.Ready
+        // Spool 2: reserved + side 1 written, side 2 early-finished -> has factory sibling available? (uses singletons BB000001+BB000002)
+        val written = allocator.planAndReserveSpool(richVariant, tagCount = 1, accessMode = "8F0787", nowMs = 200L) as AllocationPlan.Ready
+        allocator.markTagWritten(written.spoolId, side = 1, nowMs = 210L)
+
+        // Bug #4c startup hygiene purges Spool 1 only, freeing group 10 back to the pool!
+        val purged = allocator.purgeStaleUnwrittenReservedSpools()
+        assertEquals(1, purged)
+        assertEquals(null, dao.getSpoolWithAllocations(stale.spoolId))
+        assertNotNull(dao.getSpoolWithAllocations(written.spoolId))
+
+        // Reserve a factory-pair spool, write side 1, early-finish -> now group 10 has a live factory sibling!
+        val factoryOneSide = allocator.planAndReserveSpool(richVariant, tagCount = 2, accessMode = "8F0787", nowMs = 300L) as AllocationPlan.Ready
+        allocator.markTagWritten(factoryOneSide.spoolId, side = 1, nowMs = 310L)
+        allocator.finishEarlyAfterFirstTag(factoryOneSide.spoolId)
+
+        // Bug #16 zero-N+1 batch prefetcher reports exact capacity & factory-sibling eligibility
+        val allSpools = dao.getAllSpools()
+        val snap = allocator.prefetchLedgerSnapshot(
+            spools = allSpools,
+            variantsById = mapOf(richVariant.id to richVariant),
+        )
+        assertTrue(factoryOneSide.spoolId in snap.factorySiblingSpoolIds)
+        assertFalse(written.spoolId in snap.factorySiblingSpoolIds)
+        val cap = snap.capacityByVariant[richVariant.id]
+        assertNotNull(cap)
+        assertEquals(2, cap!!.activeSpoolCount)
+        assertEquals(2, cap.freeDumps) // BB000002 (group 12) + CC000001 (group 13); group 10 & 11 are active
     }
 }

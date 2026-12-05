@@ -9,6 +9,7 @@ package com.bambusnaptap.domain
 import com.bambusnaptap.data.FilamentVariant
 import com.bambusnaptap.data.FinishType
 import java.text.Normalizer
+import java.util.concurrent.ConcurrentHashMap
 
 enum class TokenKind {
     EXACT_CODE,
@@ -84,6 +85,19 @@ object OcrNormalizer {
     private val CF_SUFFIX_REGEX = Regex("(?<![a-z0-9])(?:(?:pla|petg|abs|asa|pa\\d*|paht|ppa|pps|pet)[-\\s]?)?cf(?:\\d{1,2})?(?![a-z])")
     private val GF_SUFFIX_REGEX = Regex("(?<![a-z0-9])(?:(?:pla|petg|abs|asa|pa\\d*|paht)[-\\s]?)?gf(?:\\d{1,2})?(?![a-z])")
 
+    // Pre-compiled OCR confusion & whitespace regexes (Bug #11: zero per-frame Regex compilation!)
+    private val CONFUSE_PLA_REGEX = Regex("(?i)(?<![a-z0-9])p[1li]a(?![a-z0-9])")
+    private val CONFUSE_PETG1_REGEX = Regex("(?i)(?<![a-z0-9])pe[7il1]g(?![a-z0-9])")
+    private val CONFUSE_PETG2_REGEX = Regex("(?i)(?<![a-z0-9])pet6(?![a-z0-9])")
+    private val CONFUSE_ABS_REGEX = Regex("(?i)(?<![a-z0-9])a8s(?![a-z0-9])")
+    private val CONFUSE_TPU_REGEX = Regex("(?i)(?<![a-z0-9])7pu(?![a-z0-9])")
+    private val NEWLINE_REGEX = Regex("[\\r\\n\\t]+")
+    private val MULTI_SPACE_REGEX = Regex("\\s{2,}")
+    private val STANDALONE_PC_REGEX = Regex("(?<![A-Z0-9])PC(?![A-Z0-9])")
+    private val PCS_EXCLUSION_REGEX = Regex("(?i)\\b\\d+\\s*pcs?\\b")
+    private val TOKEN_REGEX_CACHE = ConcurrentHashMap<String, Regex>()
+    private val SINGLE_CJK_COLOR_REGEX_CACHE = ConcurrentHashMap<String, Regex>()
+
     private data class KeywordRule(
         val canonical: String,
         val displayLabel: String,
@@ -98,8 +112,10 @@ object OcrNormalizer {
         KeywordRule("ABS", "ABS", listOf("abs")),
         KeywordRule("ASA", "ASA", listOf("asa")),
         KeywordRule("TPU", "TPU", listOf("tpu", "软胶", "弹性体", "95a", "85a", "75a", "90a")),
-        KeywordRule("PA", "PA/尼龙", listOf("paht", "pa6", "pa12", "nylon", "尼龙")),
+        KeywordRule("PA", "PA/尼龙", listOf("paht", "pa6", "pa12", "ppa", "nylon", "尼龙")),
         KeywordRule("PC", "PC", listOf("polycarbonate", "聚碳酸酯", "pc fr", "pc-fr")),
+        KeywordRule("PET", "PET", listOf("pet-cf", "pet cf")),
+        KeywordRule("PPS", "PPS", listOf("pps", "pps-cf", "pps cf")),
     )
 
     private val FINISH_RULES = listOf(
@@ -171,13 +187,13 @@ object OcrNormalizer {
         }
         var s = sb.toString()
         // Common OCR confusions on spool stickers (incl. PEIG / PE7G / PET6 -> PETG)
-        s = s.replace(Regex("(?i)(?<![a-z0-9])p[1li]a(?![a-z0-9])"), "PLA")
-        s = s.replace(Regex("(?i)(?<![a-z0-9])pe[7il1]g(?![a-z0-9])"), "PETG")
-        s = s.replace(Regex("(?i)(?<![a-z0-9])pet6(?![a-z0-9])"), "PETG")
-        s = s.replace(Regex("(?i)(?<![a-z0-9])a8s(?![a-z0-9])"), "ABS")
-        s = s.replace(Regex("(?i)(?<![a-z0-9])7pu(?![a-z0-9])"), "TPU")
-        s = s.replace(Regex("[\\r\\n\\t]+"), " ")
-        s = s.replace(Regex("\\s{2,}"), " ").trim()
+        s = CONFUSE_PLA_REGEX.replace(s, "PLA")
+        s = CONFUSE_PETG1_REGEX.replace(s, "PETG")
+        s = CONFUSE_PETG2_REGEX.replace(s, "PETG")
+        s = CONFUSE_ABS_REGEX.replace(s, "ABS")
+        s = CONFUSE_TPU_REGEX.replace(s, "TPU")
+        s = NEWLINE_REGEX.replace(s, " ")
+        s = MULTI_SPACE_REGEX.replace(s, " ").trim()
         return s
     }
 
@@ -232,8 +248,8 @@ object OcrNormalizer {
             }
         }
         // Standalone "PC" only when uppercase & standalone (avoid matching "pcs" / "pc.")
-        if (Regex("(?<![A-Z0-9])PC(?![A-Z0-9])").containsMatchIn(upper) &&
-            !Regex("(?i)\\b\\d+\\s*pcs?\\b").containsMatchIn(lower)
+        if (STANDALONE_PC_REGEX.containsMatchIn(upper) &&
+            !PCS_EXCLUSION_REGEX.containsMatchIn(lower)
         ) {
             basePolymers += "PC"
             addPill(pills, TokenKind.BASE_POLYMER, "PC", "材质: PC", locked = true)
@@ -289,8 +305,7 @@ object OcrNormalizer {
                 // Single-char CJK colors only match if >=2 chars or flanked by material/color context
                 val isSingleCjk = syn.length == 1 && !syn[0].isLetterOrDigit()
                 val matched = if (isSingleCjk) {
-                    Regex("(${Regex.escape(syn)}色|哑光${Regex.escape(syn)}|丝绸${Regex.escape(syn)}|亮${Regex.escape(syn)}|深${Regex.escape(syn)}|浅${Regex.escape(syn)})")
-                        .containsMatchIn(lower)
+                    singleCjkColorRegex(syn).containsMatchIn(lower)
                 } else {
                     matchesToken(lower, syn)
                 }
@@ -344,11 +359,20 @@ object OcrNormalizer {
         if (!hasAsciiWordChar) {
             return haystackLower.contains(patternLower)
         }
-        val escaped = Regex.escape(patternLower)
-        val prefix = if (patternLower.first() in 'a'..'z' || patternLower.first() in '0'..'9') "(?<![a-z0-9])" else ""
-        val suffix = if (patternLower.last() in 'a'..'z' || patternLower.last() in '0'..'9') "(?![a-z0-9])" else ""
-        return Regex("$prefix$escaped$suffix").containsMatchIn(haystackLower)
+        val regex = TOKEN_REGEX_CACHE.computeIfAbsent(patternLower) { pat ->
+            val escaped = Regex.escape(pat)
+            val prefix = if (pat.first() in 'a'..'z' || pat.first() in '0'..'9') "(?<![a-z0-9])" else ""
+            val suffix = if (pat.last() in 'a'..'z' || pat.last() in '0'..'9') "(?![a-z0-9])" else ""
+            Regex("$prefix$escaped$suffix")
+        }
+        return regex.containsMatchIn(haystackLower)
     }
+
+    private fun singleCjkColorRegex(syn: String): Regex =
+        SINGLE_CJK_COLOR_REGEX_CACHE.computeIfAbsent(syn) { s ->
+            val esc = Regex.escape(s)
+            Regex("(${esc}色|哑光${esc}|丝绸${esc}|亮${esc}|深${esc}|浅${esc})")
+        }
 
     internal fun mentionsBrownOrWood(signals: OcrSignals): Boolean {
         if (FinishType.WOOD in signals.finishes) return true

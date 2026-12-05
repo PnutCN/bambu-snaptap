@@ -79,6 +79,51 @@ data class TagAllocationEntity(
     val reclaimedAt: Long? = null,
 )
 
+/**
+ * User-scanned genuine Bambu spool RFID dumps imported locally via Tag Inspector.
+ * Unlocks cloning for any of the 67 official Bambu variants missing from the community dump pool.
+ * Uses negative [trayGroupId] values (<= -1) to guarantee disjointness from bundled catalog groups (>= 1).
+ */
+@Entity(
+    tableName = "user_imported_dumps",
+    indices = [
+        Index(value = ["variantId"]),
+        Index(value = ["trayUidHex"]),
+    ],
+)
+data class UserImportedDumpEntity(
+    @PrimaryKey val uidHex: String,
+    val variantId: String,
+    val trayUidHex: String,
+    val trayGroupId: Int,
+    val weightG: Int,
+    val rawData48: ByteArray,
+    val importedAt: Long,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is UserImportedDumpEntity) return false
+        return uidHex == other.uidHex &&
+            variantId == other.variantId &&
+            trayUidHex == other.trayUidHex &&
+            trayGroupId == other.trayGroupId &&
+            weightG == other.weightG &&
+            importedAt == other.importedAt &&
+            rawData48.contentEquals(other.rawData48)
+    }
+
+    override fun hashCode(): Int {
+        var result = uidHex.hashCode()
+        result = 31 * result + variantId.hashCode()
+        result = 31 * result + trayUidHex.hashCode()
+        result = 31 * result + trayGroupId
+        result = 31 * result + weightG
+        result = 31 * result + rawData48.contentHashCode()
+        result = 31 * result + importedAt.hashCode()
+        return result
+    }
+}
+
 data class SpoolWithAllocations(
     @Embedded val spool: SpoolRecordEntity,
     @Relation(

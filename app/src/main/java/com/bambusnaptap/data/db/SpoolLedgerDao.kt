@@ -152,6 +152,22 @@ interface SpoolLedgerDao {
     suspend fun deleteSpool(spoolId: String)
 
     /**
+     * Startup hygiene (Bug #4c): deletes stale ACTIVE spool records that have zero WRITTEN
+     * allocations (left over from an interrupted/killed pre-write reservation).
+     * ForeignKey.CASCADE cleans up child RESERVED rows automatically.
+     */
+    @Query(
+        """
+        DELETE FROM spool_records
+        WHERE status = 'ACTIVE'
+          AND spoolId NOT IN (
+              SELECT DISTINCT spoolId FROM tag_allocations WHERE state = 'WRITTEN'
+          )
+        """
+    )
+    suspend fun deleteStaleUnwrittenReservedSpools(): Int
+
+    /**
      * Atomically enforces cross-spool exclusivity on both uidHex and trayGroupId (unless
      * [forceReuse] is explicitly requested by the user) and disallows same-spool duplicate
      * uidHex unless [TagAllocationEntity.isMirroredSameUid] is true.

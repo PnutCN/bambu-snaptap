@@ -1,109 +1,87 @@
 package com.bambusnaptap.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Typography
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
 
-private val LightColors = lightColorScheme(
-    primary = JadePrimary,
+val LocalHarmonyColors = staticCompositionLocalOf { HarmonyLightColors }
+
+object HarmonyTheme {
+    val colors: HarmonyColors
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalHarmonyColors.current
+}
+
+private val HarmonyShapes = Shapes(
+    extraSmall = RoundedCornerShape(4.dp),  // corner_radius_level2: micro badges
+    small = RoundedCornerShape(8.dp),       // corner_radius_level4: images / cells
+    medium = RoundedCornerShape(16.dp),     // corner_radius_level8: cards / containers
+    large = RoundedCornerShape(20.dp),      // corner_radius_level10: buttons / search / tabs
+    extraLarge = RoundedCornerShape(32.dp), // corner_radius_level16: bindsheet / dialogs
+)
+
+private val LightColorScheme = lightColorScheme(
+    primary = HarmonyLightColors.brand,
     onPrimary = Color.White,
-    primaryContainer = JadeContainerLight,
-    onPrimaryContainer = Color(0xFF00210A),
-    secondary = InfoBlue,
+    primaryContainer = HarmonyLightColors.brandTint,
+    onPrimaryContainer = HarmonyLightColors.brand,
+    secondary = HarmonyLightColors.info,
     onSecondary = Color.White,
-    secondaryContainer = InfoBlueBg,
-    onSecondaryContainer = Color(0xFF0F2557),
-    tertiary = WarnAmber,
+    secondaryContainer = HarmonyLightColors.infoTint,
+    onSecondaryContainer = HarmonyLightColors.info,
+    tertiary = HarmonyLightColors.alert,
     onTertiary = Color.White,
-    tertiaryContainer = WarnAmberBg,
-    onTertiaryContainer = Color(0xFF421E00),
-    error = DangerRed,
+    tertiaryContainer = HarmonyLightColors.alertTint,
+    onTertiaryContainer = HarmonyLightColors.alert,
+    error = HarmonyLightColors.warning,
     onError = Color.White,
-    errorContainer = DangerRedBg,
-    onErrorContainer = Color(0xFF410002),
-    background = LightBackground,
-    onBackground = LightOnSurface,
-    surface = LightSurface,
-    onSurface = LightOnSurface,
-    surfaceVariant = LightSurfaceVariant,
-    onSurfaceVariant = LightOnSurfaceVariant,
-    outline = LightOutline,
+    errorContainer = HarmonyLightColors.warningTint,
+    onErrorContainer = HarmonyLightColors.warning,
+    background = HarmonyLightColors.canvas,
+    onBackground = HarmonyLightColors.textPrimary,
+    surface = HarmonyLightColors.card,
+    onSurface = HarmonyLightColors.textPrimary,
+    surfaceVariant = HarmonyLightColors.controlFill,
+    onSurfaceVariant = HarmonyLightColors.textSecondary,
+    outline = HarmonyLightColors.divider,
+    outlineVariant = HarmonyLightColors.divider,
 )
 
-private val DarkColors = darkColorScheme(
-    primary = JadePrimaryDark,
-    onPrimary = Color(0xFF003813),
-    primaryContainer = JadeContainerDark,
-    onPrimaryContainer = JadeContainerLight,
-    secondary = InfoBlueDark,
-    onSecondary = Color(0xFF07214C),
-    secondaryContainer = InfoBlueBgDark,
-    onSecondaryContainer = InfoBlueBg,
-    tertiary = WarnAmberDark,
-    onTertiary = Color(0xFF3E1F00),
-    tertiaryContainer = WarnAmberBgDark,
-    onTertiaryContainer = WarnAmberBg,
-    error = DangerRedDark,
-    onError = Color(0xFF690005),
-    errorContainer = DangerRedBgDark,
-    onErrorContainer = DangerRedBg,
-    background = DarkBackground,
-    onBackground = DarkOnSurface,
-    surface = DarkSurface,
-    onSurface = DarkOnSurface,
-    surfaceVariant = DarkSurfaceVariant,
-    onSurfaceVariant = DarkOnSurfaceVariant,
-    outline = DarkOutline,
-)
-
-private val SnapTapTypography = Typography(
-    headlineSmall = TextStyle(
-        fontWeight = FontWeight.Bold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-    ),
-    titleLarge = TextStyle(
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
-    ),
-    titleMedium = TextStyle(
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
-    ),
-    titleSmall = TextStyle(
-        fontWeight = FontWeight.Medium,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-    ),
-    bodyMedium = TextStyle(
-        fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-    ),
-    bodySmall = TextStyle(
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-    ),
-    labelMedium = TextStyle(
-        fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-    ),
-    labelSmall = TextStyle(
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-    ),
+private val DarkColorScheme = darkColorScheme(
+    primary = HarmonyDarkColors.brand,
+    onPrimary = HarmonyDarkColors.brandOnColor,
+    primaryContainer = HarmonyDarkColors.brandTint,
+    onPrimaryContainer = HarmonyDarkColors.brand,
+    secondary = HarmonyDarkColors.info,
+    onSecondary = Color.White,
+    secondaryContainer = HarmonyDarkColors.infoTint,
+    onSecondaryContainer = HarmonyDarkColors.info,
+    tertiary = HarmonyDarkColors.alert,
+    onTertiary = Color.White,
+    tertiaryContainer = HarmonyDarkColors.alertTint,
+    onTertiaryContainer = HarmonyDarkColors.alert,
+    error = HarmonyDarkColors.warning,
+    onError = Color.White,
+    errorContainer = HarmonyDarkColors.warningTint,
+    onErrorContainer = HarmonyDarkColors.warning,
+    background = HarmonyDarkColors.canvas,
+    onBackground = HarmonyDarkColors.textPrimary,
+    surface = HarmonyDarkColors.card,
+    onSurface = HarmonyDarkColors.textPrimary,
+    surfaceVariant = HarmonyDarkColors.controlFill,
+    onSurfaceVariant = HarmonyDarkColors.textSecondary,
+    outline = HarmonyDarkColors.divider,
+    outlineVariant = HarmonyDarkColors.divider,
 )
 
 @Composable
@@ -111,9 +89,13 @@ fun BambuSnapTapTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
-        typography = SnapTapTypography,
-        content = content,
-    )
+    val harmonyColors = if (darkTheme) HarmonyDarkColors else HarmonyLightColors
+    CompositionLocalProvider(LocalHarmonyColors provides harmonyColors) {
+        MaterialTheme(
+            colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme,
+            typography = HarmonyTypography,
+            shapes = HarmonyShapes,
+            content = content,
+        )
+    }
 }

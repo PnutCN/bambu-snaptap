@@ -181,4 +181,28 @@ class OcrNormalizerTest {
         assertTrue("10300" in sCode.exactCodes)
         assertTrue("GFA00" in sCode.exactCodes)
     }
+
+    @Test
+    fun engineeringPolymersAndCachedRegexes_workAcrossRepeatedCalls() {
+        val petCf = OcrNormalizer.extractFrameTokens("Bambu PET-CF Black 1kg", sampleCatalog)
+        assertTrue("PET" in petCf.basePolymers)
+        assertFalse("PETG" in petCf.basePolymers)
+        assertTrue(FinishType.CF in petCf.finishes)
+
+        val ppsCf = OcrNormalizer.extractFrameTokens("PPS-CF 黑色", sampleCatalog)
+        assertTrue("PPS" in ppsCf.basePolymers)
+        assertTrue(FinishType.CF in ppsCf.finishes)
+
+        val ppaCf = OcrNormalizer.extractFrameTokens("PPA-CF Black", sampleCatalog)
+        assertTrue("PA" in ppaCf.basePolymers)
+        assertTrue(FinishType.CF in ppaCf.finishes)
+
+        // Exercise cached regex paths repeatedly (Bug #11)
+        repeat(10) {
+            val sig = OcrNormalizer.extractFrameTokens("PETG-CF15 黑色 PLA Matte 橙色", sampleCatalog)
+            assertTrue("PETG" in sig.basePolymers)
+            assertTrue("PLA" in sig.basePolymers)
+            assertTrue("black" in sig.colorKeywords)
+        }
+    }
 }

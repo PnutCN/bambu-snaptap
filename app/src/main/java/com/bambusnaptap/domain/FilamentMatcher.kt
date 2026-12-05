@@ -30,6 +30,7 @@ data class SnapQuery(
     val materialOverride: String? = null,
     val topK: Int = 5,
     val crosshairOverlapsText: Boolean = false,
+    val importedVariantIds: Set<String> = emptySet(),
 )
 
 data class MatchCandidate(
@@ -204,6 +205,13 @@ class FilamentMatcher {
                 !ocr.mentionsTranslucentOrClear
             ) {
                 score -= UNREQUESTED_TRANSLUCENT_PENALTY
+            }
+
+            // Mild tie-break (+0.015) favoring directly writable variants (bundled or user-imported)
+            // when a writable and 0-dump official variant tie closely, while still surfacing exact
+            // 0-dump official matches transparently with closestWritableVariantId fallback.
+            if (f.variant.hasBundledDumps || f.variant.id in query.importedVariantIds) {
+                score += WRITABLE_VARIANT_TIE_BONUS
             }
 
             // P0 Thermal Safety Gate: confirmed polymer MUST NEVER be outranked by a mismatched polymer
@@ -516,6 +524,7 @@ class FilamentMatcher {
         private const val SINGLE_SAMPLE_MULTI_PENALTY = 4.0
         private const val DUAL_SAMPLE_SOLID_PENALTY = 18.0
         private const val UNREQUESTED_TRANSLUCENT_PENALTY = 0.06
+        private const val WRITABLE_VARIANT_TIE_BONUS = 0.015
         private const val POLYMER_MISMATCH_MULTIPLIER = 0.15
         private const val POLYMER_MISMATCH_CAP = 0.18
     }

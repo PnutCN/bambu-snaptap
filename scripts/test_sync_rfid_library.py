@@ -262,6 +262,198 @@ class TestSyncRfidLibrary(unittest.TestCase):
             self.assertTrue((out / "LICENSE-RFID-LIBRARY-GPLv3.txt").exists())
             self.assertIn("abcdef1234567890", (out / "UPSTREAM_NOTICE.txt").read_text(encoding="utf-8"))
 
+    def test_delta_e_2000_sharma_vector(self):
+        # Standard Sharma, Wu & Dalal (2005) pair #1: expected 2.0425
+        de = packer.delta_e_2000((50.0, 2.6772, -79.7751), (50.0, 0.0, -82.7485))
+        self.assertAlmostEqual(de, 2.0425, places=4)
+        self.assertAlmostEqual(packer.delta_e_2000((63.03, 53.39, 68.31), (63.03, 53.39, 68.31)), 0.0, places=6)
+
+    def test_official_merge_blue_gray_dedup_rescue_and_safe_closest_writable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir(parents=True)
+            out = Path(tmp) / "out"
+            (repo / "LICENSE").write_text("GPLv3 TEST LICENSE", encoding="utf-8")
+
+            # 1) Bug #18: Duplicate Blue Gray + Blue Grey folders MUST merge into ONE canonical variant
+            bg1 = repo / "PLA/PLA Basic/Blue Gray/11111111"
+            bg1.mkdir(parents=True)
+            (bg1 / "hf-mf-11111111-dump.bin").write_bytes(
+                build_synthetic_dump(
+                    uid_hex="11111111", variant_id="A00-B01", material_id="GFA00",
+                    primary_rgba="5B6579FF", tray_uid_hex="AA" * 16,
+                )
+            )
+            bg2 = repo / "PLA/PLA Basic/Blue Grey/22222222"
+            bg2.mkdir(parents=True)
+            (bg2 / "hf-mf-22222222-dump.bin").write_bytes(
+                build_synthetic_dump(
+                    uid_hex="22222222", variant_id="A00-B1", material_id="GFA00",
+                    primary_rgba="5B6579FF", tray_uid_hex="BB" * 16,
+                )
+            )
+
+            # 2) Misfiled PLA Lite Dark Gray (A18-D1) inside PLA Lite/Gray -> rescued cleanly!
+            lite_gray = repo / "PLA/PLA Lite/Gray"
+            (lite_gray / "33333333").mkdir(parents=True)
+            (lite_gray / "33333333/hf-mf-33333333-dump.bin").write_bytes(
+                build_synthetic_dump(
+                    uid_hex="33333333", variant_id="A18-D0", material_id="GFA18",
+                    detailed_type="PLA Lite", primary_rgba="999D9DFF", tray_uid_hex="CC" * 16,
+                )
+            )
+            (lite_gray / "44444444").mkdir(parents=True)
+            (lite_gray / "44444444/hf-mf-44444444-dump.bin").write_bytes(
+                build_synthetic_dump(
+                    uid_hex="44444444", variant_id="A18-D1", material_id="GFA18",
+                    detailed_type="PLA Lite", primary_rgba="8C8B8CFF", tray_uid_hex="DD" * 16,
+                )
+            )
+
+            # 3) Legacy RFID-only SKU not in official BambuStudio JSON
+            legacy_dir = repo / "PLA/PLA Basic/Green/55555555"
+            legacy_dir.mkdir(parents=True)
+            (legacy_dir / "hf-mf-55555555-dump.bin").write_bytes(
+                build_synthetic_dump(
+                    uid_hex="55555555", variant_id="A00-G0", material_id="GFA00",
+                    primary_rgba="30CC88FF", tray_uid_hex="EE" * 16,
+                )
+            )
+
+            # 4) TPU 1.75mm vs TPU 2.85mm diameter isolation test
+            tpu175 = repo / "TPU/TPU for AMS/Black/66666666"
+            tpu175.mkdir(parents=True)
+            (tpu175 / "hf-mf-66666666-dump.bin").write_bytes(
+                build_synthetic_dump(
+                    uid_hex="66666666", variant_id="U02-K0", material_id="GFU02",
+                    filament_type="TPU", detailed_type="TPU for AMS",
+                    primary_rgba="000000FF", diameter_mm=1.75, tray_uid_hex="F1" * 16,
+                )
+            )
+            tpu285 = repo / "TPU/TPU 75A (2.85mm)/Black/77777777"
+            tpu285.mkdir(parents=True)
+            (tpu285 / "hf-mf-77777777-dump.bin").write_bytes(
+                build_synthetic_dump(
+                    uid_hex="77777777", variant_id="U06-K00", material_id="GFU06",
+                    filament_type="TPU", detailed_type="TPU 75A",
+                    primary_rgba="000000FF", diameter_mm=2.85, tray_uid_hex="F2" * 16,
+                )
+            )
+
+            official_json = Path(tmp) / "filaments_color_codes.json"
+            official_json.write_text(
+                json.dumps({
+                    "data": [
+                        {
+                            "fila_color_code": "10602", "fila_id": "GFA00", "color_code": "B1",
+                            "fila_type": "PLA Basic", "fila_color_type": "单色",
+                            "fila_color_name": {"en": "Blue Gray", "zh": "蓝灰"},
+                            "fila_color": ["#5B6579FF"],
+                        },
+                        {
+                            "fila_color_code": "16101", "fila_id": "GFA18", "color_code": "D0",
+                            "fila_type": "PLA Lite", "fila_color_type": "单色",
+                            "fila_color_name": {"en": "Gray", "zh": "灰色"},
+                            "fila_color": ["#999D9DFF"],
+                        },
+                        {
+                            "fila_color_code": "16102", "fila_id": "GFA18", "color_code": "D1",
+                            "fila_type": "PLA Lite", "fila_color_type": "单色",
+                            "fila_color_name": {"en": "Dark Gray", "zh": "深灰"},
+                            "fila_color": ["#8C8B8CFF"],
+                        },
+                        {
+                            "fila_color_code": "13502", "fila_id": "GFA05", "color_code": "G1",
+                            "fila_type": "PLA Silk", "fila_color_type": "单色",
+                            "fila_color_name": {"en": "Green", "zh": "绿色"},
+                            "fila_color": ["#4CE4A0FF"],
+                        },
+                        {
+                            "fila_color_code": "51100", "fila_id": "GFU00", "color_code": "K0",
+                            "fila_type": "TPU 95A HF", "fila_color_type": "单色",
+                            "fila_color_name": {"en": "Black", "zh": "黑色"},
+                            "fila_color": ["#101820FF"],
+                        },
+                        {
+                            "fila_color_code": "56400", "fila_id": "GFU06", "color_code": "Y00",
+                            "fila_type": "TPU 75A (2.85mm)", "fila_color_type": "单色",
+                            "fila_color_name": {"en": "Lemon Yellow", "zh": "柠檬黄"},
+                            "fila_color": ["#FBDB65FF"],
+                        },
+                        {
+                            "fila_color_code": "56100", "fila_id": "GFU06", "color_code": "K00",
+                            "fila_type": "TPU 75A (2.85mm)", "fila_color_type": "单色",
+                            "fila_color_name": {"en": "Black", "zh": "黑色"},
+                            "fila_color": ["#000000FF"],
+                        },
+                        {
+                            "fila_color_code": "53100", "fila_id": "GFU02", "color_code": "K0",
+                            "fila_type": "TPU for AMS", "fila_color_type": "单色",
+                            "fila_color_name": {"en": "Black", "zh": "黑色"},
+                            "fila_color": ["#000000FF"],
+                        },
+                        {
+                            "fila_color_code": "76100", "fila_id": "GFT02", "color_code": "K0",
+                            "fila_type": "PPS-CF", "fila_color_type": "单色",
+                            "fila_color_name": {"en": "Black", "zh": "黑色"},
+                            "fila_color": ["#000000FF"],
+                        },
+                    ]
+                }),
+                encoding="utf-8",
+            )
+
+            stats = packer.pack_library(
+                repo, out, packer.DEFAULT_I18N_FILE,
+                upstream_commit="rfid11112222",
+                official_json_path=official_json,
+                official_commit="studio99998888",
+            )
+            self.assertEqual(stats.merged_duplicate_folders, 1)
+            self.assertEqual(stats.rescued_misfiled_variants, 1)
+            self.assertEqual(stats.official_only_variants, 4)
+            self.assertEqual(stats.legacy_rfid_only_variants, 1)
+
+            cat = json.loads((out / "catalog.json").read_text(encoding="utf-8"))
+            self.assertEqual(cat["officialCatalogCommit"], "studio99998888")
+            by_id = {v["id"]: v for v in cat["variants"]}
+
+            # Merged Blue Gray has BOTH dumps and Blue Grey alias, no Blue Grey duplicate
+            self.assertNotIn("PLA/PLA Basic/Blue Grey", by_id)
+            blue_gray = by_id["PLA/PLA Basic/Blue Gray"]
+            self.assertEqual(len(blue_gray["dumps"]), 2)
+            self.assertIn("Blue Grey", blue_gray["aliases"])
+            self.assertTrue(blue_gray["isOfficial"])
+            self.assertIsNone(blue_gray["closestWritableVariantId"])
+
+            # Rescued PLA Lite/Dark Gray has its 1 dump and PLA Lite/Gray has its 1 pure dump
+            self.assertEqual(len(by_id["PLA/PLA Lite/Dark Gray"]["dumps"]), 1)
+            self.assertEqual(len(by_id["PLA/PLA Lite/Gray"]["dumps"]), 1)
+
+            # Legacy RFID-only SKU marked isOfficial=False
+            self.assertFalse(by_id["PLA/PLA Basic/Green"]["isOfficial"])
+
+            # 0-dump official PLA Silk Green maps to nearest same-polymer writable PLA variant
+            silk_green = by_id["PLA/PLA Silk/Green"]
+            self.assertTrue(silk_green["isOfficial"])
+            self.assertEqual(silk_green["dumps"], [])
+            self.assertIn("A05-G1", silk_green["variantIds"])
+            self.assertIn("A05-G01", silk_green["variantIds"])
+            self.assertEqual(silk_green["closestWritableVariantId"], "PLA/PLA Basic/Green")
+
+            # Diameter isolation: 1.75mm TPU 95A HF -> TPU for AMS (1.75mm); 2.85mm TPU 75A -> TPU 75A (2.85mm)
+            self.assertEqual(by_id["TPU/TPU 95A HF/Black"]["closestWritableVariantId"], "TPU/TPU for AMS/Black")
+            self.assertEqual(by_id["TPU/TPU 75A (2.85mm)/Lemon Yellow"]["closestWritableVariantId"], "TPU/TPU 75A (2.85mm)/Black")
+
+            # Thermal safety: PPS-CF (no writable PPS dumps) MUST NOT fall back to lower-temp polymer!
+            self.assertIsNone(by_id["PPS/PPS-CF/Black"]["closestWritableVariantId"])
+
+            # Notice cites both upstream repos & commits
+            notice = (out / "UPSTREAM_NOTICE.txt").read_text(encoding="utf-8")
+            self.assertIn("rfid11112222", notice)
+            self.assertIn("studio99998888", notice)
+            self.assertIn("BambuStudio", notice)
+
 
 if __name__ == "__main__":
     unittest.main()

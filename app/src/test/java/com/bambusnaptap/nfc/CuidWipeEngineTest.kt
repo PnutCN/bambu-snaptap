@@ -135,4 +135,64 @@ class CuidWipeEngineTest {
         val afterRestore = TagProbe.inspectTag(recoveryTag)
         assertEquals(TagClassification.BAMBU_ORIGINAL_878787, afterRestore.probe.classification)
     }
+
+    @Test
+    fun bug15_wipePartialTearCuid_withSector0FactoryBlankAndHigherSectorsKeyed_wipesCleanly() {
+        val tag = FakeMifareTagIo(FakeMifareTagIo.SiliconProfile.CUID_SPEC_COMPLIANT)
+        val dump = FakeMifareTagIo.createTestPayload(uidHex = "5CC2BF3D")
+        // Simulate tear mid-Step-4: Sectors 1..15 already locked with 87 87 87, Sector 0 still FF..FF
+        tag.preloadBambuDump(dump, AccessBitMode.BAMBU_ORIGINAL_878787)
+        tag.preloadSectorFactoryBlank(0)
+
+        val inspectBefore = TagProbe.inspectTag(tag)
+        assertEquals(TagClassification.PARTIAL_TEAR, inspectBefore.probe.classification)
+        assertNull("Partial tear must not export rawData48", inspectBefore.rawData48)
+
+        tag.simulateNewTap()
+        val wipe = wipeEngine.wipeToBlank(tag)
+        assertTrue("Expected WipeOutcome.Success on PARTIAL_TEAR CUID, got $wipe", wipe is WipeOutcome.Success)
+
+        tag.simulateNewTap()
+        val inspectAfter = TagProbe.inspectTag(tag)
+        assertEquals(TagClassification.BLANK_FACTORY, inspectAfter.probe.classification)
+        assertEquals(16, inspectAfter.probe.sectorHealth.count { it.authKeyAOk })
+    }
+
+    @Test
+    fun bug15_wipePartialTearFuid_withSector0FactoryBlankAndFusedBlock0_abortsSafelyWithoutTouchingS1to15() {
+        val tornFuid = FakeMifareTagIo(FakeMifareTagIo.SiliconProfile.GENUINE_BAMBU_READONLY_BLOCK0)
+        val dump = FakeMifareTagIo.createTestPayload(uidHex = "0A8BD1F2")
+        tornFuid.preloadBambuDump(dump, AccessBitMode.BAMBU_ORIGINAL_878787, fuseBlock0 = true)
+        tornFuid.preloadSectorFactoryBlank(0)
+        val before = tornFuid.snapshotAllBytes()
+
+        val outcome = wipeEngine.wipeToBlank(tornFuid)
+        assertTrue("Expected ReadOnlyBlock0AbortedSafely on torn FUID, got $outcome", outcome is WipeOutcome.ReadOnlyBlock0AbortedSafely)
+        assertTrue("No writes permitted on torn FUID when Block 0 probe fails", tornFuid.writeHistory.isEmpty())
+        assertArrayEquals(before, tornFuid.snapshotAllBytes())
+    }
+
+    @Test
+    fun rawData48_fullInspectCapturesExact768ByteLosslessPayloadIncludingRsaSignatureBlocks() {
+        val genuine = FakeMifareTagIo(FakeMifareTagIo.SiliconProfile.GENUINE_BAMBU_READONLY_BLOCK0)
+        val dump = FakeMifareTagIo.createTestPayload(
+            uidHex = "0A8BD1F2",
+            detailedType = "PETG Matte",
+            primaryRgba = byteArrayOf(0xBC.toByte(), 0xE1.toByte(), 0x94.toByte(), 0xFF.toByte()),
+            secondRgba = byteArrayOf(0x11, 0x22, 0x33, 0xFF.toByte()),
+        )
+        genuine.preloadBambuDump(dump, AccessBitMode.BAMBU_ORIGINAL_878787, fuseBlock0 = true)
+
+        val outcome = TagProbe.inspectTag(genuine, runBlock0SelfTest = false)
+        assertEquals(TagClassification.BAMBU_ORIGINAL_878787, outcome.probe.classification)
+        val captured = outcome.rawData48
+        assertTrue("Expected 768-byte rawData48 on full inspect of genuine Bambu tag", captured != null && captured.size == WritePayload.DATA48_BYTE_SIZE)
+        assertArrayEquals("Captured Data48 (including Block 0, Block 16, and RSA blocks 40..62) must match verbatim", dump.data48Blocks, captured)
+
+        // Verify blank tag returns null rawData48
+        val blank = FakeMifareTagIo(FakeMifareTagIo.SiliconProfile.CUID_SPEC_COMPLIANT)
+        val blankOutcome = TagProbe.inspectTag(blank)
+        assertEquals(TagClassification.BLANK_FACTORY, blankOutcome.probe.classification)
+        assertNull(blankOutcome.rawData48)
+    }
 }

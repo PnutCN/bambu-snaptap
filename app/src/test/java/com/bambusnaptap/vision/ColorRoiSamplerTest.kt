@@ -95,4 +95,31 @@ class ColorRoiSamplerTest {
         val res = sampler.sampleRgbPixels(rs, gs, bs, n, torchOn = true)!!
         assertEquals(ColorStability.OVEREXPOSED, res.stability)
     }
+
+    @Test
+    fun computeCropRoiBounds_honorsViewportCropRectAndFallsBackOnEmpty() {
+        val cropped = ColorRoiSampler.computeCropRoiBounds(
+            frameWidth = 1280,
+            frameHeight = 720,
+            cropLeft = 200,
+            cropTop = 100,
+            cropRight = 1000,
+            cropBottom = 600,
+        )
+        assertEquals(600, cropped.centerX)
+        assertEquals(350, cropped.centerY)
+        assertEquals(20, cropped.radius) // 500 * 0.04 = 20
+
+        val fallback = ColorRoiSampler.computeCropRoiBounds(
+            frameWidth = 1280,
+            frameHeight = 720,
+            cropLeft = 0,
+            cropTop = 0,
+            cropRight = 0,
+            cropBottom = 0,
+        )
+        assertEquals(640, fallback.centerX)
+        assertEquals(360, fallback.centerY)
+        assertEquals(29, fallback.radius)
+    }
 }

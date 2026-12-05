@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 data class SettingsUiState(
     val settings: AppSettings = AppSettings(),
     val stats: CatalogStats? = null,
+    val importedDumpCount: Int = 0,
     val upstreamNotice: String = "",
     val rfidLicenseText: String = "",
 )
@@ -34,6 +35,12 @@ class SettingsViewModel(
         viewModelScope.launch {
             container.settingsDataStore.settingsFlow.collectLatest { settings ->
                 _uiState.update { it.copy(settings = settings) }
+            }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            container.uidAllocator.observeImportedDumpCount().collectLatest { count ->
+                _uiState.update { it.copy(importedDumpCount = count) }
             }
         }
 

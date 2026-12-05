@@ -11,6 +11,7 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
+-keep class com.bambusnaptap.data.DumpEntrySerializer { *; }
 -keep,includedescriptorclasses class com.bambusnaptap.data.**$$serializer { *; }
 -keepclassmembers class com.bambusnaptap.data.** {
     *** Companion;
@@ -19,8 +20,10 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
-# Keep Room database generated implementations & entities
--keep class * extends androidx.room.RoomDatabase
+# Keep Room database generated implementations, constructors & entities
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}
 -keep @androidx.room.Entity class *
 -dontwarn androidx.room.paging.**
 

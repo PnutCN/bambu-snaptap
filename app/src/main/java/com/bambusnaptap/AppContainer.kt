@@ -18,27 +18,49 @@ import com.bambusnaptap.nfc.NfcController
 import com.bambusnaptap.nfc.TagTargetType
 import com.bambusnaptap.nfc.WritePayload
 import com.bambusnaptap.ui.components.FeedbackController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
- * Lightweight manual dependency injection container (zero Dagger/Hilt runtime overhead).
+ * Process-wide manual dependency injection container hosted by [BambuSnapTapApplication]
+ * (zero Dagger/Hilt runtime overhead; survives configuration changes — Bug #1 fix).
  */
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    val catalogRepository: CatalogRepository by lazy { CatalogRepository(appContext) }
-    val dumpStore: DumpStore by lazy { DumpStore(appContext) }
     val database: AppDatabase by lazy { AppDatabase.create(appContext) }
+    val catalogRepository: CatalogRepository by lazy { CatalogRepository(appContext) }
+    val dumpStore: DumpStore by lazy {
+        DumpStore(context = appContext, importedDumpDao = database.userImportedDumpDao())
+    }
     val settingsDataStore: SettingsDataStore by lazy { SettingsDataStore(appContext) }
 
     val filamentMatcher: FilamentMatcher by lazy { FilamentMatcher() }
     val uidAllocator: UidAllocator by lazy {
-        UidAllocator(catalogRepository = catalogRepository, dao = database.spoolLedgerDao())
+        UidAllocator(
+            catalogRepository = catalogRepository,
+            dao = database.spoolLedgerDao(),
+            importedDumpDao = database.userImportedDumpDao(),
+        )
     }
 
     val nfcController: NfcController by lazy { NfcController() }
     val cuidWipeEngine: CuidWipeEngine by lazy { CuidWipeEngine() }
     val mifareWriteEngine: MifareWriteEngine by lazy { MifareWriteEngine(cuidWipeEngine) }
     val feedbackController: FeedbackController by lazy { FeedbackController(appContext) }
+
+    /**
+     * Startup hygiene invoked once from [BambuSnapTapApplication.onCreate] (Bug #4c):
+     * cleans up stale RESERVED-only spools orphaned if the process was killed mid-sheet.
+     */
+    fun onAppStartup() {
+        appScope.launch {
+            runCatching { uidAllocator.purgeStaleUnwrittenReservedSpools() }
+        }
+    }
 }
 
 // Explicit mapping bridges between data.SettingsDataStore enums and nfc.NfcModels enums

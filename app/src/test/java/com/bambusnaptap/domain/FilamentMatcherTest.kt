@@ -265,4 +265,52 @@ class FilamentMatcherTest {
         assertEquals("PLA/PLA Basic/Blue", ocrOnly.candidates.first().variant.id)
         assertFalse(ocrOnly.suggestOcrOnlyForCardboard)
     }
+
+    @Test
+    fun writableTieBreak_favorsWritableSlightlyAndUnlocksWhenUserImported() {
+        val officialZeroDump = variant(
+            id = "PETG/PETG Matte/Yellow",
+            cat = "PETG",
+            mat = "PETG Matte",
+            nameEn = "Yellow",
+            nameZh = "黄色",
+            finish = FinishType.BASIC,
+            rgba = listOf("FFD00BFF"),
+            prior = 0.04,
+        ).copy(dumps = emptyList(), isOfficial = true, closestWritableVariantId = "PETG/PETG HF/Yellow")
+
+        val bundled = variant(
+            id = "PETG/PETG HF/Yellow",
+            cat = "PETG",
+            mat = "PETG HF",
+            nameEn = "Yellow",
+            nameZh = "黄色",
+            finish = FinishType.BASIC,
+            rgba = listOf("FFD00BFF"),
+            prior = 0.04,
+        )
+
+        val yellowLab = ColorMath.rgbaHexToLab("FFD00BFF")
+        // Identical color & prior: bundled writable variant wins via +0.015 tie-break
+        val baseRes = matcher.match(listOf(officialZeroDump, bundled), SnapQuery(primaryLab = yellowLab))
+        assertEquals("PETG/PETG HF/Yellow", baseRes.candidates.first().variant.id)
+        assertEquals(2, baseRes.candidates.size)
+
+        // When official 0-dump variant has a stronger finish match (Matte), it still ranks #1 cleanly
+        val matteOfficial = officialZeroDump.copy(finish = FinishType.MATTE)
+        val matteOcr = OcrSignals(basePolymers = setOf("PETG"), finishes = setOf(FinishType.MATTE), rawFinishHints = setOf("matte"))
+        val matteRes = matcher.match(listOf(matteOfficial, bundled), SnapQuery(primaryLab = yellowLab, ocrSignals = matteOcr))
+        assertEquals("PETG/PETG Matte/Yellow", matteRes.candidates.first().variant.id)
+
+        // Once user imports a genuine dump for officialZeroDump, score gap disappears
+        val importedRes = matcher.match(
+            listOf(officialZeroDump, bundled),
+            SnapQuery(primaryLab = yellowLab, importedVariantIds = setOf(officialZeroDump.id)),
+        )
+        assertEquals(
+            importedRes.candidates[0].score,
+            importedRes.candidates[1].score,
+            1e-6,
+        )
+    }
 }

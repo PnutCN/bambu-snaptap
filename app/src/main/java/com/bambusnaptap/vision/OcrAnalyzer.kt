@@ -9,6 +9,8 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import java.io.Closeable
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
@@ -30,17 +32,23 @@ data class OcrFrameResult(
 /**
  * Throttled (~3-4 fps) offline bundled ML Kit Chinese + Latin Text Recognition wrapper.
  *
- * Uses `com.google.mlkit:text-recognition-chinese:16.0.1` directly without any
- * Google Play Services coroutine adapter dependency.
- * Also reports whether any recognized text block or line bounding box overlaps the
- * upright center crosshair zone (`[0.44..0.56] × [0.44..0.56]`) so [FilamentMatcher]
- * can automatically de-weight sticker-surface ROIs.
+ * Bug #11 Fixes:
+ * - Dispatches ML Kit `addOnSuccessListener` and `addOnCompleteListener` onto a dedicated
+ *   background [ExecutorService] so OCR normalization & 348-variant matching NEVER block
+ *   the Android UI main thread.
+ * - Guards synchronous `InputImage.fromMediaImage` / `recognizer.process` setup in `try/catch`
+ *   so any unexpected throw resets `inFlight = false` and returns `false` (allowing caller to
+ *   close `imageProxy` with zero deadlock).
  */
 class OcrAnalyzer(
     private val minIntervalMs: Long = 280L,
     recognizerProvider: () -> TextRecognizer = {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
     },
+    private val callbackExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "snaptap-ocr-cb").apply { isDaemon = true }
+    },
+    private val ownsExecutor: Boolean = true,
 ) : Closeable {
 
     private val recognizer: TextRecognizer by lazy(recognizerProvider)
@@ -53,7 +61,7 @@ class OcrAnalyzer(
      * and no OCR task is currently running.
      *
      * @return `true` if this analyzer took ownership of [imageProxy] (and will close it on completion);
-     *         `false` if throttled/busy (caller MUST close [imageProxy]).
+     *         `false` if throttled/busy/failed-before-dispatch (caller MUST close [imageProxy]).
      */
     @OptIn(ExperimentalGetImage::class)
     fun tryAnalyzeFrame(
@@ -61,31 +69,38 @@ class OcrAnalyzer(
         nowMs: Long = System.currentTimeMillis(),
         onResult: (OcrFrameResult) -> Unit,
     ): Boolean {
-        if (closed.get()) return false
+        if (closed.get() || callbackExecutor.isShutdown) return false
         val prev = lastDispatchMs.get()
         if (nowMs - prev < minIntervalMs) return false
         if (!inFlight.compareAndSet(false, true)) return false
 
-        val mediaImage = imageProxy.image
-        if (mediaImage == null) {
-            inFlight.set(false)
-            return false
-        }
-
-        lastDispatchMs.set(nowMs)
-        val rotationDegrees = imageProxy.imageInfo.rotationDegrees
-        val (uprightW, uprightH) = uprightDimensions(imageProxy.width, imageProxy.height, rotationDegrees)
-        val inputImage = InputImage.fromMediaImage(mediaImage, rotationDegrees)
-        recognizer.process(inputImage)
-            .addOnSuccessListener { visionText ->
-                val result = buildFrameResult(visionText, uprightW, uprightH)
-                onResult(result)
-            }
-            .addOnCompleteListener {
-                imageProxy.close()
+        return try {
+            val mediaImage = imageProxy.image
+            if (mediaImage == null) {
                 inFlight.set(false)
+                return false
             }
-        return true
+
+            lastDispatchMs.set(nowMs)
+            val rotationDegrees = imageProxy.imageInfo.rotationDegrees
+            val (uprightW, uprightH) = uprightDimensions(imageProxy.width, imageProxy.height, rotationDegrees)
+            val inputImage = InputImage.fromMediaImage(mediaImage, rotationDegrees)
+            recognizer.process(inputImage)
+                .addOnSuccessListener(callbackExecutor) { visionText ->
+                    if (!closed.get()) {
+                        val result = buildFrameResult(visionText, uprightW, uprightH)
+                        onResult(result)
+                    }
+                }
+                .addOnCompleteListener(callbackExecutor) {
+                    runCatching { imageProxy.close() }
+                    inFlight.set(false)
+                }
+            true
+        } catch (_: Throwable) {
+            inFlight.set(false)
+            false
+        }
     }
 
     /**
@@ -95,24 +110,29 @@ class OcrAnalyzer(
     @OptIn(ExperimentalGetImage::class)
     suspend fun recognizeAndClose(imageProxy: ImageProxy): OcrFrameResult {
         val mediaImage = imageProxy.image
-        if (mediaImage == null || closed.get()) {
-            imageProxy.close()
+        if (mediaImage == null || closed.get() || callbackExecutor.isShutdown) {
+            runCatching { imageProxy.close() }
             return OcrFrameResult("", false)
         }
         val rotationDegrees = imageProxy.imageInfo.rotationDegrees
         val (uprightW, uprightH) = uprightDimensions(imageProxy.width, imageProxy.height, rotationDegrees)
-        val inputImage = InputImage.fromMediaImage(mediaImage, rotationDegrees)
+        val inputImage = try {
+            InputImage.fromMediaImage(mediaImage, rotationDegrees)
+        } catch (t: Throwable) {
+            runCatching { imageProxy.close() }
+            throw t
+        }
         return suspendCancellableCoroutine { cont ->
             cont.invokeOnCancellation {
                 runCatching { imageProxy.close() }
             }
             recognizer.process(inputImage)
-                .addOnSuccessListener { visionText ->
+                .addOnSuccessListener(callbackExecutor) { visionText ->
                     val result = buildFrameResult(visionText, uprightW, uprightH)
                     runCatching { imageProxy.close() }
                     if (cont.isActive) cont.resume(result)
                 }
-                .addOnFailureListener { err ->
+                .addOnFailureListener(callbackExecutor) { err ->
                     runCatching { imageProxy.close() }
                     if (cont.isActive) cont.resumeWithException(err)
                 }
@@ -122,6 +142,9 @@ class OcrAnalyzer(
     override fun close() {
         if (closed.compareAndSet(false, true)) {
             runCatching { recognizer.close() }
+            if (ownsExecutor) {
+                runCatching { callbackExecutor.shutdown() }
+            }
         }
     }
 
@@ -153,11 +176,6 @@ class OcrAnalyzer(
         /** Slightly padded around the `r = 4%` center ROI (`[0.44..0.56] × [0.44..0.56]`). */
         const val DEFAULT_CROSSHAIR_HALF_EXTENT = 0.06f
 
-        /**
-         * ML Kit `InputImage.fromMediaImage(mediaImage, rotationDegrees)` returns bounding boxes
-         * in **upright rotated** pixel coordinates. For 90° / 270° sensor rotations, upright
-         * width and height are swapped relative to the raw CameraX buffer.
-         */
         fun uprightDimensions(
             bufferWidth: Int,
             bufferHeight: Int,

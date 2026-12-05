@@ -7,6 +7,7 @@ import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory
+import androidx.camera.core.UseCaseGroup
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
@@ -18,28 +19,30 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,40 +51,50 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bambusnaptap.data.FilamentVariant
+import com.bambusnaptap.ui.components.HarmonyCircularIconButton
+import com.bambusnaptap.ui.components.HarmonyPrimaryButton
+import com.bambusnaptap.ui.components.HarmonySecondaryButton
 import com.bambusnaptap.ui.components.SnapTapIcons
 import com.bambusnaptap.ui.components.SwatchPreview
 import com.bambusnaptap.ui.components.parseBambuRgba
-import com.bambusnaptap.ui.theme.JadePrimaryDark
-import com.bambusnaptap.ui.theme.WarnAmberDark
+import com.bambusnaptap.ui.theme.HarmonyDarkColors
+import com.bambusnaptap.ui.theme.HarmonyTheme
+import com.bambusnaptap.ui.theme.tabular
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Camera-first "一拍匹配" viewfinder solving the opposite-face spool challenge:
- * - Passive sticky OCR pills latch from flange/box sticker and stay locked while tilting to filament rim
- * - Live central crosshair CIELAB sampler with glare/groove rejection + torch/AE/AWB stabilize toggle
- * - Optional 2nd color lock (`+ 取第二色`) for Dual-Color Silk / Gradient spools
- * - Live Top-3 preview strip + Shutter -> Top 3–5 Candidate Sheet
+ * Full-bleed HarmonyOS NEXT immersive "一拍匹配" camera viewfinder:
+ * - Bleeds edge-to-edge under transparent status bar (light status icons) with floating `40dp` dark-glass `⚙️` button
+ * - Bug #5 Fix: `isDisposed` callback guard + `clearAnalyzer()` + `setAnalysisPaused(true)` on disposal
+ * - Bug #9 Fix: Binds `UseCaseGroup` with `previewView.viewPort` so `cropRect` matches center reticle 1:1
+ * - Bug #12 Fix: Permanent permission denial opens App Settings; torch checks `hasFlashUnit()` & re-syncs on `ON_RESUME`
+ * - Bug #17 Fix: Loading spinner inside Shutter while catalog loads + retryable error banner
  */
 @Composable
 fun SnapScreen(
     viewModel: SnapViewModel,
     hasCameraPermission: Boolean,
+    isCameraPermissionPermanentlyDenied: Boolean,
     isScreenActive: Boolean,
     onRequestCameraPermission: () -> Unit,
+    onOpenAppSettings: () -> Unit,
+    onOpenSettings: () -> Unit,
     onNavigateToCatalog: (seedQuery: String) -> Unit,
     onStartWriteVariant: (FilamentVariant) -> Unit,
     modifier: Modifier = Modifier,
+    nfcBanner: (@Composable () -> Unit)? = null,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val live = uiState.live
@@ -92,32 +105,58 @@ fun SnapScreen(
 
     if (!hasCameraPermission) {
         CameraPermissionFallback(
+            permanentlyDenied = isCameraPermissionPermanentlyDenied,
             onRequestPermission = onRequestCameraPermission,
+            onOpenAppSettings = onOpenAppSettings,
             onGoToCatalog = { onNavigateToCatalog("") },
             modifier = modifier,
         )
         return
     }
 
-    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
-    var boundCameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    var hasFlashUnit by remember { mutableStateOf(true) }
+    var resumeTick by remember { mutableIntStateOf(0) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
 
-    DisposableEffect(Unit) {
+    // Track lifecycle & disposal cleanly (Bug #5 & #12)
+    val bindState = remember {
+        object {
+            @Volatile
+            var disposed: Boolean = false
+            var cameraProvider: ProcessCameraProvider? = null
+            var imageAnalysis: ImageAnalysis? = null
+        }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumeTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            bindState.disposed = true
+            viewModel.setAnalysisPaused(true)
+            runCatching { bindState.imageAnalysis?.clearAnalyzer() }
             runCatching { boundCamera?.cameraControl?.enableTorch(false) }
-            runCatching { boundCameraProvider?.unbindAll() }
+            runCatching { bindState.cameraProvider?.unbindAll() }
             boundCamera = null
-            boundCameraProvider = null
+            bindState.cameraProvider = null
+            bindState.imageAnalysis = null
             analysisExecutor.shutdown()
         }
     }
 
-    LaunchedEffect(boundCamera, live.torchOn, isScreenActive) {
+    // Single source of truth for torch state (re-syncs on ON_RESUME after lockscreen/background — Bug #12)
+    LaunchedEffect(boundCamera, hasFlashUnit, live.torchOn, isScreenActive, resumeTick) {
+        val cam = boundCamera ?: return@LaunchedEffect
+        if (!hasFlashUnit) return@LaunchedEffect
         runCatching {
-            boundCamera?.cameraControl?.enableTorch(live.torchOn && isScreenActive)
+            cam.cameraControl.enableTorch(live.torchOn && isScreenActive)
         }
     }
 
@@ -136,7 +175,7 @@ fun SnapScreen(
     }
 
     Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
-        // 1. Full-bleed CameraX Preview + ImageAnalysis
+        // 1. Full-bleed CameraX Preview + ViewPort-matched ImageAnalysis (Bug #5 & #9)
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
@@ -147,29 +186,40 @@ fun SnapScreen(
                 val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                 cameraProviderFuture.addListener(
                     {
-                        runCatching {
-                            val cameraProvider = cameraProviderFuture.get()
-                            val preview = Preview.Builder().build().also {
-                                it.surfaceProvider = previewView.surfaceProvider
-                            }
-                            val analysis = ImageAnalysis.Builder()
-                                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                                .build()
-                                .also {
-                                    it.setAnalyzer(analysisExecutor, viewModel.pipeline)
+                        previewView.post {
+                            runCatching {
+                                val cameraProvider = cameraProviderFuture.get()
+                                if (bindState.disposed || analysisExecutor.isShutdown) {
+                                    cameraProvider.unbindAll()
+                                    return@runCatching
                                 }
-                            cameraProvider.unbindAll()
-                            val camera = cameraProvider.bindToLifecycle(
-                                lifecycleOwner,
-                                CameraSelector.DEFAULT_BACK_CAMERA,
-                                preview,
-                                analysis,
-                            )
-                            boundCameraProvider = cameraProvider
-                            boundCamera = camera
-                            camera.cameraControl.enableTorch(uiState.live.torchOn)
-                        }.onFailure { err ->
-                            Log.e("SnapScreen", "CameraX bind failed", err)
+                                val preview = Preview.Builder().build().also {
+                                    it.surfaceProvider = previewView.surfaceProvider
+                                }
+                                val analysis = ImageAnalysis.Builder()
+                                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                    .build()
+                                    .also {
+                                        it.setAnalyzer(analysisExecutor, viewModel.pipeline)
+                                    }
+                                val groupBuilder = UseCaseGroup.Builder()
+                                    .addUseCase(preview)
+                                    .addUseCase(analysis)
+                                previewView.viewPort?.let { groupBuilder.setViewPort(it) }
+
+                                cameraProvider.unbindAll()
+                                val camera = cameraProvider.bindToLifecycle(
+                                    lifecycleOwner,
+                                    CameraSelector.DEFAULT_BACK_CAMERA,
+                                    groupBuilder.build(),
+                                )
+                                bindState.cameraProvider = cameraProvider
+                                bindState.imageAnalysis = analysis
+                                hasFlashUnit = camera.cameraInfo.hasFlashUnit()
+                                boundCamera = camera
+                            }.onFailure { err ->
+                                Log.e("SnapScreen", "CameraX bind failed", err)
+                            }
                         }
                     },
                     ContextCompat.getMainExecutor(ctx),
@@ -178,184 +228,205 @@ fun SnapScreen(
             },
         )
 
-        // Subtle top & bottom gradient scrims for crisp HUD legibility
+        // Subtle immersive top & bottom scrims (HarmonyOS `bottomtab` / `titlebar` gradient continuity)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(140.dp)
+                .height(164.dp)
                 .align(Alignment.TopCenter)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = 0.68f), Color.Transparent),
+                        listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent),
                     ),
                 ),
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(220.dp)
+                .height(250.dp)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.82f)),
+                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f)),
                     ),
                 ),
         )
 
-        // 2. Top HUD: Sticky OCR Pills + Reset + Cardboard OCR-only suggestion
+        // 2. Top HUD inside statusBarsPadding (punch-hole safe per HarmonyOS 2.1.2.2) + Floating Settings Icon
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .padding(top = 10.dp, start = 12.dp, end = 12.dp),
+                .statusBarsPadding()
+                .padding(top = 6.dp, start = 16.dp, end = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            val pills = live.ocrSignals.pills
-            if (pills.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        text = "对准贴纸即识别 · 无色名时再对准料丝",
-                        color = Color.White.copy(alpha = 0.9f),
-                        fontSize = 12.sp,
-                    )
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val pills = live.ocrSignals.pills
+                if (pills.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(HarmonyDarkColors.cameraGlass)
+                            .border(0.5.dp, HarmonyDarkColors.cameraGlassBorder, RoundedCornerShape(20.dp))
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                    ) {
+                        Text(
+                            text = "对准贴纸即识别 · 无色名时再对准料丝",
+                            color = Color.White.copy(alpha = 0.92f),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
                     Row(
                         modifier = Modifier
                             .weight(1f)
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         pills.forEach { pill ->
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(JadePrimaryDark.copy(alpha = 0.92f))
+                                    .defaultMinSize(minHeight = 40.dp)
+                                    .clip(RoundedCornerShape(20.dp))
                                     .clickable { viewModel.dismissOcrPill(pill.id) }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                    .padding(vertical = 3.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                Text(
-                                    text = pill.displayLabel,
-                                    color = Color(0xFF00240C),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "清除词条",
-                                    tint = Color(0xFF00240C),
-                                    modifier = Modifier.size(14.dp),
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(17.dp))
+                                        .background(HarmonyDarkColors.brand)
+                                        .padding(horizontal = 11.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = pill.displayLabel,
+                                        color = HarmonyDarkColors.brandOnColor,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "清除词条",
+                                        tint = HarmonyDarkColors.brandOnColor,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
                             }
                         }
                     }
+                }
 
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Color.Black.copy(alpha = 0.6f))
-                            .clickable { viewModel.resetSignals() }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "重扫",
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text("重扫", color = Color.White, fontSize = 12.sp)
-                    }
+                // Floating HarmonyOS 40dp dark-glass Settings button (48dp hit target)
+                HarmonyCircularIconButton(
+                    icon = Icons.Default.Settings,
+                    contentDescription = "设置",
+                    onClick = onOpenSettings,
+                    containerColor = HarmonyDarkColors.cameraGlass,
+                    iconTint = Color.White,
+                )
+            }
+
+            // Optional NFC hardware/disabled banner stacked cleanly inside Top HUD (zero overlap!)
+            if (nfcBanner != null) {
+                Box(modifier = Modifier.fillMaxWidth().padding(end = 8.dp)) {
+                    nfcBanner()
                 }
             }
 
-            if (live.stickerSurfaceAutoDeprioritized && !live.ocrOnlyMode) {
+            // Catalog error retry pill (Bug #17)
+            uiState.catalogLoadError?.let { err ->
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF143521).copy(alpha = 0.88f))
-                        .border(1.dp, JadePrimaryDark.copy(alpha = 0.65f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 11.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = "已按标签文字优先匹配",
-                        color = JadePrimaryDark,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            } else if (live.suggestOcrOnlyForCardboard && !live.ocrOnlyMode) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(WarnAmberDark.copy(alpha = 0.92f))
-                        .clickable { viewModel.toggleOcrOnlyMode(true) }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                        .padding(end = 8.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(HarmonyDarkColors.warning.copy(alpha = 0.92f))
+                        .clickable { viewModel.retryLoadCatalog() }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
+                        text = "色卡库加载失败：$err（点此重试）",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 2,
+                    )
+                }
+            }
+
+            if (live.suggestOcrOnlyForCardboard && !live.ocrOnlyMode && !live.stickerSurfaceAutoDeprioritized) {
+                Row(
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(HarmonyDarkColors.alert.copy(alpha = 0.94f))
+                        .clickable { viewModel.toggleOcrOnlyMode(true) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
                         text = "检测到纸盒背景，点击切换「仅用文字匹配」",
-                        color = Color(0xFF3D1D00),
-                        fontSize = 12.sp,
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
             }
         }
 
-        // 3. Center Crosshair Reticle (tap to lock AE/AWB focus on filament)
+        // 3. Center Crosshair Reticle strictly centered at (0.5, 0.5) (Bug #9)
         CrosshairOverlay(
             sample = live.liveSample,
             ocrOnlyMode = live.ocrOnlyMode,
             stickerSurfaceAutoDeprioritized = live.stickerSurfaceAutoDeprioritized,
-            modifier = Modifier
-                .align(Alignment.Center)
-                .clickable { lockCenterAeAwb() },
+            onTapFocus = ::lockCenterAeAwb,
+            modifier = Modifier.align(Alignment.Center),
         )
 
-        // 4. Bottom HUD: Quick Tools + Live Top-3 Strip + Big Shutter
+        // 4. Bottom HUD: Scrollable Tool Pills + Live Top-3 Card + 72dp Shutter Row
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .padding(horizontal = 14.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Tool chips row: Torch/WB | +Second Color | OCR-only toggle
+            // Horizontally scrollable tool pills (>= 40dp hit targets — Bug #8 & #9)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                HudPillButton(
-                    icon = if (live.torchOn) SnapTapIcons.TorchOn else SnapTapIcons.TorchOff,
-                    label = if (live.torchOn) "补光已开" else "补光稳色",
-                    active = live.torchOn,
-                    onClick = {
-                        viewModel.toggleTorch()
-                        lockCenterAeAwb()
-                    },
-                )
+                if (hasFlashUnit) {
+                    HudPillButton(
+                        icon = if (live.torchOn) SnapTapIcons.TorchOn else SnapTapIcons.TorchOff,
+                        label = if (live.torchOn) "补光已开" else "补光稳色",
+                        active = live.torchOn,
+                        onClick = {
+                            viewModel.toggleTorch()
+                            lockCenterAeAwb()
+                        },
+                    )
+                }
 
                 val secondHex = live.secondarySample?.hexRgb
                 HudPillButton(
                     icon = SnapTapIcons.DualColorDrop,
-                    label = if (secondHex != null) "已取第二色 ×" else "+ 取第二色",
+                    label = if (secondHex != null) "已取第二色 ×" else "+ 第二色",
                     active = secondHex != null,
                     swatchDotHex = secondHex,
                     onClick = {
@@ -372,18 +443,20 @@ fun SnapScreen(
                 )
             }
 
-            // Live Top-3 Preview Strip (tap #1 to jump straight to Tap-to-Write, or inspect Top 5)
+            // Live Top-3 Preview Card (16dp radius, overflow-safe — Bug #8)
             val topCandidates = live.liveCandidates
             if (topCandidates.isNotEmpty()) {
                 val top1 = topCandidates.first()
+                val top1Cap = uiState.capacities[top1.variant.id]
+                val top1IsWritable = (top1Cap?.totalDumps ?: top1.variant.dumps.size) > 0
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF14181F).copy(alpha = 0.88f))
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(HarmonyDarkColors.cameraCardBg)
+                        .border(0.5.dp, HarmonyDarkColors.cameraGlassBorder, RoundedCornerShape(16.dp))
                         .clickable { viewModel.freezeAndOpenCandidates() }
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -392,11 +465,14 @@ fun SnapScreen(
                         colorType = top1.variant.colorType.name,
                         finish = top1.variant.finish.name,
                         alpha = top1.variant.alpha,
-                        size = 38.dp,
+                        size = 40.dp,
                         cornerRadius = 8.dp,
                         showFinishTag = false,
                     )
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -404,114 +480,126 @@ fun SnapScreen(
                             Text(
                                 text = "${top1.variant.material} · ${top1.variant.nameZh.ifBlank { top1.variant.nameEn }}",
                                 color = Color.White,
-                                fontSize = 14.sp,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
                             )
                             Text(
                                 text = "${top1.scorePercent}%",
-                                color = JadePrimaryDark,
-                                fontSize = 12.sp,
+                                color = HarmonyDarkColors.brand,
+                                style = MaterialTheme.typography.labelMedium.tabular(),
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
                             )
                         }
                         Text(
-                            text = top1.reasonBadge,
+                            text = if (!top1IsWritable) "官方收录(暂缺固件) · 点此查看替代" else top1.reasonBadge,
                             color = Color.White.copy(alpha = 0.72f),
-                            fontSize = 11.sp,
+                            style = MaterialTheme.typography.bodySmall.tabular(),
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
 
-                    // Runner-up dots (#2 and #3)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         topCandidates.drop(1).take(2).forEach { runner ->
                             Box(
                                 modifier = Modifier
-                                    .size(16.dp)
+                                    .size(14.dp)
                                     .clip(CircleShape)
                                     .background(parseBambuRgba(runner.variant.primaryRgbaHex))
-                                    .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape),
+                                    .border(1.dp, Color.White.copy(alpha = 0.65f), CircleShape),
                             )
                         }
                     }
 
-                    // Direct 1-tap write shortcut on #1!
+                    // 40dp touch target quick-write pill (honors both bundled & user-imported dumps!)
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(JadePrimaryDark)
-                            .clickable { onStartWriteVariant(top1.variant) }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .defaultMinSize(minWidth = 52.dp, minHeight = 40.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(HarmonyDarkColors.brand)
+                            .clickable {
+                                if (top1IsWritable) {
+                                    onStartWriteVariant(top1.variant)
+                                } else {
+                                    viewModel.freezeAndOpenCandidates()
+                                }
+                            }
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "直写",
-                            color = Color(0xFF00240C),
-                            fontSize = 12.sp,
+                            text = if (top1IsWritable) "直写" else "查看",
+                            color = HarmonyDarkColors.brandOnColor,
+                            style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
                         )
                     }
                 }
             }
 
-            // Shutter Row
+            // Shutter Row (balanced circular left/right actions + 72dp shutter w/ loading indicator — Bug #8 & #17)
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                // Left reset spacer / quick clear
-                Box(modifier = Modifier.width(76.dp), contentAlignment = Alignment.CenterStart) {
-                    if (live.ocrSignals.hasAnySignal || live.secondarySample != null) {
-                        Text(
-                            text = "清空",
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontSize = 13.sp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { viewModel.resetSignals() }
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                        )
-                    }
+                // Left action: Reset signals (visible when any signal latched, keeps symmetry via empty spacer)
+                if (live.ocrSignals.hasAnySignal || live.secondarySample != null) {
+                    CameraSideAction(
+                        icon = Icons.Default.Refresh,
+                        label = "重扫",
+                        onClick = { viewModel.resetSignals() },
+                    )
+                } else {
+                    Spacer(Modifier.size(56.dp))
                 }
 
-                // Big Shutter Button ("锁定匹配")
+                // Big 72dp Shutter Button ("一拍") with loading state (Bug #17)
                 Box(
                     modifier = Modifier
                         .size(72.dp)
                         .clip(CircleShape)
-                        .border(3.5.dp, Color.White, CircleShape)
+                        .border(3.dp, Color.White.copy(alpha = if (uiState.isLoadingCatalog) 0.45f else 1f), CircleShape)
                         .padding(5.dp)
                         .clip(CircleShape)
-                        .background(JadePrimaryDark)
-                        .clickable(enabled = !uiState.isLoadingCatalog) {
+                        .background(
+                            if (uiState.isLoadingCatalog) HarmonyDarkColors.cameraGlass
+                            else HarmonyDarkColors.brand,
+                        )
+                        .clickable(enabled = !uiState.isLoadingCatalog && uiState.catalogLoadError == null) {
                             viewModel.freezeAndOpenCandidates()
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = "一拍",
-                        color = Color(0xFF00240C),
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                    )
+                    if (uiState.isLoadingCatalog) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    } else {
+                        Text(
+                            text = "一拍",
+                            color = HarmonyDarkColors.brandOnColor,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
 
-                // Right shortcut: manual catalog search
-                Box(modifier = Modifier.width(76.dp), contentAlignment = Alignment.CenterEnd) {
-                    Text(
-                        text = "手选色卡",
-                        color = Color.White.copy(alpha = 0.88f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White.copy(alpha = 0.14f))
-                            .clickable { onNavigateToCatalog(viewModel.buildCatalogSearchSeed()) }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                    )
-                }
+                // Right action: Manual Catalog search
+                CameraSideAction(
+                    icon = SnapTapIcons.PaletteCatalog,
+                    label = "色卡库",
+                    onClick = { onNavigateToCatalog(viewModel.buildCatalogSearchSeed()) },
+                )
             }
         }
     }
@@ -536,93 +624,174 @@ fun SnapScreen(
 }
 
 @Composable
-private fun HudPillButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+private fun CameraSideAction(
+    icon: ImageVector,
     label: String,
-    active: Boolean,
     onClick: () -> Unit,
-    swatchDotHex: String? = null,
 ) {
-    Row(
+    Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(
-                if (active) JadePrimaryDark.copy(alpha = 0.92f)
-                else Color.Black.copy(alpha = 0.58f),
-            )
-            .border(
-                1.dp,
-                if (active) JadePrimaryDark else Color.White.copy(alpha = 0.25f),
-                RoundedCornerShape(999.dp),
-            )
+            .defaultMinSize(minWidth = 56.dp, minHeight = 56.dp)
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        if (swatchDotHex != null) {
-            Box(
-                modifier = Modifier
-                    .size(12.dp)
-                    .clip(CircleShape)
-                    .background(parseBambuRgba(swatchDotHex))
-                    .border(1.dp, Color.Black.copy(alpha = 0.5f), CircleShape),
-            )
-        } else {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(HarmonyDarkColors.cameraGlass)
+                .border(0.5.dp, HarmonyDarkColors.cameraGlassBorder, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = if (active) Color(0xFF00240C) else Color.White,
-                modifier = Modifier.size(15.dp),
+                tint = Color.White,
+                modifier = Modifier.size(20.dp),
             )
         }
         Text(
             text = label,
-            color = if (active) Color(0xFF00240C) else Color.White,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
+            color = Color.White.copy(alpha = 0.88f),
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
         )
     }
 }
 
 @Composable
+private fun HudPillButton(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    swatchDotHex: String? = null,
+) {
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minHeight = 40.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(18.dp))
+                .background(
+                    if (active) HarmonyDarkColors.brand
+                    else HarmonyDarkColors.cameraGlass,
+                )
+                .border(
+                    0.5.dp,
+                    if (active) HarmonyDarkColors.brand else HarmonyDarkColors.cameraGlassBorder,
+                    RoundedCornerShape(18.dp),
+                )
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (swatchDotHex != null) {
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(parseBambuRgba(swatchDotHex))
+                        .border(1.dp, Color.Black.copy(alpha = 0.5f), CircleShape),
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (active) HarmonyDarkColors.brandOnColor else Color.White,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Text(
+                text = label,
+                color = if (active) HarmonyDarkColors.brandOnColor else Color.White,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
 private fun CameraPermissionFallback(
+    permanentlyDenied: Boolean,
     onRequestPermission: () -> Unit,
+    onOpenAppSettings: () -> Unit,
     onGoToCatalog: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(modifier = modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(28.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(
-                imageVector = SnapTapIcons.CameraSnap,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(56.dp),
-            )
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = "开启相机，体验「一拍一碰」",
-                style = MaterialTheme.typography.titleLarge,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "本应用使用纯离线 OCR + 准星取色匹配官方耗材，所有识别均在本地完成，不上传任何图片。",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(20.dp))
-            Button(onClick = onRequestPermission, modifier = Modifier.fillMaxWidth()) {
-                Text("授予相机权限")
-            }
-            Spacer(Modifier.height(10.dp))
-            OutlinedButton(onClick = onGoToCatalog, modifier = Modifier.fillMaxWidth()) {
-                Text("暂不开相机，直接浏览离线色卡库")
+    val colors = HarmonyTheme.colors
+    Surface(
+        modifier = modifier.fillMaxSize(),
+        color = colors.canvas,
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(colors.brandTint),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = SnapTapIcons.CameraSnap,
+                        contentDescription = null,
+                        tint = colors.brand,
+                        modifier = Modifier.size(36.dp),
+                    )
+                }
+                Spacer(Modifier.height(20.dp))
+                Text(
+                    text = "开启相机，体验「一拍一碰」",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = colors.textPrimary,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = if (permanentlyDenied) {
+                        "相机权限已被系统禁止询问，请前往应用权限设置开启相机，或直接使用离线色卡库写卡。"
+                    } else {
+                        "纯离线 OCR 文字识别 + 准星取色匹配官方耗材，所有识别均在本地完成，不上传任何图片。"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.textSecondary,
+                )
+                Spacer(Modifier.height(24.dp))
+                if (permanentlyDenied) {
+                    HarmonyPrimaryButton(
+                        text = "前往系统设置开启相机",
+                        onClick = onOpenAppSettings,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    HarmonyPrimaryButton(
+                        text = "授予相机权限",
+                        onClick = onRequestPermission,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                HarmonySecondaryButton(
+                    text = "暂不开相机，浏览离线色卡库",
+                    onClick = onGoToCatalog,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
     }

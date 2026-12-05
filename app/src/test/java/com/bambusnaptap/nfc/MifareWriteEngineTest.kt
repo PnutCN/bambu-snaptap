@@ -206,4 +206,70 @@ class MifareWriteEngineTest {
         assertEquals(NfcErrorCode.FOREIGN_OR_LOCKED_TAG, (outcome as WriteOutcome.Error).code)
         assertTrue("Zero writes permitted on foreign cards", transitCard.writeHistory.isEmpty())
     }
+
+    @Test
+    fun bug2_reconnectFailureDuringProbe_returnsCleanRfIoErrorWithoutIllegalStateException() {
+        val usedTag = FakeMifareTagIo(FakeMifareTagIo.SiliconProfile.GENUINE_BAMBU_READONLY_BLOCK0)
+        val dump = FakeMifareTagIo.createTestPayload(uidHex = "0A8BD1F2")
+        usedTag.preloadBambuDump(dump, AccessBitMode.BAMBU_ORIGINAL_878787, fuseBlock0 = true)
+        // First reconnect happens right after S0 FF..FF auth fails in TagProbe.safeAuthA
+        usedTag.failReconnectOnCallNumber = 1
+
+        val outcome = engine.executeWrite(
+            usedTag,
+            WriteSession(dump, TagTargetType.FUID, AccessBitMode.BAMBU_ORIGINAL_878787),
+        )
+        assertTrue("Expected RF_IO_ERROR (not IllegalStateException), got $outcome", outcome is WriteOutcome.Error)
+        assertEquals(NfcErrorCode.RF_IO_ERROR, (outcome as WriteOutcome.Error).code)
+    }
+
+    @Test
+    fun bug2_and_bug3_step5ReconnectOrReadbackDropOnFuid_returnsTearInterruptedAndRecoversEvenFromIdleSession() {
+        val fuid = FakeMifareTagIo(FakeMifareTagIo.SiliconProfile.FUID_BLANK)
+        val payload = FakeMifareTagIo.createTestPayload(uidHex = "0A8BD1F2")
+        val initialSession = WriteSession(payload, TagTargetType.FUID, AccessBitMode.BAMBU_ORIGINAL_878787)
+
+        // Blank write has 0 failed auths prior to Step 5 -> Step 5 io.reconnect() is reconnect call #1!
+        fuid.failReconnectOnCallNumber = 1
+        val tap1 = engine.executeWrite(fuid, initialSession)
+        assertTrue("Expected TearInterrupted at VERIFYING_AND_SELF_TEST, got $tap1", tap1 is WriteOutcome.TearInterrupted)
+        val tear = tap1 as WriteOutcome.TearInterrupted
+        assertEquals(WritePhase.VERIFYING_AND_SELF_TEST, tear.phase)
+        assertTrue(tear.uidAlreadyWritten)
+
+        // Tap 2: Even if UI lost recovery session and starts fresh from WritePhase.IDLE, re-tapping the
+        // already-locked FUID with matching target UID must verify readback and return Success (NOT RequiresOverwriteConfirmation!).
+        fuid.simulateNewTap()
+        fuid.clearHistoryAndFaults()
+        val freshIdleSession = WriteSession(payload, TagTargetType.FUID, AccessBitMode.BAMBU_ORIGINAL_878787)
+        val tap2 = engine.executeWrite(fuid, freshIdleSession)
+        assertTrue("Expected Success on same-target FUID re-tap, got $tap2", tap2 is WriteOutcome.Success)
+        val success = tap2 as WriteOutcome.Success
+        assertEquals("0A8BD1F2", success.uidHex)
+        assertTrue(success.recoveredFromTear)
+        assertTrue("Zero writes should occur during verification-only re-tap", fuid.writeHistory.isEmpty())
+    }
+
+    @Test
+    fun bug3_step5MidReadbackDrop_recoversOnSubsequentTap() {
+        val cuid = FakeMifareTagIo(FakeMifareTagIo.SiliconProfile.CUID_SPEC_COMPLIANT)
+        val payload = FakeMifareTagIo.createTestPayload(uidHex = "5CC2BF3D")
+        val session = WriteSession(payload, TagTargetType.CUID, AccessBitMode.CUID_REUSABLE_8F0787)
+
+        // Probe reads 17+ blocks, Step 1 reads 1 block -> fail mid-Step-5 readback (e.g. read attempt #35)
+        cuid.failReadOnAttemptNumber = 35
+        val tap1 = engine.executeWrite(cuid, session)
+        assertTrue("Expected TearInterrupted during Step 5 readback, got $tap1", tap1 is WriteOutcome.TearInterrupted)
+        val tear = tap1 as WriteOutcome.TearInterrupted
+        assertEquals(WritePhase.VERIFYING_AND_SELF_TEST, tear.phase)
+
+        // Re-tap cleanly verifies and completes CUID Block-0 self-test
+        cuid.simulateNewTap()
+        cuid.clearHistoryAndFaults()
+        val tap2 = engine.executeWrite(cuid, tear.updatedSession)
+        assertTrue("Expected Success on Step-5 recovery re-tap, got $tap2", tap2 is WriteOutcome.Success)
+        val ok = tap2 as WriteOutcome.Success
+        assertEquals(CuidBlock0SelfTestResult.PASSED_AMS_SAFE, ok.selfTest)
+        assertTrue(ok.recoveredFromTear)
+    }
 }

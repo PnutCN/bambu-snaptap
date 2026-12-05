@@ -1,31 +1,24 @@
 package com.bambusnaptap.ui.catalog
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,10 +31,26 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bambusnaptap.data.FilamentVariant
 import com.bambusnaptap.domain.VariantCapacity
 import com.bambusnaptap.ui.components.BadgeTone
+import com.bambusnaptap.ui.components.HarmonyCapsuleChip
+import com.bambusnaptap.ui.components.HarmonyCapsuleSearchBar
+import com.bambusnaptap.ui.components.HarmonyCard
+import com.bambusnaptap.ui.components.HarmonyHairlineDivider
+import com.bambusnaptap.ui.components.HarmonyPrimaryButton
+import com.bambusnaptap.ui.components.HarmonySecondaryButton
+import com.bambusnaptap.ui.components.SegmentedPillToggle
 import com.bambusnaptap.ui.components.SpoolCapacityBadge
 import com.bambusnaptap.ui.components.StatusPill
 import com.bambusnaptap.ui.components.SwatchPreview
+import com.bambusnaptap.ui.theme.HarmonyTheme
+import com.bambusnaptap.ui.theme.tabular
 
+/**
+ * HarmonyOS NEXT Offline Filament Catalog (`348`-color official catalog):
+ * - `16dp` outer margins, `44dp` capsule Search Bar with `ImeAction.Search` & `imePadding()` (Bug #10)
+ * - `SegmentedPillToggle` switching `全部官方` vs `内置可写`
+ * - `40dp` capsule filter chips, flat `16dp` cards, `FlowRow` badges (Bug #8)
+ * - Official-only (0-dump) variants display `官方已收录 · 暂缺固件` + 1-tap `用同材质相近色写卡`
+ */
 @Composable
 fun CatalogScreen(
     viewModel: CatalogViewModel,
@@ -49,73 +58,80 @@ fun CatalogScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val colors = HarmonyTheme.colors
 
-    Column(modifier = modifier.fillMaxSize()) {
-        // Search box
-        OutlinedTextField(
-            value = state.query,
-            onValueChange = viewModel::setQuery,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 8.dp),
-            placeholder = { Text("搜色名 / 材质 / 编号（如 炭黑、Matte、PETG HF）") },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            trailingIcon = {
-                if (state.query.isNotEmpty()) {
-                    IconButton(onClick = { viewModel.setQuery("") }) {
-                        Icon(Icons.Default.Clear, contentDescription = "清空")
-                    }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding(),
+    ) {
+        // Capsule Search Bar (44dp height, 22dp radius, 16dp horizontal margin)
+        HarmonyCapsuleSearchBar(
+            query = state.query,
+            onQueryChange = viewModel::setQuery,
+            placeholder = "搜色名 / 材质 / 编号（如 炭黑、Matte、PETG HF）",
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
 
-        // Category chips
+        // All Official (348) vs Writable Built-in + Imported Segmented Toggle
+        if (state.totalVariantCount > 0) {
+            SegmentedPillToggle(
+                options = listOf(
+                    CatalogFilterMode.ALL_OFFICIAL to "全部官方 (${state.totalVariantCount})",
+                    CatalogFilterMode.WRITABLE_ONLY to "当前可写 (${state.writableVariantCount})",
+                ),
+                selected = state.filterMode,
+                onSelect = viewModel::setFilterMode,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+            )
+            Spacer(Modifier.height(6.dp))
+        }
+
+        // Category capsule chips
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            FilterChip(
+            HarmonyCapsuleChip(
+                label = "全部材质",
                 selected = state.selectedCategory == null,
                 onClick = { viewModel.selectCategory(null) },
-                label = { Text("全部 (${state.totalVariantCount})") },
             )
             state.categories.forEach { cat ->
-                FilterChip(
+                HarmonyCapsuleChip(
+                    label = cat,
                     selected = state.selectedCategory == cat,
                     onClick = {
                         viewModel.selectCategory(if (state.selectedCategory == cat) null else cat)
                     },
-                    label = { Text(cat) },
                 )
             }
         }
 
-        // Material sub-chips when a category is chosen (or quick popular materials)
+        // Material sub-chips when a category is chosen
         if (state.selectedCategory != null && state.materials.size > 1) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilterChip(
+                HarmonyCapsuleChip(
+                    label = "全部子类",
                     selected = state.selectedMaterial == null,
                     onClick = { viewModel.selectMaterial(null) },
-                    label = { Text("全部子类") },
                 )
                 state.materials.forEach { mat ->
-                    FilterChip(
+                    HarmonyCapsuleChip(
+                        label = mat,
                         selected = state.selectedMaterial == mat,
                         onClick = {
                             viewModel.selectMaterial(if (state.selectedMaterial == mat) null else mat)
                         },
-                        label = { Text(mat) },
                     )
                 }
             }
@@ -126,32 +142,86 @@ fun CatalogScreen(
         when {
             state.isLoading -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    CircularProgressIndicator(color = colors.brand)
                 }
             }
+
+            state.loadError != null -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    HarmonyCard(contentPadding = PaddingValues(20.dp)) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = state.loadError ?: "加载失败",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.warning,
+                            )
+                            HarmonyPrimaryButton(
+                                text = "重试加载色卡库",
+                                onClick = viewModel::retryLoadCatalog,
+                            )
+                        }
+                    }
+                }
+            }
+
             state.filteredVariants.isEmpty() -> {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        text = "未找到匹配色卡，请尝试更短关键词或清空筛选",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = "未找到匹配色卡，请尝试更短关键词或清空筛选",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textSecondary,
+                        )
+                        if (state.query.isNotBlank() ||
+                            state.selectedCategory != null ||
+                            state.selectedMaterial != null ||
+                            state.filterMode != CatalogFilterMode.ALL_OFFICIAL
+                        ) {
+                            HarmonySecondaryButton(
+                                text = "清空筛选条件",
+                                onClick = viewModel::clearAllFilters,
+                                tinted = true,
+                            )
+                        }
+                    }
                 }
             }
+
             else -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(
                         items = state.filteredVariants,
                         key = { it.id },
                     ) { variant ->
+                        val capacity = state.capacities[variant.id]
+                        val closestWritable = variant.closestWritableVariantId
+                            ?.let { state.variantsById[it] }
                         CatalogVariantCard(
                             variant = variant,
-                            capacity = state.capacities[variant.id],
-                            onClick = { onSelectVariant(variant) },
+                            capacity = capacity,
+                            closestWritable = closestWritable,
+                            onSelectVariant = onSelectVariant,
                         )
                     }
                 }
@@ -160,22 +230,28 @@ fun CatalogScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CatalogVariantCard(
     variant: FilamentVariant,
     capacity: VariantCapacity?,
-    onClick: () -> Unit,
+    closestWritable: FilamentVariant?,
+    onSelectVariant: (FilamentVariant) -> Unit,
 ) {
-    ElevatedCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
+    val colors = HarmonyTheme.colors
+    val totalDumps = capacity?.totalDumps ?: variant.dumps.size
+    val isWritable = totalDumps > 0
+
+    HarmonyCard(
+        onClick = if (isWritable) {
+            { onSelectVariant(variant) }
+        } else {
+            null
+        },
+        contentPadding = PaddingValues(14.dp),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -185,9 +261,13 @@ private fun CatalogVariantCard(
                 finish = variant.finish.name,
                 alpha = variant.alpha,
                 size = 48.dp,
+                cornerRadius = 8.dp,
             )
 
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -195,6 +275,7 @@ private fun CatalogVariantCard(
                     Text(
                         text = variant.nameZh.ifBlank { variant.nameEn },
                         style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -202,53 +283,97 @@ private fun CatalogVariantCard(
                         Text(
                             text = variant.nameEn,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = colors.textSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                     }
                 }
 
-                Spacer(Modifier.height(4.dp))
-
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     StatusPill(text = variant.material, tone = BadgeTone.NEUTRAL)
                     variant.filamentCode?.let {
                         Text(
                             text = "#$it",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = colors.textSecondary,
+                            modifier = Modifier.align(Alignment.CenterVertically),
                         )
                     }
+                    val meta = buildString {
+                        if (variant.minHotendC > 0 && variant.maxHotendC > 0) {
+                            append("${variant.minHotendC}-${variant.maxHotendC}°C · ")
+                        }
+                        append("${totalDumps}卡库")
+                    }
                     Text(
-                        text = "${variant.minHotendC}-${variant.maxHotendC}°C · ${variant.dumps.size}卡库",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall.tabular(),
+                        color = colors.textSecondary,
+                        modifier = Modifier.align(Alignment.CenterVertically),
                     )
                 }
 
                 if (capacity != null) {
-                    Spacer(Modifier.height(6.dp))
                     val fallbackWeight = if (!capacity.preferredWeightAvailable && capacity.freeDumps > 0) {
                         variant.dumps.maxOfOrNull { it.weightG }
-                    } else null
-                    SpoolCapacityBadge(
-                        maxNewDualTagSpools = capacity.maxNewDualTagSpools,
-                        maxNewSingleTagSpools = capacity.maxNewSingleTagSpools,
-                        sampleWeightOnlyG = fallbackWeight,
-                    )
+                    } else {
+                        null
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        SpoolCapacityBadge(
+                            maxNewDualTagSpools = capacity.maxNewDualTagSpools,
+                            maxNewSingleTagSpools = capacity.maxNewSingleTagSpools,
+                            totalDumps = capacity.totalDumps,
+                            sampleWeightOnlyG = fallbackWeight,
+                        )
+                        if (capacity.importedDumps > 0) {
+                            StatusPill(
+                                text = "含本机导入 ${capacity.importedDumps} 份",
+                                tone = BadgeTone.INFO,
+                            )
+                        }
+                    }
                 }
             }
 
+            if (isWritable) {
+                Text(
+                    text = "写卡",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.brand,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        if (!isWritable) {
+            Spacer(Modifier.height(10.dp))
+            HarmonyHairlineDivider(horizontalInset = 0.dp)
+            Spacer(Modifier.height(8.dp))
             Text(
-                text = "写卡 →",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
+                text = "该官方色卡暂缺社区固件，可在「读卡」页扫描手头原厂耗材一键导入本机。",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
             )
+            if (closestWritable != null) {
+                Spacer(Modifier.height(8.dp))
+                val closestName = closestWritable.nameZh.ifBlank { closestWritable.nameEn }
+                HarmonySecondaryButton(
+                    text = "用同材质相近色写卡 · $closestName",
+                    onClick = { onSelectVariant(closestWritable) },
+                    tinted = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }

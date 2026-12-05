@@ -738,7 +738,11 @@ object OcrNormalizer {
  * - Locked `FINISH` & `EXACT_CODE` pills also decay if absent across >= 10 consecutive text-bearing
  *   frames AND >= 3,000 ms while a polymer or color IS actively read (handles `PLA Silk White` ->
  *   `SUNLU PLA White` where Spool B carries no finish word).
- * - Dismissed pills are scene-scoped (cleared on spool switch, `reset()`, or >= 8,000 ms absence).
+ * - Dismissed pills use scene-snapshot + fast-absence smart un-dismiss:
+ *   they stay suppressed while pointed at the exact same sticker, and automatically un-dismiss on
+ *   (a) >= 2 consecutive absent frames (~0.55s) or >= 2s absence,
+ *   (b) any new token outside the dismissed scene snapshot (instant Frame-1 recovery), or
+ *   (c) 2 consecutive frames with low OCR word Jaccard (< 0.45) for same-token different-brand labels.
  */
 class StickyOcrAccumulator(
     private val latchThreshold: Int = 2,
@@ -750,9 +754,20 @@ class StickyOcrAccumulator(
         var nonEmptyUnseenFrames: Int = 0,
     )
 
+    private data class DismissedEntry(
+        val tokenId: String,
+        val sceneTokenIds: Set<String>,
+        val sceneWords: Set<String>,
+        var lastPresentAtMs: Long,
+        var absentFrames: Int = 0,
+        var textShiftStreak: Int = 0,
+    )
+
     private val tracked = LinkedHashMap<String, TrackedEntry>()
-    private val dismissedAtMs = HashMap<String, Long>()
+    private val dismissed = LinkedHashMap<String, DismissedEntry>()
     private val conflictStreaks = HashMap<String, Int>()
+    private var lastNonEmptyRawFrameIds: Set<String> = emptySet()
+    private var lastNonEmptyRawWords: Set<String> = emptySet()
     private var frameCounter = 0
     private var preferredWeightG: Int? = null
     private var hotendTempRangeC: IntRange? = null
@@ -791,19 +806,71 @@ class StickyOcrAccumulator(
         if (frame.mentions285mm) mentions285mm = true
 
         val rawFrameIds = frame.pills.mapTo(HashSet()) { it.id }
+        val currentWords = if (rawText.isBlank()) {
+            emptySet()
+        } else {
+            extractSceneWords(OcrNormalizer.normalizeText(rawText).lowercase())
+        }
 
-        // Expire dismissed tokens that have been continuously absent for >= 8 seconds
-        val dismissedIter = dismissedAtMs.entries.iterator()
-        while (dismissedIter.hasNext()) {
-            val (id, ts) = dismissedIter.next()
-            if (id in rawFrameIds) {
-                dismissedAtMs[id] = nowMs
-            } else if (nowMs - ts >= DISMISSED_ABSENCE_EXPIRY_MS) {
-                dismissedIter.remove()
+        // Smart Scene-Snapshot + Fast-Absence Un-Dismiss (before filtering frame.pills):
+        // Avoids both infinite dismissal lockup across photo switches AND bounce-back on the same sticker.
+        var dismissedClearedBySceneShift = false
+        if (dismissed.isNotEmpty()) {
+            val dismissedIter = dismissed.entries.iterator()
+            while (dismissedIter.hasNext()) {
+                val (id, entry) = dismissedIter.next()
+
+                // (b) Instant New-Token Scene Change: any token outside the dismissed scene snapshot -> clear ALL!
+                if (rawFrameIds.isNotEmpty() && rawFrameIds.any { it !in entry.sceneTokenIds }) {
+                    dismissedClearedBySceneShift = true
+                    break
+                }
+
+                // (a) Fast Absence Expiry: >= 2 consecutive absent frames (~0.55s) OR >= 2s elapsed while absent
+                if (id !in rawFrameIds) {
+                    entry.absentFrames += 1
+                    if (entry.absentFrames >= DISMISSED_ABSENT_FRAMES ||
+                        (nowMs - entry.lastPresentAtMs) >= DISMISSED_ABSENCE_EXPIRY_MS
+                    ) {
+                        dismissedIter.remove()
+                        continue
+                    }
+                } else {
+                    entry.absentFrames = 0
+                    entry.lastPresentAtMs = nowMs
+                }
+
+                // (c) Same-Tokens Different-Label Text Shift:
+                // Both Jaccard < 0.45 AND overlap coefficient < 0.65 for 2 consecutive text frames
+                // (distinguishes genuine brand/spool switch from zooming/cropping into a subset of the SAME sticker!).
+                if (currentWords.isNotEmpty() && entry.sceneWords.isNotEmpty()) {
+                    val (jaccard, overlap) = computeWordSimilarity(currentWords, entry.sceneWords)
+                    if (jaccard < SCENE_SHIFT_JACCARD_THRESHOLD && overlap < SCENE_SHIFT_OVERLAP_THRESHOLD) {
+                        entry.textShiftStreak += 1
+                        if (entry.textShiftStreak >= SCENE_SHIFT_CONSECUTIVE_FRAMES) {
+                            dismissedClearedBySceneShift = true
+                            break
+                        }
+                    } else {
+                        entry.textShiftStreak = 0
+                    }
+                }
+            }
+            if (dismissedClearedBySceneShift) {
+                dismissed.clear()
+                mentions285mm = frame.mentions285mm
+                preferredWeightG = frame.preferredWeightG
+                hotendTempRangeC = frame.hotendTempRangeC
             }
         }
 
-        val framePills = frame.pills.filter { it.id !in dismissedAtMs }
+        // Snapshot latest pill-bearing label frame so dismissPill() always captures full scene context
+        if (rawFrameIds.isNotEmpty()) {
+            lastNonEmptyRawFrameIds = rawFrameIds
+            lastNonEmptyRawWords = currentWords
+        }
+
+        val framePills = frame.pills.filter { it.id !in dismissed }
         val currentIds = framePills.mapTo(HashSet()) { it.id }
 
         // Always expire stale unlocked pending pills after 4 unseen frames
@@ -892,7 +959,7 @@ class StickyOcrAccumulator(
                     switchIter.remove()
                 }
             }
-            dismissedAtMs.clear()
+            dismissed.clear()
             mentions285mm = frame.mentions285mm
             preferredWeightG = frame.preferredWeightG
             hotendTempRangeC = frame.hotendTempRangeC
@@ -935,7 +1002,17 @@ class StickyOcrAccumulator(
 
     @JvmOverloads
     fun dismissPill(tokenId: String, nowMs: Long = System.currentTimeMillis()): OcrSignals {
-        dismissedAtMs[tokenId] = nowMs
+        val sceneTokens = HashSet<String>(lastNonEmptyRawFrameIds.size + tracked.size + dismissed.size + 1)
+        sceneTokens.addAll(lastNonEmptyRawFrameIds)
+        sceneTokens.addAll(tracked.keys)
+        sceneTokens.addAll(dismissed.keys)
+        sceneTokens.add(tokenId)
+        dismissed[tokenId] = DismissedEntry(
+            tokenId = tokenId,
+            sceneTokenIds = sceneTokens,
+            sceneWords = lastNonEmptyRawWords.toSet(),
+            lastPresentAtMs = nowMs,
+        )
         tracked.remove(tokenId)
         conflictStreaks.remove(tokenId)
         return currentSignals(includePending = false)
@@ -943,8 +1020,10 @@ class StickyOcrAccumulator(
 
     fun reset(): OcrSignals {
         tracked.clear()
-        dismissedAtMs.clear()
+        dismissed.clear()
         conflictStreaks.clear()
+        lastNonEmptyRawFrameIds = emptySet()
+        lastNonEmptyRawWords = emptySet()
         frameCounter = 0
         preferredWeightG = null
         hotendTempRangeC = null
@@ -998,11 +1077,56 @@ class StickyOcrAccumulator(
         return true
     }
 
+    private fun extractSceneWords(normLower: String): Set<String> {
+        if (normLower.isEmpty()) return emptySet()
+        val words = HashSet<String>()
+        val len = normLower.length
+        var i = 0
+        while (i < len) {
+            val ch = normLower[i]
+            when {
+                ch in 'a'..'z' || ch in '0'..'9' -> {
+                    val start = i
+                    i++
+                    while (i < len && (normLower[i] in 'a'..'z' || normLower[i] in '0'..'9')) i++
+                    words += normLower.substring(start, i)
+                }
+                ch.code in 0x4E00..0x9FFF -> {
+                    val start = i
+                    i++
+                    while (i < len && normLower[i].code in 0x4E00..0x9FFF) i++
+                    words += normLower.substring(start, i)
+                }
+                else -> i++
+            }
+        }
+        return words
+    }
+
+    private fun computeWordSimilarity(a: Set<String>, b: Set<String>): Pair<Double, Double> {
+        if (a.isEmpty() && b.isEmpty()) return 1.0 to 1.0
+        if (a.isEmpty() || b.isEmpty()) return 0.0 to 0.0
+        var intersection = 0
+        val smaller = if (a.size <= b.size) a else b
+        val larger = if (a.size <= b.size) b else a
+        for (w in smaller) {
+            if (w in larger) intersection++
+        }
+        val union = a.size + b.size - intersection
+        val jaccard = if (union == 0) 1.0 else intersection.toDouble() / union.toDouble()
+        val overlap = intersection.toDouble() / smaller.size.toDouble()
+        return jaccard to overlap
+    }
+
     companion object {
         private const val PENDING_EXPIRE_FRAMES = 4
         private const val CONFLICT_EVICT_THRESHOLD = 2
         private const val STALE_FINISH_UNSEEN_FRAMES = 10
         private const val STALE_FINISH_UNSEEN_MS = 3_000L
-        private const val DISMISSED_ABSENCE_EXPIRY_MS = 8_000L
+        private const val DISMISSED_ABSENT_FRAMES = 2
+        private const val DISMISSED_ABSENCE_EXPIRY_MS = 2_000L
+        private const val SCENE_SHIFT_JACCARD_THRESHOLD = 0.45
+        private const val SCENE_SHIFT_OVERLAP_THRESHOLD = 0.65
+        private const val SCENE_SHIFT_CONSECUTIVE_FRAMES = 2
     }
 }

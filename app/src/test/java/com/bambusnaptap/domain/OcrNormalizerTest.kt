@@ -543,6 +543,95 @@ class OcrNormalizerTest {
         assertTrue("TPU" in bambuTpu.basePolymers)
     }
 
+    @Test
+    fun stickyOcrAccumulator_smartUnDismissOnSceneChangeAndFastAbsence_withoutSameStickerBounceBack() {
+        val acc = StickyOcrAccumulator(latchThreshold = 2)
+        var t = 1_000L
+
+        // 1) Staying on the EXACT SAME sticker after dismissing PETG keeps it suppressed across 5 repeated frames
+        //    (including zooming/cropping to a subset of the same sticker AND a 1-frame brief camera blur!)
+        val fullR3dBlack = "R3D PETG 黑色 1kg 1.75mm 230-250C 70-90C Net Weight Filament Printer"
+        acc.observeFrame(fullR3dBlack, sampleCatalog, nowMs = t)
+        t += 280L
+        var sig = acc.observeFrame(fullR3dBlack, sampleCatalog, nowMs = t)
+        assertTrue("PETG" in sig.basePolymers)
+        assertTrue("black" in sig.colorKeywords)
+
+        val petgId = sig.pills.first { it.kind == TokenKind.BASE_POLYMER && it.canonical == "PETG" }.id
+        acc.dismissPill(petgId, nowMs = t)
+        repeat(5) {
+            t += 280L
+            sig = acc.observeFrame(fullR3dBlack, sampleCatalog, nowMs = t)
+            assertFalse("Same sticker must keep PETG suppressed (iter $it)", "PETG" in sig.basePolymers)
+            assertTrue("Non-dismissed black pill stays active", "black" in sig.colorKeywords)
+        }
+        // Cropped/zoomed view of the SAME sticker (subset of lines) must ALSO keep PETG suppressed
+        repeat(3) {
+            t += 280L
+            sig = acc.observeFrame("R3D PETG 黑色", sampleCatalog, nowMs = t)
+            assertFalse("Subset crop of same sticker must keep PETG suppressed", "PETG" in sig.basePolymers)
+        }
+        // Single-frame brief blur (~280ms) must NOT un-dismiss on same sticker
+        t += 280L
+        acc.observeFrame("", sampleCatalog, nowMs = t)
+        t += 280L
+        sig = acc.observeFrame(fullR3dBlack, sampleCatalog, nowMs = t)
+        assertFalse("1-frame brief blur must keep PETG suppressed", "PETG" in sig.basePolymers)
+
+        // 2) Brief 2-frame transition / blank frames between photos un-dismisses PETG so next PETG photo latches!
+        t += 280L
+        acc.observeFrame("", sampleCatalog, nowMs = t)
+        t += 280L
+        acc.observeFrame("", sampleCatalog, nowMs = t)
+        t += 280L
+        sig = acc.observeFrame("R3D PETG 黑色 1kg", sampleCatalog, nowMs = t)
+        assertTrue("2 blank frames must un-dismiss PETG immediately", "PETG" in sig.basePolymers)
+
+        // 3) Dismiss BOTH PETG and 黑色 on R3D PETG 黑色 -> switch DIRECTLY (0 blank frames!) to R3D PETG 黄色:
+        //    BOTH PETG and 黄色 MUST latch IMMEDIATELY on Frame 1!
+        acc.reset()
+        t = 10_000L
+        sig = acc.observeFrame("R3D PETG 黑色 1kg", sampleCatalog, nowMs = t)
+        val pId3 = sig.pills.first { it.kind == TokenKind.BASE_POLYMER }.id
+        val cId3 = sig.pills.first { it.kind == TokenKind.COLOR_NAME }.id
+        acc.dismissPill(pId3, nowMs = t)
+        acc.dismissPill(cId3, nowMs = t)
+        assertTrue(acc.currentSignals().pills.isEmpty())
+
+        t += 280L
+        sig = acc.observeFrame("R3D PETG 黄色 1kg", sampleCatalog, nowMs = t)
+        assertTrue("Switching black->yellow must restore PETG on Frame 1", "PETG" in sig.basePolymers)
+        assertTrue("Switching black->yellow must latch yellow on Frame 1", "yellow" in sig.colorKeywords)
+
+        // 4) Dismiss BOTH PETG and 白色 on R3D PETG 白色 -> switch DIRECTLY (0 blank frames, IDENTICAL tokens!)
+        //    to SUNLU Refill PETG White 1.1kg -> BOTH PETG and 白色 MUST restore within 2 frames via word Jaccard!
+        acc.reset()
+        t = 20_000L
+        sig = acc.observeFrame("R3D PETG 经济型 白色 1kg", sampleCatalog, nowMs = t)
+        acc.dismissPill(sig.pills.first { it.kind == TokenKind.BASE_POLYMER }.id, nowMs = t)
+        acc.dismissPill(sig.pills.first { it.kind == TokenKind.COLOR_NAME }.id, nowMs = t)
+
+        t += 280L
+        acc.observeFrame("SUNLU Refill PETG White 1.1kg", sampleCatalog, nowMs = t)
+        t += 280L
+        sig = acc.observeFrame("SUNLU Refill PETG White 1.1kg", sampleCatalog, nowMs = t)
+        assertTrue("Different brand with same tokens must restore PETG by Frame 2", "PETG" in sig.basePolymers)
+        assertTrue("Different brand with same tokens must restore white by Frame 2", "white" in sig.colorKeywords)
+
+        // 5) Dismiss BOTH PETG and 白色 on R3D PETG 白色 -> switch DIRECTLY to ELEGOO PLA+ White 1kg:
+        //    BOTH PLA and 白色 MUST latch IMMEDIATELY on Frame 1!
+        acc.reset()
+        t = 30_000L
+        sig = acc.observeFrame("R3D PETG 白色", sampleCatalog, nowMs = t)
+        acc.dismissPill(sig.pills.first { it.kind == TokenKind.BASE_POLYMER }.id, nowMs = t)
+        acc.dismissPill(sig.pills.first { it.kind == TokenKind.COLOR_NAME }.id, nowMs = t)
+
+        t += 280L
+        sig = acc.observeFrame("ELEGOO PLA+ White 1kg", sampleCatalog, nowMs = t)
+        assertTrue("Switching PETG->PLA must latch PLA on Frame 1", "PLA" in sig.basePolymers)
+        assertTrue("Switching PETG->PLA must restore white on Frame 1", "white" in sig.colorKeywords)
+    }
+
     private fun extractLookbehindBodies(pattern: String): List<String> {
         val result = ArrayList<String>()
         var i = 0

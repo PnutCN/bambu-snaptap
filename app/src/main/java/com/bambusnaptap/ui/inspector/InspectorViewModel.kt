@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.bambusnaptap.AppContainer
+import com.bambusnaptap.R
 import com.bambusnaptap.data.AppSettings
 import com.bambusnaptap.data.FilamentVariant
 import com.bambusnaptap.data.db.SpoolRecordEntity
@@ -15,6 +16,10 @@ import com.bambusnaptap.nfc.TagClassification
 import com.bambusnaptap.nfc.TagProbe
 import com.bambusnaptap.nfc.TagProbeResult
 import com.bambusnaptap.nfc.WipeOutcome
+import com.bambusnaptap.ui.i18n.MatchStrings
+import com.bambusnaptap.ui.i18n.NfcStrings
+import com.bambusnaptap.ui.i18n.UiText
+import com.bambusnaptap.ui.i18n.toBilingualUiText
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -32,8 +37,8 @@ enum class PendingInspectorAction {
 }
 
 data class InspectorBanner(
-    val title: String,
-    val body: String,
+    val title: UiText,
+    val body: UiText,
     val isError: Boolean = false,
     val isSafe: Boolean = false,
 )
@@ -99,8 +104,8 @@ class InspectorViewModel(
                 armedUidHex = uid,
                 reclaimableWipedUid = null,
                 banner = InspectorBanner(
-                    title = "已就绪：擦除 CUID ($uid) 还原为空白卡",
-                    body = "请将标签重新贴近手机。将先在扇区 0 执行无损 Block 0 探测，若为原厂/FUID 将自动回滚且零损保留。",
+                    title = UiText.Res(R.string.inspector_banner_arm_wipe_title, uid),
+                    body = UiText.Res(R.string.inspector_banner_arm_wipe_body),
                 ),
             )
         }
@@ -113,8 +118,8 @@ class InspectorViewModel(
                 pendingAction = PendingInspectorAction.RESTORE_UNLOCKED_878787,
                 armedUidHex = uid,
                 banner = InspectorBanner(
-                    title = "已就绪：恢复扇区 0 权限位至 87 87 87",
-                    body = "请将 UID $uid 重新贴近手机完成一键恢复。",
+                    title = UiText.Res(R.string.inspector_banner_arm_restore_title),
+                    body = UiText.Res(R.string.inspector_banner_arm_restore_body, uid),
                 ),
             )
         }
@@ -139,8 +144,15 @@ class InspectorViewModel(
                     reclaimableWipedUid = null,
                     ledgerMatch = null,
                     banner = InspectorBanner(
-                        title = if (ok) "已回收台账 UID ($uid)" else "台账中无此在用记录",
-                        body = if (ok) "该 UID 已归还可用池，可供新料卷安全分配。" else "无需重复回收。",
+                        title = UiText.Res(
+                            if (ok) R.string.inspector_banner_reclaim_ok_title
+                            else R.string.inspector_banner_reclaim_none_title,
+                            uid,
+                        ),
+                        body = UiText.Res(
+                            if (ok) R.string.inspector_banner_reclaim_ok_body
+                            else R.string.inspector_banner_reclaim_none_body,
+                        ),
                         isSafe = ok,
                     ),
                 )
@@ -149,9 +161,7 @@ class InspectorViewModel(
     }
 
     /**
-     * 1-tap Local Genuine Dump Import (Contracts #69 & #71):
-     * Persists the scanned 768-byte lossless Data48 payload into Room (`user_imported_dumps`)
-     * so official variants missing from the bundled community pool immediately become writable!
+     * 1-tap Local Genuine Dump Import: persists scanned 768-byte lossless Data48 payload into Room.
      */
     fun importCurrentGenuineTag() {
         val state = _uiState.value
@@ -174,7 +184,6 @@ class InspectorViewModel(
                 when (res) {
                     is ImportDumpResult.Imported -> {
                         container.feedbackController.onSpoolComplete(haptics, sound)
-                        val variantLabel = "${variant.material} · ${variant.nameZh.ifBlank { variant.nameEn }}"
                         _uiState.update {
                             it.copy(
                                 isImportingDump = false,
@@ -182,8 +191,11 @@ class InspectorViewModel(
                                 isAlreadyInDumpPool = true,
                                 matchedVariantWritable = true,
                                 banner = InspectorBanner(
-                                    title = "已导入本机固件库 (UID: ${res.uidHex})",
-                                    body = "「$variantLabel」已解锁本地写卡，现在可直接点击下方按钮复刻到空白标签。",
+                                    title = UiText.Res(R.string.inspector_banner_import_ok_title, res.uidHex),
+                                    body = UiText.Res(
+                                        R.string.inspector_banner_import_ok_body,
+                                        variant.toBilingualUiText(),
+                                    ),
                                     isSafe = true,
                                 ),
                             )
@@ -197,12 +209,14 @@ class InspectorViewModel(
                                 isAlreadyInDumpPool = true,
                                 matchedVariantWritable = true,
                                 banner = InspectorBanner(
-                                    title = "该原厂固件已在库中 (${res.uidHex})",
-                                    body = if (res.source == "BUNDLED") {
-                                        "应用内置离线库已收录此 UID，无需重复导入。"
-                                    } else {
-                                        "您此前已导入过该原厂 UID，无需重复导入。"
-                                    },
+                                    title = UiText.Res(R.string.inspector_banner_import_exists_title, res.uidHex),
+                                    body = UiText.Res(
+                                        if (res.source == "BUNDLED") {
+                                            R.string.inspector_banner_import_exists_bundled
+                                        } else {
+                                            R.string.inspector_banner_import_exists_imported
+                                        },
+                                    ),
                                 ),
                             )
                         }
@@ -213,8 +227,8 @@ class InspectorViewModel(
                             it.copy(
                                 isImportingDump = false,
                                 banner = InspectorBanner(
-                                    title = "无法导入此固件",
-                                    body = res.reason,
+                                    title = UiText.Res(R.string.inspector_banner_import_invalid_title),
+                                    body = MatchStrings.importErrorBody(res.errorKind),
                                     isError = true,
                                 ),
                             )
@@ -228,8 +242,8 @@ class InspectorViewModel(
                     it.copy(
                         isImportingDump = false,
                         banner = InspectorBanner(
-                            title = "导入失败",
-                            body = e.message ?: "保存本机固件时发生未知错误。",
+                            title = UiText.Res(R.string.inspector_banner_import_err_title),
+                            body = UiText.Res(R.string.inspector_banner_import_err_body, e.javaClass.simpleName),
                             isError = true,
                         ),
                     )
@@ -253,8 +267,8 @@ class InspectorViewModel(
                     it.copy(
                         isBusy = false,
                         banner = InspectorBanner(
-                            title = "当前手机不支持 MIFARE Classic 1K",
-                            body = "检测到标准 1K 标签 (ATQA ${event.atqaHex} / SAK ${event.sakHex})，但手机 NFC 芯片未授权 Crypto-1。",
+                            title = UiText.Res(R.string.write_notice_unsupported_hw_title),
+                            body = UiText.Res(R.string.write_notice_unsupported_hw_body, event.atqaHex, event.sakHex),
                             isError = true,
                         ),
                     )
@@ -267,8 +281,11 @@ class InspectorViewModel(
                     it.copy(
                         isBusy = false,
                         banner = InspectorBanner(
-                            title = "非 MIFARE Classic 1K 标签",
-                            body = "检测到: ${event.techList.joinToString(", ")} (UID ${event.uidHex})。",
+                            title = UiText.Res(R.string.write_notice_unsupported_tag_title),
+                            body = UiText.Res(
+                                R.string.write_notice_unsupported_tag_body,
+                                "${event.techList.joinToString(", ")} (UID ${event.uidHex})",
+                            ),
                             isError = true,
                         ),
                     )
@@ -291,8 +308,8 @@ class InspectorViewModel(
                     it.copy(
                         isBusy = false,
                         banner = InspectorBanner(
-                            title = "UID 不一致 · 已中止操作",
-                            body = "待操作卡片为 $expectedUid，当前贴卡为 $tappedUid。为防误擦其他卡片已拦截；请贴回原卡片或取消操作。",
+                            title = UiText.Res(R.string.inspector_banner_uid_mismatch_title),
+                            body = UiText.Res(R.string.inspector_banner_uid_mismatch_body, expectedUid, tappedUid),
                             isError = true,
                         ),
                     )
@@ -352,14 +369,14 @@ class InspectorViewModel(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: IOException) {
+        } catch (_: IOException) {
             container.feedbackController.onWarningOrError(haptics, sound)
             _uiState.update {
                 it.copy(
                     isBusy = false,
                     banner = InspectorBanner(
-                        title = "读卡通信中断",
-                        body = "标签移开过早或接触不稳（${e.message ?: "请保持贴合 0.5–1 秒"}），请重新贴近手机 NFC 感应区。",
+                        title = UiText.Res(R.string.inspector_banner_io_err_title),
+                        body = UiText.Res(R.string.inspector_banner_io_err_body),
                         isError = true,
                     ),
                 )
@@ -370,8 +387,8 @@ class InspectorViewModel(
                 it.copy(
                     isBusy = false,
                     banner = InspectorBanner(
-                        title = "读卡异常",
-                        body = e.message ?: "与标签通信时发生未知错误，请重试。",
+                        title = UiText.Res(R.string.inspector_banner_err_title),
+                        body = UiText.Res(R.string.inspector_banner_err_body, e.javaClass.simpleName),
                         isError = true,
                     ),
                 )
@@ -404,8 +421,13 @@ class InspectorViewModel(
                         isAlreadyInDumpPool = false,
                         matchedVariantWritable = false,
                         banner = InspectorBanner(
-                            title = "CUID 已擦除并还原为空白卡！",
-                            body = "旧 UID ${outcome.oldUidHex} (${outcome.previousMode.hexCode}) → 新空白 UID ${outcome.newUidHex} (FF 07 80)。可直接重新写入其他耗材。",
+                            title = UiText.Res(R.string.inspector_banner_wipe_ok_title),
+                            body = UiText.Res(
+                                R.string.inspector_banner_wipe_ok_body,
+                                outcome.oldUidHex,
+                                outcome.previousMode.hexCode,
+                                outcome.newUidHex,
+                            ),
                             isSafe = true,
                         ),
                     )
@@ -413,14 +435,20 @@ class InspectorViewModel(
             }
             is WipeOutcome.ReadOnlyBlock0AbortedSafely -> {
                 container.feedbackController.onWarningOrError(haptics, sound)
+                val bodyRes = if (outcome.rollbackSucceeded) {
+                    R.string.inspector_banner_readonly_body
+                } else {
+                    R.string.write_notice_readonly_rollback_incomplete_body
+                }
                 _uiState.update {
                     it.copy(
                         isBusy = false,
                         pendingAction = PendingInspectorAction.INSPECT_ONLY,
                         armedUidHex = null,
                         banner = InspectorBanner(
-                            title = "检测到只读 Block 0 · 已无损自动回滚",
-                            body = "该标签为拓竹原厂标签或已锁 FUID，已自动恢复原权限位 ${outcome.restoredAcl.hexCode}，未修改任何数据。",
+                            title = UiText.Res(R.string.inspector_banner_readonly_title),
+                            body = UiText.Res(bodyRes, outcome.restoredAcl.hexCode),
+                            isError = !outcome.rollbackSucceeded,
                         ),
                     )
                 }
@@ -433,8 +461,8 @@ class InspectorViewModel(
                         pendingAction = PendingInspectorAction.INSPECT_ONLY,
                         armedUidHex = null,
                         banner = InspectorBanner(
-                            title = "已恢复扇区 0 权限位 (${outcome.restoredAcl.hexCode})",
-                            body = "标签 ${outcome.uidHex} 已恢复原厂保护状态，可重新贴卡查验。",
+                            title = UiText.Res(R.string.inspector_banner_restored_title, outcome.restoredAcl.hexCode),
+                            body = UiText.Res(R.string.inspector_banner_restored_body, outcome.uidHex),
                             isSafe = true,
                         ),
                     )
@@ -448,8 +476,14 @@ class InspectorViewModel(
                         pendingAction = PendingInspectorAction.INSPECT_ONLY,
                         armedUidHex = null,
                         banner = InspectorBanner(
-                            title = "操作失败 (${outcome.code.name})",
-                            body = outcome.message,
+                            title = NfcStrings.errorTitle(outcome.code),
+                            body = NfcStrings.errorBody(
+                                code = outcome.code,
+                                detail = outcome.detail,
+                                sector = outcome.sector,
+                                blockInSector = outcome.blockInSector,
+                                expectedMode = outcome.expectedMode,
+                            ),
                             isError = true,
                         ),
                     )

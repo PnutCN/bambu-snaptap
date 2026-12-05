@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.bambusnaptap.AppContainer
+import com.bambusnaptap.R
 import com.bambusnaptap.data.AppSettings
 import com.bambusnaptap.data.CuidAccessMode
 import com.bambusnaptap.data.FilamentVariant
@@ -14,7 +15,6 @@ import com.bambusnaptap.domain.VariantCapacity
 import com.bambusnaptap.effectiveNfcAccessMode
 import com.bambusnaptap.nfc.AccessBitMode
 import com.bambusnaptap.nfc.CuidBlock0SelfTestResult
-import com.bambusnaptap.nfc.NfcErrorCode
 import com.bambusnaptap.nfc.NfcTagEvent
 import com.bambusnaptap.nfc.TagProbeResult
 import com.bambusnaptap.nfc.TagTargetType
@@ -22,9 +22,11 @@ import com.bambusnaptap.nfc.WriteOutcome
 import com.bambusnaptap.nfc.WritePhase
 import com.bambusnaptap.nfc.WriteProgress
 import com.bambusnaptap.nfc.WriteSession
-import com.bambusnaptap.toNfcAccessMode
 import com.bambusnaptap.toNfcTagType
 import com.bambusnaptap.toWritePayload
+import com.bambusnaptap.ui.i18n.NfcStrings
+import com.bambusnaptap.ui.i18n.UiText
+import com.bambusnaptap.ui.i18n.toBilingualUiText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,14 +52,14 @@ data class WrittenTagRecord(
 enum class TapNoticeTone { INFO, WARN, DANGER, SAFE }
 
 data class TapNotice(
-    val title: String,
-    val body: String,
+    val title: UiText,
+    val body: UiText,
     val tone: TapNoticeTone,
 )
 
 data class OverwritePromptInfo(
     val probe: TagProbeResult,
-    val matchedVariantName: String?,
+    val matchedVariantName: UiText?,
 )
 
 enum class TapWriteStage {
@@ -95,7 +97,7 @@ data class TapWriteUiState(
     val overwritePrompt: OverwritePromptInfo? = null,
     val armedOverwriteUid: String? = null,
     val armedOverwriteSecondsLeft: Int = 0,
-    val tearBannerMessage: String? = null,
+    val tearBannerMessage: UiText? = null,
 ) {
     val isOpen: Boolean get() = stage != TapWriteStage.CLOSED
     val isWriteLocked: Boolean get() = stage == TapWriteStage.WRITING
@@ -194,8 +196,8 @@ class TapWriteViewModel(
                     forceReuse = false,
                     initialNotice = if (autoDowngradedToSingle) {
                         TapNotice(
-                            title = "已自动切换为单标 (1片)",
-                            body = "该色卡当前仅余 1 个空闲 UID，无法分配双标独立 UID；您仍可在上方手动切换或前往台账回收旧卷。",
+                            title = UiText.Res(R.string.write_notice_auto_single_title),
+                            body = UiText.Res(R.string.write_notice_auto_single_body),
                             tone = TapNoticeTone.INFO,
                         )
                     } else {
@@ -207,8 +209,7 @@ class TapWriteViewModel(
     }
 
     /**
-     * Opens the Tap Sheet specifically to write Side 2/2 for an existing active 1-tag spool
-     * (from Ledger "补写第 2 片 (同原厂配对)").
+     * Opens the Tap Sheet specifically to write Side 2/2 for an existing active 1-tag spool.
      */
     fun openForSecondTagTopUp(spoolId: String, variant: FilamentVariant) {
         _uiState.update { cur ->
@@ -237,8 +238,8 @@ class TapWriteViewModel(
                             isSecondTagTopUpMode = true,
                             capacity = capacity,
                             notice = TapNotice(
-                                title = "暂无可用 UID 补写第 2 片",
-                                body = "请先在台账回收已用完的同色料卷。",
+                                title = UiText.Res(R.string.write_notice_topup_exhausted_title),
+                                body = UiText.Res(R.string.write_notice_topup_exhausted_body),
                                 tone = TapNoticeTone.WARN,
                             ),
                         )
@@ -260,8 +261,8 @@ class TapWriteViewModel(
                         currentTagIndex = 0,
                         capacity = capacity,
                         notice = TapNotice(
-                            title = "补写背面标签 (2/2)",
-                            body = "已优先匹配同原厂 tray_uid 配对，贴近空白标签即可写入。",
+                            title = UiText.Res(R.string.write_notice_topup_ready_title),
+                            body = UiText.Res(R.string.write_notice_topup_ready_body),
                             tone = TapNoticeTone.INFO,
                         ),
                     )
@@ -272,8 +273,9 @@ class TapWriteViewModel(
 
     fun selectTagCount(count: Int) {
         val snapshot = _uiState.value
-        val variant = snapshot.variant ?: return
-        if (!snapshot.canSwitchConfigBeforeFirstWrite || count == snapshot.requestedTagCount) return
+        if (snapshot.variant == null || !snapshot.canSwitchConfigBeforeFirstWrite || count == snapshot.requestedTagCount) {
+            return
+        }
         _uiState.update { it.copy(requestedTagCount = count, stage = TapWriteStage.PLANNING, notice = null) }
         viewModelScope.launch(Dispatchers.IO) {
             stateMutex.withLock {
@@ -402,8 +404,8 @@ class TapWriteViewModel(
                 armedOverwriteUid = uid,
                 armedOverwriteSecondsLeft = totalSeconds,
                 notice = TapNotice(
-                    title = "已授权覆盖 UID: $uid（剩余 ${totalSeconds} 秒）",
-                    body = "请重新贴回该 CUID 标签；将先在扇区 0 执行无损 Block 0 探测，若为原厂/FUID 将自动回滚并零损中止。",
+                    title = UiText.Res(R.string.write_notice_overwrite_armed_title, uid, totalSeconds),
+                    body = UiText.Res(R.string.write_notice_overwrite_armed_body),
                     tone = TapNoticeTone.WARN,
                 ),
             )
@@ -418,8 +420,8 @@ class TapWriteViewModel(
                     else cur.copy(
                         armedOverwriteSecondsLeft = sec,
                         notice = TapNotice(
-                            title = "已授权覆盖 UID: $uid（剩余 ${sec} 秒）",
-                            body = "请重新贴回该 CUID 标签；将先在扇区 0 执行无损 Block 0 探测，若为原厂/FUID 将自动回滚并零损中止。",
+                            title = UiText.Res(R.string.write_notice_overwrite_armed_title, uid, sec),
+                            body = UiText.Res(R.string.write_notice_overwrite_armed_body),
                             tone = TapNoticeTone.WARN,
                         ),
                     )
@@ -435,8 +437,8 @@ class TapWriteViewModel(
                         armedOverwriteUid = null,
                         armedOverwriteSecondsLeft = 0,
                         notice = TapNotice(
-                            title = "覆盖授权已超时过期",
-                            body = "为防止误擦，10 秒授权已自动失效；请换空白卡，或重贴旧 CUID 再次确认。",
+                            title = UiText.Res(R.string.write_notice_overwrite_expired_title),
+                            body = UiText.Res(R.string.write_notice_overwrite_expired_body),
                             tone = TapNoticeTone.INFO,
                         ),
                     )
@@ -454,8 +456,8 @@ class TapWriteViewModel(
                 armedOverwriteUid = null,
                 armedOverwriteSecondsLeft = 0,
                 notice = TapNotice(
-                    title = "已取消覆盖",
-                    body = "请换一片空白标签贴近手机 NFC 感应区。",
+                    title = UiText.Res(R.string.write_notice_overwrite_canceled_title),
+                    body = UiText.Res(R.string.write_notice_overwrite_canceled_body),
                     tone = TapNoticeTone.INFO,
                 ),
             )
@@ -470,8 +472,8 @@ class TapWriteViewModel(
                 tearBannerMessage = null,
                 progress = null,
                 notice = TapNotice(
-                    title = "已切换为新标签重试",
-                    body = "请贴上一片新的空白标签继续写入当前序号。",
+                    title = UiText.Res(R.string.write_notice_switch_new_tag_title),
+                    body = UiText.Res(R.string.write_notice_switch_new_tag_body),
                     tone = TapNoticeTone.INFO,
                 ),
             )
@@ -496,8 +498,8 @@ class TapWriteViewModel(
                         armedOverwriteUid = null,
                         armedOverwriteSecondsLeft = 0,
                         notice = TapNotice(
-                            title = "已按单标完成并释放第 2 片预占 UID",
-                            body = "后续可在台账中随时为此卷补写第 2 片标签。",
+                            title = UiText.Res(R.string.write_notice_finished_early_title),
+                            body = UiText.Res(R.string.write_notice_finished_early_body),
                             tone = TapNoticeTone.SAFE,
                         ),
                     )
@@ -506,16 +508,13 @@ class TapWriteViewModel(
         }
     }
 
-    /**
-     * 1-tap "再写一卷同色（续打专用 · 分配 UID #3/#4）"
-     */
     fun writeAnotherSameColorSpool() {
         val variant = _uiState.value.variant ?: return
         openForVariant(variant)
     }
 
     fun dismiss() {
-        // Bug #4 Fix: Never close sheet mid-RF write (could corrupt card or orphan write state)
+        // Bug #4 Fix: Never close sheet mid-RF write
         if (_uiState.value.isWriteLocked) return
         viewModelScope.launch(Dispatchers.IO) {
             stateMutex.withLock {
@@ -532,8 +531,6 @@ class TapWriteViewModel(
 
     /**
      * Called directly on `nfcController.nfcDispatcher` (single-thread I/O) when a tag touches the phone.
-     * Bug #2 Fix: All I/O and engine calls wrapped in `try/catch` (rethrowing CancellationException)
-     * so the sheet can NEVER freeze permanently in `TapWriteStage.WRITING`.
      */
     suspend fun onTagEvent(event: NfcTagEvent) {
         stateMutex.withLock {
@@ -550,8 +547,8 @@ class TapWriteViewModel(
                     _uiState.update {
                         it.copy(
                             notice = TapNotice(
-                                title = "当前手机硬件不支持 MIFARE Classic 1K",
-                                body = "检测到标准 1K 标签 (ATQA ${event.atqaHex} / SAK ${event.sakHex})，但手机 NFC 芯片缺少 Crypto-1 授权，无法写卡。",
+                                title = UiText.Res(R.string.write_notice_unsupported_hw_title),
+                                body = UiText.Res(R.string.write_notice_unsupported_hw_body, event.atqaHex, event.sakHex),
                                 tone = TapNoticeTone.DANGER,
                             ),
                         )
@@ -563,8 +560,11 @@ class TapWriteViewModel(
                     _uiState.update {
                         it.copy(
                             notice = TapNotice(
-                                title = "非 MIFARE Classic 1K 标签",
-                                body = "检测到标签技术: ${event.techList.joinToString(", ")}。拓竹 AMS 仅支持 13.56MHz MIFARE Classic 1K FUID/CUID 标签。",
+                                title = UiText.Res(R.string.write_notice_unsupported_tag_title),
+                                body = UiText.Res(
+                                    R.string.write_notice_unsupported_tag_body,
+                                    event.techList.joinToString(", "),
+                                ),
                                 tone = TapNoticeTone.WARN,
                             ),
                         )
@@ -589,8 +589,8 @@ class TapWriteViewModel(
                 _uiState.update {
                     it.copy(
                         notice = TapNotice(
-                            title = "请先勾选确认 07 87 8F 永久锁定",
-                            body = "该模式会永久锁死 CUID 标签，勾选下方确认按钮后再贴卡。",
+                            title = UiText.Res(R.string.write_notice_fulllock_required_title),
+                            body = UiText.Res(R.string.write_notice_fulllock_required_body),
                             tone = TapNoticeTone.WARN,
                         ),
                     )
@@ -612,9 +612,7 @@ class TapWriteViewModel(
                 clearArmedOverwriteToken()
             }
 
-            // Bug #14 Fix: Accurate Accidental Double-Tap Debounce (1/2 -> 2/2):
-            // Only display "这是刚写完的第 1 片" when the physical scanned UID matches Tag 1;
-            // otherwise apply a brief 450ms RF settle guard with accurate copy.
+            // Bug #14 Fix: Accurate Accidental Double-Tap Debounce (1/2 -> 2/2)
             val prevUid1 = justWrittenTag1Uid
             if (state.currentTagIndex == 1 && prevUid1 != null && activeRecoverySession == null) {
                 val isSamePhysicalTag1 = scannedUid == prevUid1 && !allowOverwrite
@@ -622,8 +620,8 @@ class TapWriteViewModel(
                     _uiState.update {
                         it.copy(
                             notice = TapNotice(
-                                title = "这是刚写完的第 1 片 (UID: $prevUid1)",
-                                body = "请先移开第 1 片标签，再贴上第 2 片空白标签。",
+                                title = UiText.Res(R.string.write_notice_same_tag1_title, prevUid1),
+                                body = UiText.Res(R.string.write_notice_same_tag1_body),
                                 tone = TapNoticeTone.INFO,
                             ),
                         )
@@ -635,8 +633,8 @@ class TapWriteViewModel(
                     _uiState.update {
                         it.copy(
                             notice = TapNotice(
-                                title = "贴卡间隔过短",
-                                body = "请稍候片刻再贴上第 2 片空白标签。",
+                                title = UiText.Res(R.string.write_notice_too_fast_title),
+                                body = UiText.Res(R.string.write_notice_too_fast_body),
                                 tone = TapNoticeTone.INFO,
                             ),
                         )
@@ -662,8 +660,11 @@ class TapWriteViewModel(
                         _uiState.update {
                             it.copy(
                                 notice = TapNotice(
-                                    title = "读取 RFID 固件数据失败",
-                                    body = err.message ?: "请检查内置数据或重新导入原厂固件。",
+                                    title = UiText.Res(R.string.write_notice_dump_read_error_title),
+                                    body = UiText.Res(
+                                        R.string.write_notice_dump_read_error_body,
+                                        err.javaClass.simpleName,
+                                    ),
                                     tone = TapNoticeTone.DANGER,
                                 ),
                             )
@@ -689,7 +690,7 @@ class TapWriteViewModel(
                     armedOverwriteUid = null,
                     armedOverwriteSecondsLeft = 0,
                     notice = null,
-                    progress = WriteProgress(WritePhase.PRECHECK, 0, 16, "1/4 扇区预检中，请保持贴合…"),
+                    progress = WriteProgress(WritePhase.PRECHECK, 0, 16, ""),
                 )
             }
 
@@ -719,8 +720,8 @@ class TapWriteViewModel(
                         stage = if (activeRecoverySession != null) TapWriteStage.TEAR_RECOVERY else TapWriteStage.READY_TO_TAP,
                         progress = null,
                         notice = TapNotice(
-                            title = "写卡通信异常中断",
-                            body = e.message ?: "标签移开过早或发生 NFC I/O 错误，请保持贴稳后重试。",
+                            title = UiText.Res(R.string.write_notice_io_error_title),
+                            body = UiText.Res(R.string.write_notice_io_error_body, e.javaClass.simpleName),
                             tone = TapNoticeTone.DANGER,
                         ),
                     )
@@ -758,7 +759,15 @@ class TapWriteViewModel(
                     justWrittenTag1Uid = outcome.uidHex.uppercase()
                     tag1WrittenAtMs = System.currentTimeMillis()
                     container.feedbackController.onTag1Success(haptics, sound)
-                    val selfTestNote = formatSelfTestInline(outcome.selfTest)
+                    val selfTestPrefix = formatSelfTestInline(outcome.selfTest)
+                    val tag1Body = if (selfTestPrefix != null) {
+                        UiText.Joined(
+                            parts = listOf(selfTestPrefix, UiText.Res(R.string.write_notice_tag1_ok_body)),
+                            separator = " ",
+                        )
+                    } else {
+                        UiText.Res(R.string.write_notice_tag1_ok_body)
+                    }
                     _uiState.update {
                         it.copy(
                             stage = TapWriteStage.READY_TO_TAP,
@@ -767,8 +776,8 @@ class TapWriteViewModel(
                             progress = null,
                             tearBannerMessage = null,
                             notice = TapNotice(
-                                title = "第 1 片写入并校验成功！(UID: ${outcome.uidHex})",
-                                body = "${selfTestNote}请移开第 1 片，直接贴上第 2 片空白标签。",
+                                title = UiText.Res(R.string.write_notice_tag1_ok_title, outcome.uidHex),
+                                body = tag1Body,
                                 tone = if (outcome.selfTest == CuidBlock0SelfTestResult.FAILED_LEAKY_CUID_WARNING) {
                                     TapNoticeTone.DANGER
                                 } else {
@@ -801,7 +810,7 @@ class TapWriteViewModel(
                     it.copy(
                         stage = TapWriteStage.PENDING_RE_TAP_FINISH,
                         progress = null,
-                        tearBannerMessage = "UID (${outcome.uidHex}) 已写入，请重新轻贴同一片标签完成 16 扇区锁定（自动跳过 Block 0）。",
+                        tearBannerMessage = UiText.Res(R.string.write_retap_body_fmt, outcome.uidHex),
                         notice = null,
                     )
                 }
@@ -810,21 +819,11 @@ class TapWriteViewModel(
             is WriteOutcome.TearInterrupted -> {
                 activeRecoverySession = outcome.updatedSession
                 container.feedbackController.onWarningOrError(haptics, sound)
-                val msg = when (outcome.phase) {
-                    WritePhase.WRITING_DATA_BLOCKS ->
-                        "数据写入中断 (已完成 ${outcome.completedUnits}/${outcome.totalUnits} 块 · UID 尚未写入)，请重新贴回同一标签自动续写。"
-                    WritePhase.LOCKING_TRAILERS ->
-                        "扇区锁定中断 (已锁 ${outcome.completedUnits}/${outcome.totalUnits} 扇区)，请勿丢弃！重新贴回同一标签自动补全剩余扇区（已自动跳过 Block 0）。"
-                    WritePhase.VERIFYING_AND_SELF_TEST ->
-                        "回读校验阶段信号中断（数据与扇区锁均已写入），请勿丢弃！重新贴回同一标签即可完成校验（不会重复写 Block 0）。"
-                    else ->
-                        "写入中断（${outcome.reason}），请勿丢弃！重新贴回同一标签自动续写。"
-                }
                 _uiState.update {
                     it.copy(
                         stage = TapWriteStage.TEAR_RECOVERY,
                         progress = null,
-                        tearBannerMessage = msg,
+                        tearBannerMessage = NfcStrings.tearMessage(outcome),
                         notice = null,
                     )
                 }
@@ -833,8 +832,8 @@ class TapWriteViewModel(
             is WriteOutcome.RequiresOverwriteConfirmation -> {
                 container.feedbackController.onWarningOrError(haptics, sound)
                 val matched = container.catalogRepository.findByUid(outcome.probe.uidHex)?.first
-                val label = matched?.let { "${it.material} · ${it.nameZh.ifBlank { it.nameEn }}" }
-                    ?: outcome.probe.decodedInfo?.let { "${it.detailedType} (${it.variantId})" }
+                val label: UiText? = matched?.toBilingualUiText()
+                    ?: outcome.probe.decodedInfo?.let { UiText.Plain("${it.detailedType} (${it.variantId})") }
                 _uiState.update {
                     it.copy(
                         stage = TapWriteStage.OVERWRITE_PROMPT,
@@ -846,15 +845,20 @@ class TapWriteViewModel(
 
             is WriteOutcome.ReadOnlyBlock0AbortedSafely -> {
                 container.feedbackController.onWarningOrError(haptics, sound)
+                val bodyRes = if (outcome.rollbackSucceeded) {
+                    R.string.write_notice_readonly_rollback_body
+                } else {
+                    R.string.write_notice_readonly_rollback_incomplete_body
+                }
                 _uiState.update {
                     it.copy(
                         stage = TapWriteStage.READY_TO_TAP,
                         progress = null,
                         overwritePrompt = null,
                         notice = TapNotice(
-                            title = "只读 Block 0 · 已无损自动回滚",
-                            body = "检测到硬件只读 Block 0（原厂标签或已锁 FUID），已自动恢复权限位 ${outcome.restoredAcl.hexCode} 且未改动任何数据。请更换空白卡或可复写 CUID。",
-                            tone = TapNoticeTone.INFO,
+                            title = UiText.Res(R.string.write_notice_readonly_rollback_title),
+                            body = UiText.Res(bodyRes, outcome.restoredAcl.hexCode),
+                            tone = if (outcome.rollbackSucceeded) TapNoticeTone.INFO else TapNoticeTone.WARN,
                         ),
                     )
                 }
@@ -862,21 +866,19 @@ class TapWriteViewModel(
 
             is WriteOutcome.Error -> {
                 container.feedbackController.onWarningOrError(haptics, sound)
-                val title = when (outcome.code) {
-                    NfcErrorCode.PERMANENTLY_LOCKED_07878F -> "标签已逻辑全锁 (07 87 8F)"
-                    NfcErrorCode.FOREIGN_OR_LOCKED_TAG -> "非空白/未知密钥标签"
-                    NfcErrorCode.GENUINE_READONLY_BLOCK0 -> "无法写入 Block 0（只读卡片）"
-                    NfcErrorCode.VERIFY_MISMATCH -> "回读校验不一致"
-                    NfcErrorCode.RF_IO_ERROR -> "NFC 通信中断"
-                    else -> "写入失败 (${outcome.code.name})"
-                }
                 _uiState.update {
                     it.copy(
                         stage = if (activeRecoverySession != null) TapWriteStage.TEAR_RECOVERY else TapWriteStage.READY_TO_TAP,
                         progress = null,
                         notice = TapNotice(
-                            title = title,
-                            body = outcome.message,
+                            title = NfcStrings.errorTitle(outcome.code),
+                            body = NfcStrings.errorBody(
+                                code = outcome.code,
+                                detail = outcome.detail,
+                                sector = outcome.sector,
+                                blockInSector = outcome.blockInSector,
+                                expectedMode = outcome.expectedMode,
+                            ),
                             tone = TapNoticeTone.DANGER,
                         ),
                     )
@@ -908,8 +910,8 @@ class TapWriteViewModel(
                 activeSpoolCompleted = false
                 val resolvedNotice = when {
                     forceReuse -> TapNotice(
-                        title = "注意：当前为强制复用旧卷 UID",
-                        body = "请切勿将此料卷与同 UID 旧卷同时装入 AMS！",
+                        title = UiText.Res(R.string.write_notice_force_reuse_title),
+                        body = UiText.Res(R.string.write_notice_force_reuse_body),
                         tone = TapNoticeTone.WARN,
                     )
                     else -> initialNotice
@@ -986,11 +988,11 @@ class TapWriteViewModel(
         super.onCleared()
     }
 
-    private fun formatSelfTestInline(result: CuidBlock0SelfTestResult): String = when (result) {
-        CuidBlock0SelfTestResult.PASSED_AMS_SAFE -> "✅ 通过 AMS 防改写自检 · "
-        CuidBlock0SelfTestResult.FAILED_LEAKY_CUID_WARNING -> "⚠️ 警告：漏写 CUID 批次（Block 0 未锁，装入 AMS 极可能被写坏）！ "
-        CuidBlock0SelfTestResult.INCONCLUSIVE_RF_ERROR -> "⚠️ 自检通信波动，建议用读卡器复核 · "
-        CuidBlock0SelfTestResult.NOT_APPLICABLE -> ""
+    private fun formatSelfTestInline(result: CuidBlock0SelfTestResult): UiText? = when (result) {
+        CuidBlock0SelfTestResult.PASSED_AMS_SAFE -> UiText.Res(R.string.write_selftest_inline_passed)
+        CuidBlock0SelfTestResult.FAILED_LEAKY_CUID_WARNING -> UiText.Res(R.string.write_selftest_inline_leaky)
+        CuidBlock0SelfTestResult.INCONCLUSIVE_RF_ERROR -> UiText.Res(R.string.write_selftest_inline_inconclusive)
+        CuidBlock0SelfTestResult.NOT_APPLICABLE -> null
     }
 
     companion object {

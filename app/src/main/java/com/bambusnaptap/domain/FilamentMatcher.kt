@@ -21,6 +21,31 @@ enum class MatchMode {
     OCR_ONLY,
 }
 
+enum class MatchReasonKind {
+    EXACT_CODE,
+    OCR_ONLY_MAT_COLOR,
+    OCR_ONLY_MAT,
+    OCR_ONLY_GENERIC,
+    STICKER_PRIORITY_MAT_COLOR,
+    STICKER_PRIORITY_MAT,
+    STICKER_PRIORITY_COLOR,
+    COLOR_ONLY_DUAL,
+    COLOR_ONLY,
+    FUSION_DUAL_MAT,
+    FUSION_DUAL,
+    FUSION_MAT_COLOR,
+    FUSION_MAT,
+    FUSION_COLOR,
+    FUSION_GENERIC,
+    FALLBACK,
+}
+
+enum class StickerSurfaceReasonKind {
+    WHITE_PAPER_CONFLICT,
+    CARDBOARD_CONFLICT,
+    CROSSHAIR_ON_TEXT,
+}
+
 data class SnapQuery(
     val primaryLab: LabColor? = null,
     val secondaryLab: LabColor? = null,
@@ -40,6 +65,7 @@ data class MatchCandidate(
     val deltaE: Double?,
     val mode: MatchMode,
     val reasonBadge: String,
+    val reasonKind: MatchReasonKind = MatchReasonKind.FALLBACK,
 )
 
 data class MatchResult(
@@ -48,6 +74,7 @@ data class MatchResult(
     val suggestOcrOnlyForCardboard: Boolean,
     val stickerSurfaceAutoDeprioritized: Boolean = false,
     val stickerSurfaceReason: String? = null,
+    val stickerSurfaceReasonKind: StickerSurfaceReasonKind? = null,
 )
 
 /**
@@ -144,6 +171,7 @@ class FilamentMatcher {
         val hasTranslucentOcr = ocr.mentionsTranslucentOrClear
         var stickerAutoDeprioritized = false
         var stickerReason: String? = null
+        var stickerReasonKind: StickerSurfaceReasonKind? = null
 
         if (mode == MatchMode.FULL_FUSION && primaryLab != null && query.secondaryLab == null) {
             val isWhitePaperConflict = hasStrongOcrColor &&
@@ -158,14 +186,17 @@ class FilamentMatcher {
                 isWhitePaperConflict -> {
                     stickerAutoDeprioritized = true
                     stickerReason = "白色标签纸与文字颜色冲突，已按标签文字优先匹配"
+                    stickerReasonKind = StickerSurfaceReasonKind.WHITE_PAPER_CONFLICT
                 }
                 isCardboardConflict -> {
                     stickerAutoDeprioritized = true
                     stickerReason = "纸盒/牛皮纸标签干扰，已按标签文字优先匹配"
+                    stickerReasonKind = StickerSurfaceReasonKind.CARDBOARD_CONFLICT
                 }
                 isTextOverlapOnLabel -> {
                     stickerAutoDeprioritized = true
                     stickerReason = "准星位于标签文字区，已按标签文字优先匹配"
+                    stickerReasonKind = StickerSurfaceReasonKind.CROSSHAIR_ON_TEXT
                 }
             }
         }
@@ -269,21 +300,23 @@ class FilamentMatcher {
 
         val dualSample = primaryLab != null && query.secondaryLab != null
         val candidates = selected.map { r ->
+            val reasonKind = classifyReasonKind(
+                mode = mode,
+                exactCodeHit = r.exactCodeHit,
+                sMat = r.sMat,
+                sCname = r.sCname,
+                hasDeltaE = r.deltaE != null,
+                dualSample = dualSample,
+                stickerAutoDeprioritized = stickerAutoDeprioritized,
+            )
             MatchCandidate(
                 variant = r.variant,
                 score = r.score,
                 scorePercent = (r.score * 100.0).roundToInt().coerceIn(1, 100),
                 deltaE = r.deltaE,
                 mode = mode,
-                reasonBadge = buildReasonBadge(
-                    mode = mode,
-                    exactCodeHit = r.exactCodeHit,
-                    sMat = r.sMat,
-                    sCname = r.sCname,
-                    deltaE = r.deltaE,
-                    dualSample = dualSample,
-                    stickerAutoDeprioritized = stickerAutoDeprioritized,
-                ),
+                reasonBadge = formatReasonBadgeZh(reasonKind, r.deltaE),
+                reasonKind = reasonKind,
             )
         }
 
@@ -300,6 +333,7 @@ class FilamentMatcher {
             suggestOcrOnlyForCardboard = suggestCardboard,
             stickerSurfaceAutoDeprioritized = stickerAutoDeprioritized,
             stickerSurfaceReason = stickerReason,
+            stickerSurfaceReasonKind = stickerReasonKind,
         )
     }
 
@@ -636,34 +670,52 @@ class FilamentMatcher {
         }
     }
 
-    private fun buildReasonBadge(
+    private fun classifyReasonKind(
         mode: MatchMode,
         exactCodeHit: Boolean,
         sMat: Double,
         sCname: Double,
-        deltaE: Double?,
+        hasDeltaE: Boolean,
         dualSample: Boolean,
         stickerAutoDeprioritized: Boolean,
-    ): String {
+    ): MatchReasonKind = when {
+        exactCodeHit -> MatchReasonKind.EXACT_CODE
+        mode == MatchMode.OCR_ONLY && sMat >= 0.8 && sCname >= 0.6 -> MatchReasonKind.OCR_ONLY_MAT_COLOR
+        mode == MatchMode.OCR_ONLY && sMat >= 0.8 -> MatchReasonKind.OCR_ONLY_MAT
+        mode == MatchMode.OCR_ONLY -> MatchReasonKind.OCR_ONLY_GENERIC
+        stickerAutoDeprioritized && sMat >= 0.8 && sCname >= 0.8 -> MatchReasonKind.STICKER_PRIORITY_MAT_COLOR
+        stickerAutoDeprioritized && sMat >= 0.8 -> MatchReasonKind.STICKER_PRIORITY_MAT
+        stickerAutoDeprioritized && sCname >= 0.8 -> MatchReasonKind.STICKER_PRIORITY_COLOR
+        mode == MatchMode.COLOR_ONLY && dualSample && hasDeltaE -> MatchReasonKind.COLOR_ONLY_DUAL
+        mode == MatchMode.COLOR_ONLY && hasDeltaE -> MatchReasonKind.COLOR_ONLY
+        dualSample && sMat >= 0.8 && hasDeltaE -> MatchReasonKind.FUSION_DUAL_MAT
+        dualSample && hasDeltaE -> MatchReasonKind.FUSION_DUAL
+        sMat >= 0.8 && sCname >= 0.8 && hasDeltaE -> MatchReasonKind.FUSION_MAT_COLOR
+        sMat >= 0.8 && hasDeltaE -> MatchReasonKind.FUSION_MAT
+        sCname >= 0.6 && hasDeltaE -> MatchReasonKind.FUSION_COLOR
+        hasDeltaE -> MatchReasonKind.FUSION_GENERIC
+        else -> MatchReasonKind.FALLBACK
+    }
+
+    private fun formatReasonBadgeZh(reasonKind: MatchReasonKind, deltaE: Double?): String {
         val deStr = deltaE?.let { String.format(java.util.Locale.US, "ΔE %.1f", it) }
-        return when {
-            exactCodeHit && deStr != null -> "编码命中 · $deStr"
-            exactCodeHit -> "官方编码命中"
-            mode == MatchMode.OCR_ONLY && sMat >= 0.8 && sCname >= 0.6 -> "仅文字 · 材质+色名"
-            mode == MatchMode.OCR_ONLY && sMat >= 0.8 -> "仅文字 · 材质命中"
-            mode == MatchMode.OCR_ONLY -> "仅文字匹配"
-            stickerAutoDeprioritized && sMat >= 0.8 && sCname >= 0.8 -> "标签优先 · 材质+色名"
-            stickerAutoDeprioritized && sMat >= 0.8 -> "标签优先 · 材质命中"
-            stickerAutoDeprioritized && sCname >= 0.8 -> "标签优先 · 色名命中"
-            mode == MatchMode.COLOR_ONLY && dualSample && deStr != null -> "双色匹配 · $deStr"
-            mode == MatchMode.COLOR_ONLY && deStr != null -> "纯色差 · $deStr"
-            dualSample && sMat >= 0.8 && deStr != null -> "材质+双色 · $deStr"
-            dualSample && deStr != null -> "双色匹配 · $deStr"
-            sMat >= 0.8 && sCname >= 0.8 && deStr != null -> "材质+色名 · $deStr"
-            sMat >= 0.8 && deStr != null -> "材质命中 · $deStr"
-            sCname >= 0.6 && deStr != null -> "色名命中 · $deStr"
-            deStr != null -> "融合匹配 · $deStr"
-            else -> "匹配推荐"
+        return when (reasonKind) {
+            MatchReasonKind.EXACT_CODE -> if (deStr != null) "编码命中 · $deStr" else "官方编码命中"
+            MatchReasonKind.OCR_ONLY_MAT_COLOR -> "仅文字 · 材质+色名"
+            MatchReasonKind.OCR_ONLY_MAT -> "仅文字 · 材质命中"
+            MatchReasonKind.OCR_ONLY_GENERIC -> "仅文字匹配"
+            MatchReasonKind.STICKER_PRIORITY_MAT_COLOR -> "标签优先 · 材质+色名"
+            MatchReasonKind.STICKER_PRIORITY_MAT -> "标签优先 · 材质命中"
+            MatchReasonKind.STICKER_PRIORITY_COLOR -> "标签优先 · 色名命中"
+            MatchReasonKind.COLOR_ONLY_DUAL -> if (deStr != null) "双色匹配 · $deStr" else "双色匹配"
+            MatchReasonKind.COLOR_ONLY -> if (deStr != null) "纯色差 · $deStr" else "纯色差"
+            MatchReasonKind.FUSION_DUAL_MAT -> if (deStr != null) "材质+双色 · $deStr" else "材质+双色"
+            MatchReasonKind.FUSION_DUAL -> if (deStr != null) "双色匹配 · $deStr" else "双色匹配"
+            MatchReasonKind.FUSION_MAT_COLOR -> if (deStr != null) "材质+色名 · $deStr" else "材质+色名"
+            MatchReasonKind.FUSION_MAT -> if (deStr != null) "材质命中 · $deStr" else "材质命中"
+            MatchReasonKind.FUSION_COLOR -> if (deStr != null) "色名命中 · $deStr" else "色名命中"
+            MatchReasonKind.FUSION_GENERIC -> if (deStr != null) "融合匹配 · $deStr" else "融合匹配"
+            MatchReasonKind.FALLBACK -> "匹配推荐"
         }
     }
 

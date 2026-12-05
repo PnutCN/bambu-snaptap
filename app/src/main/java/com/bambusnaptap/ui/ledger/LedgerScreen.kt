@@ -32,10 +32,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bambusnaptap.R
 import com.bambusnaptap.data.FilamentVariant
 import com.bambusnaptap.data.db.AllocationState
 import com.bambusnaptap.data.db.SpoolStatus
@@ -49,19 +51,20 @@ import com.bambusnaptap.ui.components.HarmonySecondaryButton
 import com.bambusnaptap.ui.components.SegmentedPillToggle
 import com.bambusnaptap.ui.components.StatusPill
 import com.bambusnaptap.ui.components.SwatchPreview
+import com.bambusnaptap.ui.i18n.asString
+import com.bambusnaptap.ui.i18n.bilingualTitle
+import com.bambusnaptap.ui.i18n.currentAppLocale
+import com.bambusnaptap.ui.i18n.isChineseLocale
 import com.bambusnaptap.ui.theme.HarmonyTheme
 import com.bambusnaptap.ui.theme.tabular
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 /**
- * HarmonyOS NEXT Spool & UID Ledger:
- * - `16dp` outer margins, 3-column tabular KPI card (removes duplicate page title — Bug #20)
- * - `40dp` `SegmentedPillToggle`, `44dp` capsule search bar + `imePadding()` (Bug #10)
- * - Shared screen-level `SimpleDateFormat` (Bug #21), distinct empty-search state (Bug #20)
- * - `FlowRow` UID chips, concise `"标记用完"` + `"再写一卷"` `44dp` capsules (Bug #8)
- * - `rememberSaveable` `32dp` HarmonyOS `AlertDialog`s surviving configuration changes (Bug #21)
+ * HarmonyOS NEXT Spool & UID Ledger (100% localized EN/ZH):
+ * - `16dp` outer margins, 3-column tabular KPI card, locale-aware date formatter
+ * - Concise non-wrapping `Mark Empty` / `Write Again` (`标记用完` / `再写一卷`) capsules
+ * - `rememberSaveable` `32dp` HarmonyOS `AlertDialog`s
  */
 @Composable
 fun LedgerScreen(
@@ -72,13 +75,16 @@ fun LedgerScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = HarmonyTheme.colors
+    val isZh = isChineseLocale()
+    val appLocale = currentAppLocale()
 
     var pendingReclaimSpoolId by rememberSaveable { mutableStateOf<String?>(null) }
     var editingNoteSpoolId by rememberSaveable { mutableStateOf<String?>(null) }
     var noteDraft by rememberSaveable { mutableStateOf("") }
 
-    // Bug #21 Fix: Single shared formatter instead of one per LazyColumn card
-    val dateFormatter = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
+    // Locale-aware single shared date formatter (`MM-dd HH:mm` in ZH, `MMM d, HH:mm` in EN)
+    val datePattern = if (isZh) "MM-dd HH:mm" else "MMM d, HH:mm"
+    val dateFormatter = remember(appLocale, datePattern) { SimpleDateFormat(datePattern, appLocale) }
 
     val pendingReclaimItem = remember(state.items, pendingReclaimSpoolId) {
         pendingReclaimSpoolId?.let { id -> state.items.firstOrNull { it.record.spool.spoolId == id } }
@@ -96,7 +102,7 @@ fun LedgerScreen(
     ) {
         Spacer(Modifier.height(2.dp))
 
-        // HarmonyOS 3-Column Tabular KPI Summary Card (no duplicate page header!)
+        // HarmonyOS 3-Column Tabular KPI Summary Card
         HarmonyCard(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -105,19 +111,19 @@ fun LedgerScreen(
             ) {
                 LedgerMetricColumn(
                     value = state.activeSpoolCount.toString(),
-                    label = "在用料卷",
+                    label = stringResource(R.string.ledger_metric_active_spools),
                     highlight = true,
                     modifier = Modifier.weight(1f),
                 )
                 LedgerMetricColumn(
                     value = state.activeUidCount.toString(),
-                    label = "占用 UID",
+                    label = stringResource(R.string.ledger_metric_active_uids),
                     highlight = false,
                     modifier = Modifier.weight(1f),
                 )
                 LedgerMetricColumn(
                     value = state.emptySpoolCount.toString(),
-                    label = "已回收空卷",
+                    label = stringResource(R.string.ledger_metric_reclaimed_spools),
                     highlight = false,
                     modifier = Modifier.weight(1f),
                 )
@@ -136,14 +142,18 @@ fun LedgerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = err,
+                        text = err.asString(),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.warningText,
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(8.dp))
                     TextButton(onClick = viewModel::retryLoadCatalog) {
-                        Text("重试", color = colors.warningText, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = stringResource(R.string.common_retry),
+                            color = colors.warningText,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
             }
@@ -152,8 +162,8 @@ fun LedgerScreen(
         // Active / Empty Segmented Toggle
         SegmentedPillToggle(
             options = listOf(
-                LedgerFilter.ACTIVE to "在用料卷 (${state.activeSpoolCount})",
-                LedgerFilter.EMPTY to "已回收 (${state.emptySpoolCount})",
+                LedgerFilter.ACTIVE to stringResource(R.string.ledger_filter_active, state.activeSpoolCount),
+                LedgerFilter.EMPTY to stringResource(R.string.ledger_filter_empty, state.emptySpoolCount),
             ),
             selected = state.filter,
             onSelect = viewModel::setFilter,
@@ -163,7 +173,7 @@ fun LedgerScreen(
         HarmonyCapsuleSearchBar(
             query = state.searchQuery,
             onQueryChange = viewModel::setSearchQuery,
-            placeholder = "搜色名 / UID / 备注（如 eSUN、槽位2）",
+            placeholder = stringResource(R.string.ledger_search_placeholder),
         )
 
         if (state.items.isEmpty()) {
@@ -179,11 +189,11 @@ fun LedgerScreen(
                 ) {
                     val emptyText = when {
                         state.searchQuery.isNotBlank() ->
-                            "未找到与「${state.searchQuery.trim()}」匹配的料卷记录"
+                            stringResource(R.string.ledger_empty_search, state.searchQuery.trim())
                         state.filter == LedgerFilter.ACTIVE ->
-                            "暂无在用料卷记录，去「一拍」或「色卡」写第一卷标签吧"
+                            stringResource(R.string.ledger_empty_active)
                         else ->
-                            "暂无已回收的空料卷记录"
+                            stringResource(R.string.ledger_empty_reclaimed)
                     }
                     Text(
                         text = emptyText,
@@ -192,7 +202,7 @@ fun LedgerScreen(
                     )
                     if (state.searchQuery.isNotBlank()) {
                         HarmonySecondaryButton(
-                            text = "清空搜索词",
+                            text = stringResource(R.string.ledger_clear_search),
                             onClick = { viewModel.setSearchQuery("") },
                             tinted = true,
                         )
@@ -211,6 +221,7 @@ fun LedgerScreen(
                 ) { item ->
                     SpoolLedgerCard(
                         item = item,
+                        isZh = isZh,
                         formatTime = { ts -> dateFormatter.format(Date(ts)) },
                         onMarkEmpty = { pendingReclaimSpoolId = item.record.spool.spoolId },
                         onEditNote = {
@@ -231,31 +242,31 @@ fun LedgerScreen(
     pendingReclaimItem?.let { target ->
         val mode = target.record.spool.accessMode
         val isLockedSticker = mode == "878787" || mode == "07878F"
-        // APP-P1-1 Fix: Count distinct active (WRITTEN/RESERVED) UIDs rather than raw DB rows
         val activeDistinctUidCount = target.record.allocations
             .filter { it.state == AllocationState.WRITTEN || it.state == AllocationState.RESERVED }
             .map { it.uidHex.uppercase() }
             .distinct()
             .size
+        val baseBody = stringResource(R.string.ledger_reclaim_dialog_body, activeDistinctUidCount)
+        val lockWarn = if (isLockedSticker) {
+            stringResource(R.string.ledger_reclaim_dialog_locked_warn, mode)
+        } else {
+            ""
+        }
         AlertDialog(
             onDismissRequest = { pendingReclaimSpoolId = null },
             shape = RoundedCornerShape(32.dp),
             containerColor = colors.card,
             title = {
                 Text(
-                    text = "标记已用完并回收 UID？",
+                    text = stringResource(R.string.ledger_reclaim_dialog_title),
                     style = MaterialTheme.typography.headlineSmall,
                     color = colors.textPrimary,
                 )
             },
             text = {
                 Text(
-                    text = buildString {
-                        append("回收后，该料卷占用的 $activeDistinctUidCount 个 UID 将归还可用池供新卷使用。")
-                        if (isLockedSticker) {
-                            append("\n\n⚠️ 提醒（$mode 锁卡）：若旧标签仍贴在废弃料盘上，请撕除或切勿再将该料盘装入 AMS，以免与新料卷发生 UID 冲突！")
-                        }
-                    },
+                    text = baseBody + lockWarn,
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textSecondary,
                 )
@@ -267,12 +278,16 @@ fun LedgerScreen(
                         pendingReclaimSpoolId = null
                     },
                 ) {
-                    Text("确认回收", color = colors.brand, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = stringResource(R.string.ledger_reclaim_dialog_confirm),
+                        color = colors.brand,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             },
             dismissButton = {
                 TextButton(onClick = { pendingReclaimSpoolId = null }) {
-                    Text("取消", color = colors.textSecondary)
+                    Text(stringResource(R.string.common_cancel), color = colors.textSecondary)
                 }
             },
         )
@@ -286,7 +301,7 @@ fun LedgerScreen(
             containerColor = colors.card,
             title = {
                 Text(
-                    text = "编辑料卷备注",
+                    text = stringResource(R.string.ledger_note_dialog_title),
                     style = MaterialTheme.typography.headlineSmall,
                     color = colors.textPrimary,
                 )
@@ -295,7 +310,7 @@ fun LedgerScreen(
                 OutlinedTextField(
                     value = noteDraft,
                     onValueChange = { noteDraft = it },
-                    placeholder = { Text("例如：eSUN 哑光黑 / AMS 槽位 2") },
+                    placeholder = { Text(stringResource(R.string.ledger_note_dialog_placeholder)) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth(),
@@ -308,12 +323,16 @@ fun LedgerScreen(
                         editingNoteSpoolId = null
                     },
                 ) {
-                    Text("保存", color = colors.brand, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = stringResource(R.string.common_save),
+                        color = colors.brand,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             },
             dismissButton = {
                 TextButton(onClick = { editingNoteSpoolId = null }) {
-                    Text("取消", color = colors.textSecondary)
+                    Text(stringResource(R.string.common_cancel), color = colors.textSecondary)
                 }
             },
         )
@@ -353,6 +372,7 @@ private fun LedgerMetricColumn(
 @Composable
 private fun SpoolLedgerCard(
     item: LedgerSpoolItem,
+    isZh: Boolean,
     formatTime: (Long) -> String,
     onMarkEmpty: () -> Unit,
     onEditNote: () -> Unit,
@@ -379,15 +399,18 @@ private fun SpoolLedgerCard(
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = variant?.let { "${it.material} · ${it.nameZh.ifBlank { it.nameEn }}" }
-                            ?: spool.variantId,
+                        text = variant?.bilingualTitle(isZh) ?: spool.variantId,
                         style = MaterialTheme.typography.titleMedium,
                         color = colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${formatTime(spool.createdAt)} · 模式 ${spool.accessMode}",
+                        text = stringResource(
+                            R.string.ledger_card_meta,
+                            formatTime(spool.createdAt),
+                            spool.accessMode,
+                        ),
                         style = MaterialTheme.typography.bodySmall.tabular(),
                         color = colors.textSecondary,
                         maxLines = 1,
@@ -396,14 +419,14 @@ private fun SpoolLedgerCard(
                 }
                 HarmonyCircularIconButton(
                     icon = Icons.Default.Edit,
-                    contentDescription = "编辑备注",
+                    contentDescription = stringResource(R.string.cd_edit_note),
                     onClick = onEditNote,
                 )
             }
 
             if (!spool.note.isNullOrBlank()) {
                 Text(
-                    text = "备注：${spool.note}",
+                    text = stringResource(R.string.ledger_card_note, spool.note),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.brand,
                     fontWeight = FontWeight.Medium,
@@ -426,27 +449,32 @@ private fun SpoolLedgerCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 displayedAllocs.forEach { alloc ->
+                    val pillText = if (alloc.isMirroredSameUid) {
+                        stringResource(R.string.ledger_uid_pill_mirror, alloc.side, alloc.uidHex)
+                    } else {
+                        stringResource(R.string.ledger_uid_pill, alloc.side, alloc.uidHex)
+                    }
                     StatusPill(
-                        text = "面${alloc.side}: ${alloc.uidHex}${if (alloc.isMirroredSameUid) "(镜像)" else ""}",
+                        text = pillText,
                         tone = if (spool.status == SpoolStatus.ACTIVE) BadgeTone.INFO else BadgeTone.NEUTRAL,
                     )
                 }
             }
 
-            // Actions for ACTIVE spools (concise 4-char labels guaranteed non-wrapping on 360dp!)
+            // Actions for ACTIVE spools (concise non-wrapping labels on 360–392dp!)
             if (spool.status == SpoolStatus.ACTIVE) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     HarmonyOutlineButton(
-                        text = "标记用完",
+                        text = stringResource(R.string.ledger_btn_mark_empty),
                         onClick = onMarkEmpty,
                         modifier = Modifier.weight(1f),
                     )
                     if (variant != null) {
                         HarmonySecondaryButton(
-                            text = "再写一卷",
+                            text = stringResource(R.string.ledger_btn_write_again),
                             onClick = onWriteAnother,
                             tinted = true,
                             modifier = Modifier.weight(1f),
@@ -456,11 +484,10 @@ private fun SpoolLedgerCard(
 
                 if (item.canAddSecondTag) {
                     HarmonyPrimaryButton(
-                        text = if (item.hasFactorySiblingForSecondTag) {
-                            "补写第 2 片标签（同原厂配对）"
-                        } else {
-                            "补写第 2 片标签（独立新 UID）"
-                        },
+                        text = stringResource(
+                            if (item.hasFactorySiblingForSecondTag) R.string.ledger_btn_topup_pair
+                            else R.string.ledger_btn_topup_new,
+                        ),
                         onClick = onTopUpSecond,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -468,7 +495,7 @@ private fun SpoolLedgerCard(
             } else {
                 spool.emptiedAt?.let { emptied ->
                     Text(
-                        text = "已于 ${formatTime(emptied)} 回收 UID",
+                        text = stringResource(R.string.ledger_reclaimed_at, formatTime(emptied)),
                         style = MaterialTheme.typography.labelSmall.tabular(monospace = true),
                         color = colors.textTertiary,
                     )

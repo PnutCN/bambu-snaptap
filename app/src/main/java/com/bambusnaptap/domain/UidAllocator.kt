@@ -84,6 +84,16 @@ sealed class AllocationPlan {
     ) : AllocationPlan()
 }
 
+enum class ImportDumpErrorKind {
+    STORAGE_NOT_INITIALIZED,
+    INVALID_LENGTH,
+    INVALID_BCC,
+    INVALID_SAK,
+    INVALID_ATQA,
+    BLANK_CORE_BLOCK,
+    BLANK_RSA_SIGNATURE,
+}
+
 sealed class ImportDumpResult {
     data class Imported(
         val uidHex: String,
@@ -97,7 +107,10 @@ sealed class ImportDumpResult {
         val source: String, // "BUNDLED" or "IMPORTED"
     ) : ImportDumpResult()
 
-    data class Invalid(val reason: String) : ImportDumpResult()
+    data class Invalid(
+        val reason: String,
+        val errorKind: ImportDumpErrorKind = ImportDumpErrorKind.INVALID_LENGTH,
+    ) : ImportDumpResult()
 }
 
 /**
@@ -138,10 +151,16 @@ class UidAllocator(
         nowMs: Long = System.currentTimeMillis(),
     ): ImportDumpResult {
         val importDao = importedDumpDao
-            ?: return ImportDumpResult.Invalid("本地导入存储未初始化")
+            ?: return ImportDumpResult.Invalid(
+                reason = "本地导入存储未初始化",
+                errorKind = ImportDumpErrorKind.STORAGE_NOT_INITIALIZED,
+            )
         val integrityError = DumpStore.validateRawData48Integrity(rawData48)
         if (integrityError != null) {
-            return ImportDumpResult.Invalid(integrityError)
+            return ImportDumpResult.Invalid(
+                reason = integrityError,
+                errorKind = classifyImportIntegrityError(rawData48),
+            )
         }
         val dump = Data48Dump(dumpIndex = DumpStore.IMPORTED_DUMP_INDEX, rawBytes768 = rawData48.copyOf())
         val uidHex = dump.uidHex
@@ -660,6 +679,28 @@ class UidAllocator(
         weightG == preferredWeightG -> 0
         weightG >= 500 -> 1
         else -> 2
+    }
+
+    private fun classifyImportIntegrityError(rawBytes: ByteArray): ImportDumpErrorKind {
+        if (rawBytes.size != DumpStore.RECORD_STRIDE) return ImportDumpErrorKind.INVALID_LENGTH
+        val expectedBcc = (rawBytes[0].toInt() xor
+            rawBytes[1].toInt() xor
+            rawBytes[2].toInt() xor
+            rawBytes[3].toInt()).toByte()
+        if (expectedBcc != rawBytes[4]) return ImportDumpErrorKind.INVALID_BCC
+        val sak = rawBytes[5].toInt() and 0xFF
+        if (sak != 0x08 && sak != 0x88) return ImportDumpErrorKind.INVALID_SAK
+        val atqa0 = rawBytes[6].toInt() and 0xFF
+        val atqa1 = rawBytes[7].toInt() and 0xFF
+        if (atqa0 != 0x04 || atqa1 != 0x00) return ImportDumpErrorKind.INVALID_ATQA
+        val requiredSlots = intArrayOf(1, 2, 4, 5, 7)
+        for (slot in requiredSlots) {
+            val start = slot * 16
+            if ((0 until 16).all { rawBytes[start + it] == 0.toByte() }) {
+                return ImportDumpErrorKind.BLANK_CORE_BLOCK
+            }
+        }
+        return ImportDumpErrorKind.BLANK_RSA_SIGNATURE
     }
 
     companion object {

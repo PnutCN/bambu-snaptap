@@ -1,4 +1,481 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- App & Navigation -->
     <string name="app_name">Bambu SnapTap</string>
+    <string name="tab_snap">Snap</string>
+    <string name="tab_catalog">Catalog</string>
+    <string name="tab_inspector">Inspect</string>
+    <string name="tab_ledger">Ledger</string>
+
+    <string name="title_snap">Snap Match</string>
+    <string name="title_catalog">Offline Catalog</string>
+    <string name="title_inspector">Tag Inspector</string>
+    <string name="title_ledger">Spool Ledger</string>
+    <string name="title_settings">Settings</string>
+
+    <!-- Common Actions & Accessibility -->
+    <string name="cd_back">Back</string>
+    <string name="cd_settings">Settings</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_clear">Clear</string>
+    <string name="cd_dismiss_pill">Remove tag</string>
+    <string name="cd_edit_note">Edit note</string>
+    <string name="common_save">Save</string>
+    <string name="common_cancel">Cancel</string>
+    <string name="common_close">Close</string>
+    <string name="common_retry">Retry</string>
+    <string name="common_done">Done</string>
+
+    <!-- Global NFC Hardware Banners -->
+    <string name="nfc_banner_disabled">NFC is off · Tap to enable in system settings</string>
+    <string name="nfc_banner_open_action">Enable →</string>
+    <string name="nfc_banner_unsupported_mifare">This phone lacks MIFARE Classic 1K hardware support (browse &amp; snap only)</string>
+    <string name="nfc_banner_no_hardware">No NFC hardware detected (browse &amp; snap only)</string>
+
+    <!-- Capacity Badges & Dual-Tag Diagram -->
+    <string name="capacity_official_no_dump">Official · No Dump</string>
+    <string name="capacity_dual_spools">%d Dual Spools</string>
+    <string name="capacity_one_dual_spool">1 Dual Spool Left</string>
+    <string name="capacity_single_spools">%d Single Left</string>
+    <string name="capacity_empty_reclaim">0 Left · Reclaim</string>
+    <string name="badge_sample_weight">%dg Sample</string>
+    <string name="dual_tag_placement_tip">Tip: Attach the 2 tags on opposite inner sides of the spool core so AMS reads it in any orientation.</string>
+
+    <!-- Swatch Preview Micro-Badges -->
+    <string name="swatch_tag_dual">Dual</string>
+    <string name="swatch_tag_multi">Multi</string>
+    <string name="swatch_tag_gradient">Grad</string>
+    <string name="swatch_tag_clear">Clear</string>
+    <string name="swatch_tag_matte">Matte</string>
+    <string name="swatch_tag_silk">Silk</string>
+    <string name="swatch_tag_metal">Metal</string>
+    <string name="swatch_tag_sparkle">Spark</string>
+    <string name="swatch_tag_galaxy">Glxy</string>
+    <string name="swatch_tag_marble">Mrbl</string>
+    <string name="swatch_tag_wood">Wood</string>
+    <string name="swatch_tag_glow">Glow</string>
+    <string name="swatch_tag_translucent">Trans</string>
+    <string name="swatch_tag_cf">CF</string>
+    <string name="swatch_tag_gf">GF</string>
+    <string name="swatch_tag_aero">Aero</string>
+    <string name="swatch_tag_tough">Tough</string>
+    <string name="swatch_tag_support">Supp</string>
+    <string name="swatch_tag_flexible">Flex</string>
+
+    <!-- Category Overrides -->
+    <string name="category_support_material">Support</string>
+
+    <!-- Snap Camera & Crosshair -->
+    <string name="snap_hud_aim_hint">Point at label · aim at filament if no color text</string>
+    <string name="snap_catalog_load_error_pill">Catalog load failed: %s (Tap to retry)</string>
+    <string name="snap_catalog_load_error_msg">Failed to load offline catalog: %s</string>
+    <string name="snap_retry_generic">Tap to retry</string>
+    <string name="snap_cardboard_suggest">Cardboard detected · Tap for Text-Only</string>
+    <string name="snap_torch_on">Torch On</string>
+    <string name="snap_torch_off">Torch</string>
+    <string name="snap_second_color_captured">2nd Color ×</string>
+    <string name="snap_second_color_add">+ 2nd Color</string>
+    <string name="snap_text_only_on">Text Only ✓</string>
+    <string name="snap_text_only_off">Text Only</string>
+    <string name="snap_top1_official_no_dump">Official (No dump) · Tap for close match</string>
+    <string name="snap_quick_write">Write</string>
+    <string name="snap_quick_view">View</string>
+    <string name="snap_reset">Reset</string>
+    <string name="snap_shutter">Snap</string>
+    <string name="snap_browse_catalog">Browse</string>
+    <string name="snap_perm_title">Enable Camera for Snap &amp; Tap</string>
+    <string name="snap_perm_body_permanent">Camera permission was permanently denied. Open App Settings to allow camera access, or browse the offline catalog directly.</string>
+    <string name="snap_perm_body_normal">Offline OCR + crosshair color sampling matches official Bambu filaments locally. No photos ever leave your device.</string>
+    <string name="snap_perm_open_settings">Open App Settings</string>
+    <string name="snap_perm_grant">Grant Camera Permission</string>
+    <string name="snap_perm_skip_catalog">Skip Camera · Browse Catalog</string>
+
+    <string name="crosshair_text_only">Text-Only Mode</string>
+    <string name="crosshair_sticker_priority">Label text prioritized</string>
+    <string name="crosshair_overexposed">Overexposed · Pull back</string>
+    <string name="crosshair_glare">Strong glare · Tilt slightly</string>
+    <string name="crosshair_locked">Locked %s</string>
+    <string name="crosshair_sampling">Sampling %s</string>
+
+    <!-- Match Reason Badges -->
+    <string name="match_reason_exact_code">Exact Code Match</string>
+    <string name="match_reason_ocr_only_mat_color">Text Only · Mat + Color</string>
+    <string name="match_reason_ocr_only_mat">Text Only · Material</string>
+    <string name="match_reason_ocr_only_generic">Text Only Match</string>
+    <string name="match_reason_sticker_mat_color">Label Priority · Mat + Color</string>
+    <string name="match_reason_sticker_mat">Label Priority · Material</string>
+    <string name="match_reason_sticker_color">Label Priority · Color</string>
+    <string name="match_reason_color_only_dual">Dual Color ΔE %.1f</string>
+    <string name="match_reason_color_only">Color ΔE %.1f</string>
+    <string name="match_reason_fusion_dual_mat">Mat + Dual Color ΔE %.1f</string>
+    <string name="match_reason_fusion_dual">Dual Color ΔE %.1f</string>
+    <string name="match_reason_fusion_mat_color">OCR Mat + Color ΔE %.1f</string>
+    <string name="match_reason_fusion_mat">OCR Mat + Color ΔE %.1f</string>
+    <string name="match_reason_fusion_color">OCR Color + ΔE %.1f</string>
+    <string name="match_reason_fusion_generic">Text + Color ΔE %.1f</string>
+    <string name="match_reason_fallback">Catalog Popular</string>
+
+    <!-- Candidate Confirmation Sheet -->
+    <string name="candidate_sheet_title">Confirm Bambu Filament</string>
+    <string name="candidate_subtitle_sticker">Sticker detected · Label text prioritized</string>
+    <string name="candidate_subtitle_fusion">OCR text + CIELAB color fusion</string>
+    <string name="candidate_subtitle_color_only">Color ΔE2000 only (tap material chips to filter)</string>
+    <string name="candidate_subtitle_ocr_only">Text-only mode (color sampling ignored)</string>
+    <string name="candidate_pill_sticker_priority">Label text prioritized</string>
+    <string name="candidate_all_materials">All Materials</string>
+    <string name="candidate_empty_for_material">No matching swatch under \"%s\"</string>
+    <string name="candidate_empty_general">No candidates found. Resnap or search the catalog.</string>
+    <string name="candidate_reset_material_filter">Reset Material Filter</string>
+    <string name="candidate_search_all_footer">Not listed? Search all %d swatches</string>
+    <string name="candidate_action_write">Write</string>
+    <string name="candidate_official_no_dump_hint">No bundled RFID dump for this official color yet. Scan an original spool in Inspect to import locally.</string>
+    <string name="candidate_use_closest_writable">Write Closest Match · %s</string>
+
+    <!-- Catalog Screen -->
+    <string name="catalog_search_placeholder">Search color, material, code (e.g. Jade, Matte, PETG)</string>
+    <string name="catalog_filter_all">All Official (%d)</string>
+    <string name="catalog_filter_writable">Writable (%d)</string>
+    <string name="catalog_all_materials">All</string>
+    <string name="catalog_all_subtypes">All Subtypes</string>
+    <string name="catalog_load_failed">Load failed</string>
+    <string name="catalog_retry_load">Retry Loading Catalog</string>
+    <string name="catalog_empty_search">No matching filament found. Try a shorter query or clear filters.</string>
+    <string name="catalog_clear_filters">Clear Filters</string>
+    <string name="catalog_dump_count">%d dumps</string>
+    <string name="catalog_hotend_and_dumps">%1$d–%2$d°C · %3$d dumps</string>
+    <string name="catalog_imported_dumps_badge">+%d local</string>
+    <string name="catalog_action_write">Write</string>
+    <string name="catalog_official_no_dump_hint">No community RFID dump yet. Scan an original spool in Inspect to import it locally.</string>
+    <string name="catalog_use_closest_writable">Write Closest Match · %s</string>
+
+    <!-- Tap-to-Write Sheet & ViewModel -->
+    <string name="mode_short_fuid_878787">FUID · 87 87 87 (Rec.)</string>
+    <string name="mode_short_cuid_8f0787">CUID · 8F 07 87 (Reusable)</string>
+    <string name="mode_short_cuid_07878f">CUID · 07 87 8F (Full Lock)</string>
+    <string name="mode_short_cuid_878787">CUID · 87 87 87 (Original)</string>
+
+    <string name="write_quick_mode_title">Quick Tag Mode</string>
+    <string name="write_quick_mode_collapse">Hide</string>
+    <string name="write_quick_mode_switch">Switch</string>
+    <string name="write_mode_fuid_title">FUID · 87 87 87 (Recommended)</string>
+    <string name="write_mode_fuid_sub">Hardware-locked UID + original Bambu ACL, best AMS reliability</string>
+    <string name="write_mode_cuid_8f_title">CUID · 8F 07 87 (Experimental Reusable)</string>
+    <string name="write_mode_cuid_8f_sub">Test 1 tag in AMS first; supports erasing and rewriting</string>
+    <string name="write_mode_cuid_07_title">CUID · 07 87 8F (Full Lock · Permanent)</string>
+    <string name="write_mode_cuid_07_sub">Permanently locks compliant CUID chips; cannot be erased</string>
+    <string name="write_mode_cuid_87_title">CUID · 87 87 87 (Original ACL · Test)</string>
+    <string name="write_mode_cuid_87_sub">Keeps Key B auth intact; verify with post-write self-test</string>
+
+    <string name="write_tag_count_dual">Dual (2 · Rec.)</string>
+    <string name="write_tag_count_single">Single (1)</string>
+    <string name="write_badge_factory_pair">Factory Dual-UID Pair</string>
+    <string name="write_sample_suffix"> · %dg Sample</string>
+
+    <string name="write_step_done">✓ %1$d/%2$d Written</string>
+    <string name="write_step_front">%1$d/%2$d Front Tag</string>
+    <string name="write_step_back">%1$d/%2$d Back Tag</string>
+    <string name="write_uid_prefix">UID %s</string>
+
+    <string name="write_step_label_dual">Tag %d/2</string>
+    <string name="write_step_label_topup">Back Tag (2/2)</string>
+    <string name="write_step_label_single">Single Tag (1/1)</string>
+    <string name="write_wait_arm_overwrite">Re-tap CUID (%1$s) to erase · %2$ds</string>
+    <string name="write_wait_tap_tag">Hold %s against NFC antenna</string>
+    <string name="write_wait_target_uid">Target UID: %s · Hold steady 0.8–1.5s</string>
+    <string name="write_wait_cuid_hint">CUID experimental: automatic non-destructive Block-0 lock check after write</string>
+    <string name="write_finish_early_after_tag1">Finish with 1 tag &amp; release Tag 2 UID</string>
+
+    <string name="write_writing_title">Writing · Do not move tag!</string>
+    <string name="write_writing_phase_fmt">Step %1$s · %2$s</string>
+    <string name="write_phase_precheck">Checking tag sectors, hold steady…</string>
+    <string name="write_phase_wiping">Erasing reusable CUID (%1$d/%2$d)…</string>
+    <string name="write_phase_data_blocks">Writing data blocks (%1$d/%2$d)…</string>
+    <string name="write_phase_block0">Writing Block 0 (UID: %s)…</string>
+    <string name="write_phase_block0_generic">Writing Block 0 (UID)…</string>
+    <string name="write_phase_locking">Locking sector trailers (%1$d/%2$d)…</string>
+    <string name="write_phase_verifying">Verifying readback &amp; Block-0 lock…</string>
+    <string name="write_phase_completed">Write &amp; verification complete!</string>
+    <string name="write_phase_communicating">Communicating with tag…</string>
+
+    <string name="write_retap_title">UID Written · Re-tap Same Tag to Lock</string>
+    <string name="write_retap_default_body">Hold the same tag against NFC again. Block 0 will be skipped automatically while all 16 sectors are locked.</string>
+    <string name="write_retap_body_fmt">UID (%s) written. Re-tap the same tag to lock all 16 sectors (Block 0 auto-skipped).</string>
+    <string name="write_tear_title">Write Interrupted · Do Not Discard Tag!</string>
+    <string name="write_tear_default_body">Hold the same tag against NFC again to resume remaining sectors automatically.</string>
+    <string name="write_tear_data_blocks">Interrupted during data write (%1$d/%2$d blocks · UID not written yet). Re-tap the same tag to resume.</string>
+    <string name="write_tear_block0">Interrupted during Block 0 (UID) write. Do not discard — re-tap the same tag to verify and finish.</string>
+    <string name="write_tear_locking">Interrupted during sector locking (%1$d/%2$d sectors). Do not discard — re-tap the same tag to finish (Block 0 skipped).</string>
+    <string name="write_tear_verifying">Interrupted during readback verification (data &amp; locks already written). Re-tap the same tag to verify without rewriting Block 0.</string>
+    <string name="write_tear_generic">Write interrupted. Do not discard — re-tap the same tag to resume automatically.</string>
+    <string name="write_abandon_new_tag">Abandon Tag &amp; Use New Blank Tag</string>
+    <string name="write_abandon_dialog_title">Tag Lock Incomplete — Close Anyway?</string>
+    <string name="write_abandon_dialog_body">This tag already has partial sector data or a written UID. Closing now loses tear-recovery state; re-tapping the same tag to finish is strongly recommended.</string>
+    <string name="write_abandon_dialog_confirm">Abandon &amp; Close</string>
+    <string name="write_abandon_dialog_keep">Keep Resuming</string>
+
+    <string name="write_overwrite_title">Used Tag Detected</string>
+    <string name="write_overwrite_perm_suffix"> · ACL %s</string>
+    <string name="write_overwrite_body">A non-destructive Block-0 probe runs on Sector 0 first. Genuine Bambu or locked FUID tags auto-rollback with zero data loss.</string>
+    <string name="write_overwrite_use_blank">Use Blank</string>
+    <string name="write_overwrite_confirm_arm">Overwrite (10s)</string>
+
+    <string name="write_fulllock_title">Irreversible Mode: CUID Full Lock (07 87 8F)</string>
+    <string name="write_fulllock_body">Writing 07 87 8F permanently locks all sectors and access bits on compliant CUID chips — it cannot be erased. Verify the color and test 8F 07 87 in AMS first.</string>
+    <string name="write_fulllock_checkbox">I verified the filament and understand 07 87 8F cannot be erased</string>
+    <string name="write_fulllock_unlock">Unlock NFC · Ready to Write</string>
+
+    <string name="write_scarce_upstream_one">Only 1 Original UID in Upstream Library</string>
+    <string name="write_scarce_one_free">Only 1 Free UID Remaining</string>
+    <string name="write_scarce_body">Cannot assign 2 distinct UIDs. Single-tag mode (1 tag) is recommended, or reclaim an empty spool in Ledger.</string>
+    <string name="write_scarce_single_cta">Write Single Tag (1 · %s)</string>
+    <string name="write_scarce_mirror_cta">Mirror Same UID on Both Sides (Never on 2nd Spool)</string>
+    <string name="write_go_ledger_reclaim_link">Reclaim empty spools in Ledger →</string>
+
+    <string name="write_exhausted_topup_title">No Free UID for 2nd Tag Top-Up</string>
+    <string name="write_exhausted_pool_title">All UIDs for This Color Are In Use</string>
+    <string name="write_exhausted_topup_body">All remaining UIDs for this color are assigned to active spools. Mark an empty spool in Ledger to reclaim a UID first.</string>
+    <string name="write_exhausted_upstream_one_body">Only 1 original UID exists in the library and it is currently used by an active spool. Cannot allocate a collision-free UID for a 2nd spool.</string>
+    <string name="write_exhausted_pool_body">Mark finished spools of this color as Empty in Ledger to immediately reclaim their UIDs.</string>
+    <string name="write_go_ledger_reclaim_btn">Open Ledger to Reclaim UIDs</string>
+    <string name="write_force_reuse_btn">Force Reuse Oldest UID (Never Load Both in AMS)</string>
+
+    <string name="write_complete_title">Spool Complete! Bound %d Tag(s)</string>
+    <string name="write_complete_tag_row">Tag %1$d · UID %2$s</string>
+    <string name="write_selftest_passed">✅ CUID Block-0 Lock Self-Test Passed (AMS Safe)</string>
+    <string name="write_selftest_leaky">⚠️ Leaky CUID Warning: Block-0 unlocked — high AMS brick risk!</string>
+    <string name="write_selftest_inconclusive">⚠️ Block-0 Self-Test RF glitch — verify in Inspect</string>
+    <string name="write_stock_dual_left">%d dual left</string>
+    <string name="write_stock_single_left">%d single left</string>
+    <string name="write_stock_need_reclaim">reclaim needed</string>
+    <string name="write_another_same_color">Write Another Spool (%s)</string>
+    <string name="write_snap_next">Snap Next</string>
+
+    <!-- TapWrite ViewModel Notices -->
+    <string name="write_notice_auto_single_title">Switched to Single Tag (1)</string>
+    <string name="write_notice_auto_single_body">Only 1 free UID remains for this color. You can switch above or reclaim empty spools in Ledger.</string>
+    <string name="write_notice_topup_exhausted_title">No Free UID for 2nd Tag</string>
+    <string name="write_notice_topup_exhausted_body">Mark an empty spool of the same color in Ledger to reclaim a UID first.</string>
+    <string name="write_notice_topup_ready_title">Back Tag Top-Up (2/2)</string>
+    <string name="write_notice_topup_ready_body">Factory tray_uid sibling matched when available. Hold a blank tag to NFC.</string>
+    <string name="write_notice_overwrite_armed_title">Overwrite Armed: %1$s (%2$ds left)</string>
+    <string name="write_notice_overwrite_armed_body">Re-tap this CUID tag now. Genuine/FUID tags auto-rollback on Sector 0 with zero loss.</string>
+    <string name="write_notice_overwrite_expired_title">Overwrite Window Expired</string>
+    <string name="write_notice_overwrite_expired_body">The 10-second confirmation expired for safety. Use a blank tag or re-tap the used CUID to confirm again.</string>
+    <string name="write_notice_overwrite_canceled_title">Overwrite Canceled</string>
+    <string name="write_notice_overwrite_canceled_body">Hold a blank tag against NFC to continue.</string>
+    <string name="write_notice_switch_new_tag_title">Switched to Blank Tag</string>
+    <string name="write_notice_switch_new_tag_body">Hold a fresh blank tag against NFC to write the current slot.</string>
+    <string name="write_notice_finished_early_title">Finished Early · Released Tag 2 UID</string>
+    <string name="write_notice_finished_early_body">You can top up the 2nd tag anytime from the Ledger tab.</string>
+    <string name="write_notice_unsupported_hw_title">MIFARE Classic 1K Not Supported</string>
+    <string name="write_notice_unsupported_hw_body">Detected 1K tag (ATQA %1$s / SAK %2$s), but this phone NFC chip lacks Crypto-1 support.</string>
+    <string name="write_notice_unsupported_tag_title">Not a MIFARE Classic 1K Tag</string>
+    <string name="write_notice_unsupported_tag_body">Detected tech: %s. Bambu AMS requires 13.56MHz MIFARE Classic 1K FUID/CUID tags.</string>
+    <string name="write_notice_fulllock_required_title">Confirm 07 87 8F Permanent Lock First</string>
+    <string name="write_notice_fulllock_required_body">Check the confirmation box below before tapping a CUID tag.</string>
+    <string name="write_notice_same_tag1_title">Same as Tag 1 (UID: %s)</string>
+    <string name="write_notice_same_tag1_body">Remove Tag 1 first, then hold a blank Tag 2 against NFC.</string>
+    <string name="write_notice_too_fast_title">Tapped Too Soon</string>
+    <string name="write_notice_too_fast_body">Wait a brief moment before holding Tag 2 against NFC.</string>
+    <string name="write_notice_dump_read_error_title">Failed to Read RFID Dump</string>
+    <string name="write_notice_dump_read_error_body">Check bundled assets or re-import the genuine tag dump (%s).</string>
+    <string name="write_notice_io_error_title">NFC Write Interrupted</string>
+    <string name="write_notice_io_error_body">Tag moved too early or RF error occurred (%s). Hold steady and retry.</string>
+    <string name="write_notice_tag1_ok_title">Tag 1 Written &amp; Verified! (UID: %s)</string>
+    <string name="write_notice_tag1_ok_body">Remove Tag 1 and hold blank Tag 2 against NFC.</string>
+    <string name="write_selftest_inline_passed">✅ AMS lock check passed ·</string>
+    <string name="write_selftest_inline_leaky">⚠️ Warning: Leaky CUID (Block 0 unlocked, AMS may brick it)!</string>
+    <string name="write_selftest_inline_inconclusive">⚠️ Self-test RF glitch — verify in Inspect ·</string>
+    <string name="write_notice_readonly_rollback_title">Read-Only Block 0 · Rolled Back Safely</string>
+    <string name="write_notice_readonly_rollback_body">Detected genuine Bambu or locked FUID tag. Restored ACL %s with zero data changes. Use a blank tag or reusable CUID.</string>
+    <string name="write_notice_readonly_rollback_incomplete_body">Detected genuine Bambu or locked FUID tag (data 100%% intact), but the card moved before Sector-0 ACL %s finished restoring. Tap it once in Inspect to restore 87 87 87.</string>
+    <string name="write_notice_force_reuse_title">Warning: Reusing Active Spool UID</string>
+    <string name="write_notice_force_reuse_body">Never load this spool and the older spool sharing the same UID into AMS at the same time!</string>
+
+    <!-- Structured NFC Error Codes & Details -->
+    <string name="nfc_err_title_perm_locked">Tag Permanently Locked (07 87 8F)</string>
+    <string name="nfc_err_body_perm_locked">All sectors are locked under 07 87 8F and cannot be erased or overwritten.</string>
+    <string name="nfc_err_detail_perm_locked_sector">Sector %d is permanently locked (07 87 8F) and cannot be modified.</string>
+    <string name="nfc_err_title_foreign">Non-Blank / Unknown Key Tag</string>
+    <string name="nfc_err_body_foreign">Tag cannot authenticate with factory FFFFFFFFFFFF or Bambu keys. Use a blank FUID/CUID tag.</string>
+    <string name="nfc_err_title_readonly_b0">Read-Only Block 0 (Cannot Write UID)</string>
+    <string name="nfc_err_body_readonly_b0">Block 0 rejected write. This card is genuine, already locked FUID, or non-writable UID.</string>
+    <string name="nfc_err_title_verify_mismatch">Readback Verification Mismatch</string>
+    <string name="nfc_err_body_verify_mismatch">Written blocks or sector trailers did not match readback. Re-tap to retry or inspect the tag.</string>
+    <string name="nfc_err_title_rf_io">NFC Communication Lost</string>
+    <string name="nfc_err_body_rf_io">Tag moved away too early or RF signal dropped. Hold tag steady against the NFC antenna and retry.</string>
+    <string name="nfc_err_title_unsupported_tag">Unsupported Tag Type</string>
+    <string name="nfc_err_body_unsupported_tag">Only 13.56MHz MIFARE Classic 1K (FUID/CUID) tags are supported.</string>
+    <string name="nfc_err_title_unsupported_hw">Unsupported NFC Hardware</string>
+    <string name="nfc_err_body_unsupported_hw">This device NFC controller cannot perform MIFARE Classic 1K Crypto-1 operations.</string>
+    <string name="nfc_err_title_invalid_payload">Invalid Dump Payload</string>
+    <string name="nfc_err_body_invalid_payload">The RFID payload failed integrity checks and was blocked before writing.</string>
+    <string name="nfc_err_body_wipe_not_allowed">Only reusable CUID tags (8F 07 87, 87 87 87, or partial-tear CUID) can be wiped to blank.</string>
+    <string name="nfc_err_detail_invalid_block0">Invalid Block 0 header (BCC/SAK/ATQA check failed); blocked before writing.</string>
+    <string name="nfc_err_detail_invalid_trailer">Computed sector trailer failed safety check; blocked before writing.</string>
+    <string name="nfc_err_detail_precheck_sector_auth">Sector %d failed factory FFFFFFFFFFFF precheck — tag is not blank.</string>
+    <string name="nfc_err_detail_sector0_bambu_auth">Sector 0 failed Bambu key authentication. Verify this is a valid Bambu or blank tag.</string>
+    <string name="nfc_err_detail_tear_data_mismatch">Sector %d already has conflicting data — cannot resume on a different tag.</string>
+    <string name="nfc_err_detail_sector0_block0_mismatch">Sector 0 Block 0 does not match expected target UID. Use the original tag.</string>
+    <string name="nfc_err_detail_verify_key_a">Readback failed Key A authentication on Sector %d.</string>
+    <string name="nfc_err_detail_verify_data">Readback data mismatch on Sector %1$d Block %2$d.</string>
+    <string name="nfc_err_detail_verify_acl">Readback ACL mismatch on Sector %1$d (expected %2$s).</string>
+    <string name="nfc_err_detail_verify_key_b_auth">Readback failed Key B authentication on Sector %d.</string>
+    <string name="nfc_err_detail_verify_key_b_field">Readback Key B field mismatch on Sector %d.</string>
+    <string name="nfc_err_detail_wipe_unlock">Failed to unlock Sector %d during CUID wipe. Hold tag steady and retry.</string>
+    <string name="nfc_err_detail_wipe_unknown_acl">Sector %d has an unknown access-bit pattern; wipe aborted safely.</string>
+    <string name="nfc_err_detail_wipe_clear_auth">Failed to authenticate Sector %d while clearing CUID data.</string>
+    <string name="nfc_err_detail_restore_s0">Failed to restore Sector 0 ACL to 87 87 87. Hold tag steady and retry.</string>
+    <string name="nfc_err_detail_nfc_state">NFC connection state became invalid (tag moved away). Hold steady and retry.</string>
+
+    <!-- Tag Inspector & CUID Eraser -->
+    <string name="inspector_wait_wipe">Tap to Erase CUID (%s)</string>
+    <string name="inspector_wait_restore">Tap to Restore 87 87 87 (%s)</string>
+    <string name="inspector_wait_scan">Hold Any Bambu or Blank NFC Tag to Inspect</string>
+    <string name="inspector_header_subtitle">Decodes UID, color/temps, 16-sector ACLs &amp; AMS lock safety</string>
+    <string name="inspector_cancel_pending">Cancel Pending Action · Back to Inspect</string>
+    <string name="inspector_toggle_selftest">Run non-destructive Block-0 lock check on scan</string>
+    <string name="inspector_reclaim_wiped_btn">Reclaim Old UID in Ledger (%s)</string>
+    <string name="inspector_section_details">Tag Details</string>
+
+    <string name="tag_class_blank">Blank Factory Tag (FF..FF)</string>
+    <string name="tag_class_bambu_878787">Genuine / FUID / CUID (87 87 87)</string>
+    <string name="tag_class_cuid_8f0787">Reusable CUID (8F 07 87)</string>
+    <string name="tag_class_cuid_07878f">Full-Locked CUID (07 87 8F)</string>
+    <string name="tag_class_unlocked_recovery">Sector-0 Unlocked Recovery (FF 07 80)</string>
+    <string name="tag_class_partial_tear">Partial-Tear Tag (Incomplete Sectors)</string>
+    <string name="tag_class_foreign">Unknown Key / Non-Bambu Tag</string>
+    <string name="tag_class_unsupported">Non-1K Tag</string>
+
+    <string name="inspector_badge_already_in_pool">✓ In Local Dump Pool</string>
+    <string name="inspector_ledger_summary">Ledger: %1$s · Side %2$d (%3$s)</string>
+    <string name="inspector_ledger_status_active">Active</string>
+    <string name="inspector_ledger_status_reclaimed">Reclaimed</string>
+    <string name="inspector_selftest_passed">✅ Block-0 Lock Self-Test Passed (Read-Only / AMS Safe)</string>
+    <string name="inspector_selftest_leaky">⚠️ Danger: Block-0 Writable (Leaky CUID — AMS Brick Risk)</string>
+    <string name="inspector_selftest_inconclusive">⚠️ Block-0 Self-Test RF glitch — hold steady and retry</string>
+    <string name="inspector_spec_nozzle">Nozzle %1$d–%2$d°C</string>
+    <string name="inspector_spec_bed">Bed %d°C</string>
+    <string name="inspector_sector_grid_title">16-Sector Health &amp; Access Bits (S00–S15)</string>
+    <string name="inspector_8f_note_ok">8F 07 87 note: Key B auth is disabled per NXP spec (normal). All 16 plaintext Key B values verified via Key A ✓</string>
+    <string name="inspector_8f_note_check">8F 07 87 note: Key B auth is hardware-disabled. Check highlighted sectors below.</string>
+    <string name="inspector_import_busy">Importing to Local Pool…</string>
+    <string name="inspector_import_cta">Import as Local Writable Dump</string>
+    <string name="inspector_clone_cta">Clone to New Tag (Fresh UID)</string>
+    <string name="inspector_restore_87_cta">Restore Sector-0 ACL to 87 87 87</string>
+    <string name="inspector_wipe_cta">Erase to Blank (CUID Only · Read-Only Safe)</string>
+    <string name="inspector_locked_07_note">Tag is permanently locked (07 87 8F) and cannot be erased</string>
+
+    <string name="inspector_banner_arm_wipe_title">Armed: Erase CUID (%s) to Blank</string>
+    <string name="inspector_banner_arm_wipe_body">Hold the same tag to NFC. A non-destructive Sector-0 probe runs first so genuine/FUID tags rollback untouched.</string>
+    <string name="inspector_banner_arm_restore_title">Armed: Restore Sector-0 ACL to 87 87 87</string>
+    <string name="inspector_banner_arm_restore_body">Hold UID %s against NFC to restore original protection.</string>
+    <string name="inspector_banner_reclaim_ok_title">Reclaimed Ledger UID (%s)</string>
+    <string name="inspector_banner_reclaim_ok_body">This UID is back in the available pool for new spools.</string>
+    <string name="inspector_banner_reclaim_none_title">No Active Ledger Entry (%s)</string>
+    <string name="inspector_banner_reclaim_none_body">Nothing left to reclaim.</string>
+    <string name="inspector_banner_import_ok_title">Imported to Local Pool (UID: %s)</string>
+    <string name="inspector_banner_import_ok_body">\"%s\" is now writable locally. Tap Clone below to write blank tags.</string>
+    <string name="inspector_banner_import_exists_title">Dump Already in Pool (%s)</string>
+    <string name="inspector_banner_import_exists_bundled">This UID is already included in the bundled offline library.</string>
+    <string name="inspector_banner_import_exists_imported">You have already imported this UID locally.</string>
+    <string name="inspector_banner_import_invalid_title">Cannot Import Tag Dump</string>
+    <string name="import_err_storage_uninit">Local import database is not initialized.</string>
+    <string name="import_err_invalid_length">Invalid dump size (expected 768 bytes).</string>
+    <string name="import_err_invalid_bcc">Block 0 BCC checksum failed — corrupt tag payload rejected.</string>
+    <string name="import_err_invalid_sak">Invalid Block 0 SAK (expected MIFARE Classic 1K 0x08/0x88).</string>
+    <string name="import_err_invalid_atqa">Invalid Block 0 ATQA (expected 04 00).</string>
+    <string name="import_err_blank_core">Required core metadata blocks are blank — incomplete tag read.</string>
+    <string name="import_err_blank_rsa">RSA-2048 signature sectors (S10–S15) are blank — not a genuine Bambu dump.</string>
+    <string name="inspector_banner_import_err_title">Import Failed</string>
+    <string name="inspector_banner_import_err_body">Unexpected error saving local dump (%s).</string>
+    <string name="inspector_banner_uid_mismatch_title">UID Mismatch · Action Aborted</string>
+    <string name="inspector_banner_uid_mismatch_body">Expected %1$s but tapped %2$s. Blocked to prevent wiping the wrong tag — tap the original tag or cancel.</string>
+    <string name="inspector_banner_io_err_title">Tag Read Interrupted</string>
+    <string name="inspector_banner_io_err_body">Tag moved too early or unstable RF contact. Hold steady for 0.5–1s and retry.</string>
+    <string name="inspector_banner_err_title">Inspection Error</string>
+    <string name="inspector_banner_err_body">Unexpected error communicating with tag (%s). Please retry.</string>
+    <string name="inspector_banner_wipe_ok_title">CUID Erased to Blank!</string>
+    <string name="inspector_banner_wipe_ok_body">Old UID %1$s (%2$s) → New blank UID %3$s (FF 07 80). Ready to write any filament.</string>
+    <string name="inspector_banner_readonly_title">Read-Only Block 0 · Rolled Back Safely</string>
+    <string name="inspector_banner_readonly_body">Genuine Bambu or locked FUID tag detected. Restored ACL %s with zero data modified.</string>
+    <string name="inspector_banner_restored_title">Restored Sector-0 ACL (%s)</string>
+    <string name="inspector_banner_restored_body">Tag %s is back in protected state. Tap again to verify.</string>
+
+    <!-- Spool & UID Ledger -->
+    <string name="ledger_metric_active_spools">Active Spools</string>
+    <string name="ledger_metric_active_uids">Active UIDs</string>
+    <string name="ledger_metric_reclaimed_spools">Reclaimed</string>
+    <string name="ledger_filter_active">Active (%d)</string>
+    <string name="ledger_filter_empty">Reclaimed (%d)</string>
+    <string name="ledger_search_placeholder">Search color, UID, note (e.g. eSUN, Slot 2)</string>
+    <string name="ledger_catalog_err">Failed to load filament metadata: %s</string>
+    <string name="ledger_empty_search">No spools matching \"%s\"</string>
+    <string name="ledger_empty_active">No active spools yet. Snap or browse the Catalog to write your first spool.</string>
+    <string name="ledger_empty_reclaimed">No reclaimed empty spools yet.</string>
+    <string name="ledger_clear_search">Clear Search</string>
+    <string name="ledger_card_meta">%1$s · Mode %2$s</string>
+    <string name="ledger_card_note">Note: %s</string>
+    <string name="ledger_uid_pill">S%1$d: %2$s</string>
+    <string name="ledger_uid_pill_mirror">S%1$d: %2$s (Mirror)</string>
+    <string name="ledger_btn_mark_empty">Mark Empty</string>
+    <string name="ledger_btn_write_again">Write Again</string>
+    <string name="ledger_btn_topup_pair">Add 2nd Tag (Factory Pair)</string>
+    <string name="ledger_btn_topup_new">Add 2nd Tag (New UID)</string>
+    <string name="ledger_reclaimed_at">Reclaimed on %s</string>
+    <string name="ledger_reclaim_dialog_title">Mark Empty &amp; Reclaim UIDs?</string>
+    <string name="ledger_reclaim_dialog_body">%d UID(s) will return to the available pool for new spools.</string>
+    <string name="ledger_reclaim_dialog_locked_warn">\n\n⚠️ Locked tag (%s): remove old stickers from the empty spool or never load it into AMS again to avoid UID collisions!</string>
+    <string name="ledger_reclaim_dialog_confirm">Reclaim</string>
+    <string name="ledger_note_dialog_title">Edit Spool Note</string>
+    <string name="ledger_note_dialog_placeholder">e.g. eSUN Matte Black / AMS Slot 2</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_section_tag_type">NFC Tag Type &amp; Access Mode</string>
+    <string name="settings_fuid_title">FUID Tag · 87 87 87</string>
+    <string name="settings_fuid_badge">Recommended</string>
+    <string name="settings_fuid_sub">Hardware-locks Block 0 (UID) with original Bambu access bits for highest AMS stability.</string>
+    <string name="settings_cuid_title">CUID (Gen2) Tag</string>
+    <string name="settings_cuid_badge">Experimental · Test 1 Tag</string>
+    <string name="settings_cuid_sub">Supports 3 access modes below and runs a non-destructive Block-0 lock check after every write.</string>
+
+    <string name="settings_section_cuid_acl">CUID Access Bits (Bytes 6–8 · GPB=0x69)</string>
+    <string name="settings_cuid_8f_title">8F 07 87 · Reusable (CUID Default)</string>
+    <string name="settings_cuid_8f_sub">Keeps Key A trailer write for erasing &amp; reuse; disables Key B auth per NXP spec. Test in AMS first.</string>
+    <string name="settings_cuid_07_title">07 87 8F · Full Lock (Irreversible)</string>
+    <string name="settings_cuid_07_sub">Permanently locks all sectors and access bits on compliant CUID chips; cannot be erased.</string>
+    <string name="settings_cuid_87_title">87 87 87 · Original ACL (Control Test)</string>
+    <string name="settings_cuid_87_sub">Matches original Bambu ACL with Key B auth intact; check Block-0 self-test before AMS use.</string>
+    <string name="settings_cuid_07_guard_title">07 87 8F Pre-Write Confirmation Guard</string>
+    <string name="settings_cuid_07_guard_sub">Prevents accidentally locking reusable test CUIDs (recommended on)</string>
+
+    <string name="settings_section_workflow">Write &amp; Camera Preferences</string>
+    <string name="settings_default_tag_count">Default Tags Per Spool</string>
+    <string name="settings_tag_count_dual">Dual (2 · Front &amp; Back)</string>
+    <string name="settings_tag_count_single">Single (1)</string>
+    <string name="settings_mirror_title">Allow Mirroring on 1-Dump Colors</string>
+    <string name="settings_mirror_sub">Single-dump colors default to 1 tag. Enabling allows mirroring the same UID on both sides of one spool (never use on a 2nd spool).</string>
+    <string name="settings_haptics_title">Haptic Feedback</string>
+    <string name="settings_haptics_sub">Vibrate on tag contact, Tag 1 done, spool complete, and errors</string>
+    <string name="settings_sound_title">Sound Cues</string>
+    <string name="settings_sound_sub">Short tones on write success and errors (respects system silent mode)</string>
+    <string name="settings_torch_title">Torch On by Default in Snap</string>
+    <string name="settings_torch_sub">Stabilizes color temperature for CIELAB sampling; toggleable anytime in camera</string>
+
+    <string name="settings_section_diag">Offline Catalog, NFC Diagnostics &amp; Licenses</string>
+    <string name="settings_nfc_hw_status">NFC Hardware Status</string>
+    <string name="settings_hw_confirmed">MIFARE Classic Supported</string>
+    <string name="settings_hw_unconfirmed">Ready (Auto-checks on 1st tap)</string>
+    <string name="settings_hw_disabled">NFC Disabled</string>
+    <string name="settings_hw_unsupported">MIFARE Classic 1K Unsupported</string>
+    <string name="settings_hw_no_nfc">No NFC Hardware</string>
+    <string name="settings_clear_hw_cache">Clear Unsupported Cache &amp; Recheck</string>
+    <string name="settings_catalog_stats">Official catalog: %1$d swatches · %2$d bundled dumps (%3$d factory pairs)</string>
+    <string name="settings_catalog_stats_with_import">Official catalog: %1$d swatches · %2$d bundled + %3$d local dumps (%4$d factory pairs)</string>
+    <string name="settings_catalog_commit">Upstream: %1$s · Built: %2$s</string>
+    <string name="settings_license_summary">App source is Apache-2.0. Offline assets/rfid/ combines Bambu-Lab-RFID-Library (GPLv3) and BambuStudio color codes (AGPLv3 build-time data).</string>
+    <string name="settings_btn_upstream_notice">Data Notice</string>
+    <string name="settings_btn_gpl_license">GPLv3 License</string>
+    <string name="settings_dialog_notice_title">Upstream Data Notice</string>
+    <string name="settings_dialog_gpl_title">GPLv3 RFID Dataset License</string>
 </resources>

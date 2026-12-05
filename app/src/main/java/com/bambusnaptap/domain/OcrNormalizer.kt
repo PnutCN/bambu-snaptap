@@ -25,6 +25,7 @@ data class StickyToken(
     val displayLabel: String,
     val hits: Int = 1,
     val locked: Boolean = false,
+    val displayLabelEn: String = displayLabel,
 )
 
 data class OcrSignals @JvmOverloads constructor(
@@ -71,6 +72,9 @@ object OcrNormalizer {
         val validVarIds: Set<String>,
         val knownMaterialStrings: Set<String>,
         val preferredNameZhByEn: Map<String, String>,
+        val preferredNameEnByEn: Map<String, String>,
+        val preferredNameEnByZh: Map<String, String>,
+        val preferredNameEnByAlias: Map<String, String>,
     )
 
     @Volatile
@@ -141,53 +145,54 @@ object OcrNormalizer {
     private data class KeywordRule(
         val canonical: String,
         val displayLabel: String,
+        val displayLabelEn: String,
         val patterns: List<String>,
         val finishType: FinishType? = null,
     )
 
     private val POLYMER_RULES = listOf(
         // C6(a): Never trigger Support Material from bare "support" / "支撑" (e.g. customer support)
-        KeywordRule("Support Material", "支撑材料", listOf("support for", "support material", "support w", "support g", "pva", "支撑材料", "支撑耗材", "水溶支撑", "水溶")),
-        KeywordRule("PETG", "PETG", listOf("petg", "pet-g", "pet g")),
-        KeywordRule("PLA", "PLA", listOf("pla", "聚乳酸")),
-        KeywordRule("ABS", "ABS", listOf("abs")),
-        KeywordRule("ASA", "ASA", listOf("asa")),
+        KeywordRule("Support Material", "支撑材料", "Support", listOf("support for", "support material", "support w", "support g", "pva", "支撑材料", "支撑耗材", "水溶支撑", "水溶")),
+        KeywordRule("PETG", "PETG", "PETG", listOf("petg", "pet-g", "pet g")),
+        KeywordRule("PLA", "PLA", "PLA", listOf("pla", "聚乳酸")),
+        KeywordRule("ABS", "ABS", "ABS", listOf("abs")),
+        KeywordRule("ASA", "ASA", "ASA", listOf("asa")),
         // Layer 3: Bare Shore-A numbers (95A/90A/85A/75A) removed from instant frame-1 TPU rule
         // and guarded separately against misread bed temperatures ("70-90°C" -> "70-90A").
-        KeywordRule("TPU", "TPU", listOf("tpu", "软胶", "弹性体")),
+        KeywordRule("TPU", "TPU", "TPU", listOf("tpu", "软胶", "弹性体")),
         // C5: Include PA-CF / PA-GF / PACF / PAGF so nylon-CF never drifts to PLA-CF (50°C thermal hazard!)
-        KeywordRule("PA", "PA/尼龙", listOf("paht", "pa6", "pa12", "ppa", "pa-cf", "pa cf", "pacf", "pa-gf", "pa gf", "pagf", "nylon", "尼龙", "碳纤尼龙", "玻纤尼龙")),
-        KeywordRule("PC", "PC", listOf("polycarbonate", "聚碳酸酯", "pc fr", "pc-fr")),
-        KeywordRule("PET", "PET", listOf("pet-cf", "pet cf")),
-        KeywordRule("PPS", "PPS", listOf("pps", "pps-cf", "pps cf")),
+        KeywordRule("PA", "PA/尼龙", "PA/Nylon", listOf("paht", "pa6", "pa12", "ppa", "pa-cf", "pa cf", "pacf", "pa-gf", "pa gf", "pagf", "nylon", "尼龙", "碳纤尼龙", "玻纤尼龙")),
+        KeywordRule("PC", "PC", "PC", listOf("polycarbonate", "聚碳酸酯", "pc fr", "pc-fr")),
+        KeywordRule("PET", "PET", "PET", listOf("pet-cf", "pet cf")),
+        KeywordRule("PPS", "PPS", "PPS", listOf("pps", "pps-cf", "pps cf")),
     )
 
     private val FINISH_RULES = listOf(
-        KeywordRule("matte", "哑光 Matte", listOf("matte", "哑光", "亚光", "磨砂", "polyterra", "panchroma matte"), FinishType.MATTE),
-        KeywordRule("silk+", "丝绸+ Silk+", listOf("silk+", "silk plus", "丝绸+", "加强丝绸"), FinishType.SILK),
-        KeywordRule("silk", "丝绸 Silk", listOf("silk", "丝绸", "蚕丝", "丝光"), FinishType.SILK),
+        KeywordRule("matte", "哑光 Matte", "Matte", listOf("matte", "哑光", "亚光", "磨砂", "polyterra", "panchroma matte"), FinishType.MATTE),
+        KeywordRule("silk+", "丝绸+ Silk+", "Silk+", listOf("silk+", "silk plus", "丝绸+", "加强丝绸"), FinishType.SILK),
+        KeywordRule("silk", "丝绸 Silk", "Silk", listOf("silk", "丝绸", "蚕丝", "丝光"), FinishType.SILK),
         // Decoupled from FinishType.SILK so multi-color PETG (e.g. PETG Basic 彩虹糖果色) is never pushed toward PLA Silk
-        KeywordRule("dual", "双色 Dual", listOf("dual", "dual-color", "dual color", "双色", "二色", "magic"), null),
-        KeywordRule("multi", "多色 Multi", listOf("multi-color", "multicolor", "multi color", "tri-color", "tricolor", "三色", "多色", "幻彩", "彩虹", "rainbow"), null),
-        KeywordRule("gradient", "渐变 Gradient", listOf("gradient", "渐变", "变色"), null),
-        KeywordRule("cf", "碳纤 CF", listOf("carbon", "碳纤", "碳纤维"), FinishType.CF),
-        KeywordRule("gf", "玻纤 GF", listOf("glass fiber", "玻纤", "玻璃纤维"), FinishType.GF),
+        KeywordRule("dual", "双色 Dual", "Dual", listOf("dual", "dual-color", "dual color", "双色", "二色", "magic"), null),
+        KeywordRule("multi", "多色 Multi", "Multi", listOf("multi-color", "multicolor", "multi color", "tri-color", "tricolor", "三色", "多色", "幻彩", "彩虹", "rainbow"), null),
+        KeywordRule("gradient", "渐变 Gradient", "Gradient", listOf("gradient", "渐变", "变色"), null),
+        KeywordRule("cf", "碳纤 CF", "CF", listOf("carbon", "碳纤", "碳纤维"), FinishType.CF),
+        KeywordRule("gf", "玻纤 GF", "GF", listOf("glass fiber", "玻纤", "玻璃纤维"), FinishType.GF),
         // C6(b) + C10: Removed bare "speed" and decoupled FinishType.BASIC (scored via rawFinishHints only!)
-        KeywordRule("hf", "高速 HF", listOf("hf", "high flow", "high speed", "rapid", "hyper", "高速", "高流动", "高流", "快打"), null),
-        KeywordRule("translucent", "半透/透明", listOf("translucent", "trans lucent", "transparent", "clear", "半透", "半透明", "透明", "冰透", "水晶", "琉璃"), FinishType.TRANSLUCENT),
-        KeywordRule("metal", "金属 Metal", listOf("metal", "metallic", "金属"), FinishType.METAL),
-        KeywordRule("sparkle", "闪粉 Sparkle", listOf("sparkle", "闪粉", "星闪", "亮片"), FinishType.SPARKLE),
-        KeywordRule("galaxy", "银河 Galaxy", listOf("galaxy", "银河", "星云", "星空"), FinishType.GALAXY),
-        KeywordRule("marble", "大理石 Marble", listOf("marble", "大理石", "花岗岩", "石纹"), FinishType.MARBLE),
-        KeywordRule("wood", "木质 Wood", listOf("wood", "木质", "木纹", "胡桃", "红木"), FinishType.WOOD),
+        KeywordRule("hf", "高速 HF", "HF", listOf("hf", "high flow", "high speed", "rapid", "hyper", "高速", "高流动", "高流", "快打"), null),
+        KeywordRule("translucent", "半透/透明", "Translucent", listOf("translucent", "trans lucent", "transparent", "clear", "半透", "半透明", "透明", "冰透", "水晶", "琉璃"), FinishType.TRANSLUCENT),
+        KeywordRule("metal", "金属 Metal", "Metal", listOf("metal", "metallic", "金属"), FinishType.METAL),
+        KeywordRule("sparkle", "闪粉 Sparkle", "Sparkle", listOf("sparkle", "闪粉", "星闪", "亮片"), FinishType.SPARKLE),
+        KeywordRule("galaxy", "银河 Galaxy", "Galaxy", listOf("galaxy", "银河", "星云", "星空"), FinishType.GALAXY),
+        KeywordRule("marble", "大理石 Marble", "Marble", listOf("marble", "大理石", "花岗岩", "石纹"), FinishType.MARBLE),
+        KeywordRule("wood", "木质 Wood", "Wood", listOf("wood", "木质", "木纹", "胡桃", "红木"), FinishType.WOOD),
         // C6(f): Removed bare "荧光" (neon pink/green colors are NOT glow-in-the-dark!)
-        KeywordRule("glow", "夜光 Glow", listOf("glow", "夜光", "发光", "luminous"), FinishType.GLOW),
-        KeywordRule("aero", "轻质 Aero", listOf("aero", "lw-pla", "lightweight", "发泡", "轻质"), FinishType.AERO),
+        KeywordRule("glow", "夜光 Glow", "Glow", listOf("glow", "夜光", "发光", "luminous"), FinishType.GLOW),
+        KeywordRule("aero", "轻质 Aero", "Aero", listOf("aero", "lw-pla", "lightweight", "发泡", "轻质"), FinishType.AERO),
         // C6(d): Removed bare "pro"; moved "pla pro" to soft "tough" so PLA Basic stays #1 on PLA Pro labels
-        KeywordRule("tough+", "增强 Tough+", listOf("tough+", "tough plus", "韧性增强"), FinishType.TOUGH),
-        KeywordRule("tough", "韧性 Tough", listOf("tough", "pla+", "pla plus", "pla pro", "pla 2.0", "meta", "韧性", "增强"), FinishType.TOUGH),
+        KeywordRule("tough+", "增强 Tough+", "Tough+", listOf("tough+", "tough plus", "韧性增强"), FinishType.TOUGH),
+        KeywordRule("tough", "韧性 Tough", "Tough", listOf("tough", "pla+", "pla plus", "pla pro", "pla 2.0", "meta", "韧性", "增强"), FinishType.TOUGH),
         // C6(c): Removed bare "标准" / "通用" (avoids GB/T 执行标准 通用 boilerplate hijacking Matte!)
-        KeywordRule("basic", "基础 Basic", listOf("basic", "basi", "基础", "标准版", "经济型", "lite"), FinishType.BASIC),
+        KeywordRule("basic", "基础 Basic", "Basic", listOf("basic", "basi", "基础", "标准版", "经济型", "lite"), FinishType.BASIC),
     )
 
     /** Bilingual broad color families for robust matching across 3rd-party labels. */
@@ -237,6 +242,33 @@ object OcrNormalizer {
         "navy blue" to "藏青蓝",
         "lavender" to "薰衣草紫",
         "hot pink" to "亮粉",
+    )
+
+    // Neutral EN HUD pill labels for generic / shared color names (ZERO CJK!)
+    private val GENERIC_COLOR_DISPLAY_EN: Map<String, String> = mapOf(
+        "black" to "Black",
+        "white" to "White",
+        "gray" to "Gray",
+        "grey" to "Gray",
+        "silver" to "Silver",
+        "red" to "Red",
+        "orange" to "Orange",
+        "yellow" to "Yellow",
+        "gold" to "Gold",
+        "green" to "Green",
+        "cyan" to "Cyan",
+        "blue" to "Blue",
+        "purple" to "Purple",
+        "pink" to "Pink",
+        "brown" to "Brown",
+        "beige" to "Beige",
+        "clear" to "Clear",
+        "transparent" to "Clear",
+        "nature" to "Natural",
+        "baby blue" to "Baby Blue",
+        "navy blue" to "Navy Blue",
+        "lavender" to "Lavender",
+        "hot pink" to "Hot Pink",
     )
 
     // C1: Collapse generic CN color strings onto canonical EN family pill IDs (1 pill per color!)
@@ -313,6 +345,8 @@ object OcrNormalizer {
         val validVarIds = HashSet<String>(catalog.size * 2)
         val knownMaterials = HashSet<String>(128)
         val bestVariantByEn = HashMap<String, FilamentVariant>(catalog.size)
+        val bestVariantByZh = HashMap<String, FilamentVariant>(catalog.size)
+        val bestVariantByAlias = HashMap<String, FilamentVariant>(catalog.size * 2)
 
         for (v in catalog) {
             v.filamentCode?.let { validCodes += it }
@@ -328,9 +362,24 @@ object OcrNormalizer {
             knownMaterials += catLow
 
             val enLow = v.nameEn.lowercase()
-            val prev = bestVariantByEn[enLow]
-            if (prev == null || isBetterDisplayRepresentative(v, prev)) {
+            val prevEn = bestVariantByEn[enLow]
+            if (prevEn == null || isBetterDisplayRepresentative(v, prevEn)) {
                 bestVariantByEn[enLow] = v
+            }
+            val zhLow = v.nameZh.lowercase()
+            if (zhLow.isNotEmpty()) {
+                val prevZh = bestVariantByZh[zhLow]
+                if (prevZh == null || isBetterDisplayRepresentative(v, prevZh)) {
+                    bestVariantByZh[zhLow] = v
+                }
+            }
+            for (alias in v.aliases) {
+                val al = alias.lowercase()
+                if (al.length < 2) continue
+                val prevAl = bestVariantByAlias[al]
+                if (prevAl == null || isBetterDisplayRepresentative(v, prevAl)) {
+                    bestVariantByAlias[al] = v
+                }
             }
         }
         knownMaterials += setOf(
@@ -341,8 +390,18 @@ object OcrNormalizer {
         )
 
         val preferredZh = HashMap<String, String>(bestVariantByEn.size)
+        val preferredEnByEn = HashMap<String, String>(bestVariantByEn.size)
         for ((enLow, v) in bestVariantByEn) {
             preferredZh[enLow] = GENERIC_COLOR_DISPLAY_ZH[enLow] ?: v.nameZh
+            preferredEnByEn[enLow] = GENERIC_COLOR_DISPLAY_EN[enLow] ?: v.nameEn
+        }
+        val preferredEnByZh = HashMap<String, String>(bestVariantByZh.size)
+        for ((zhLow, v) in bestVariantByZh) {
+            preferredEnByZh[zhLow] = v.nameEn
+        }
+        val preferredEnByAlias = HashMap<String, String>(bestVariantByAlias.size)
+        for ((al, v) in bestVariantByAlias) {
+            preferredEnByAlias[al] = v.nameEn
         }
 
         val built = CatalogOcrIndex(
@@ -353,6 +412,9 @@ object OcrNormalizer {
             validVarIds = validVarIds,
             knownMaterialStrings = knownMaterials,
             preferredNameZhByEn = preferredZh,
+            preferredNameEnByEn = preferredEnByEn,
+            preferredNameEnByZh = preferredEnByZh,
+            preferredNameEnByAlias = preferredEnByAlias,
         )
         cachedIndex = built
         return built
@@ -416,14 +478,14 @@ object OcrNormalizer {
             val code = m.value.replace('O', '0')
             if (code in index.validMatIds) {
                 exactCodes += code
-                addPill(pills, TokenKind.EXACT_CODE, code, code, locked = true)
+                addPill(pills, TokenKind.EXACT_CODE, code, code, code, locked = true)
             }
         }
         for (m in VARIANT_ID_REGEX.findAll(upper)) {
             val code = m.value.substring(0, 3).replace('O', '0') + m.value.substring(3)
             if (code in index.validVarIds) {
                 exactCodes += code
-                addPill(pills, TokenKind.EXACT_CODE, code, code, locked = true)
+                addPill(pills, TokenKind.EXACT_CODE, code, code, code, locked = true)
             }
         }
         val hasBambuStructId = exactCodes.isNotEmpty()
@@ -434,7 +496,7 @@ object OcrNormalizer {
                 val code = m.value
                 if (code in index.validCodes) {
                     exactCodes += code
-                    addPill(pills, TokenKind.EXACT_CODE, code, "编码 $code", locked = true)
+                    addPill(pills, TokenKind.EXACT_CODE, code, "编码 $code", "Code $code", locked = true)
                 }
             }
         }
@@ -443,7 +505,14 @@ object OcrNormalizer {
         for (rule in POLYMER_RULES) {
             if (rule.patterns.any { matchesToken(polymerScanLower, it) }) {
                 basePolymers += rule.canonical
-                addPill(pills, TokenKind.BASE_POLYMER, rule.canonical, "材质: ${rule.displayLabel}", locked = true)
+                addPill(
+                    pills,
+                    TokenKind.BASE_POLYMER,
+                    rule.canonical,
+                    "材质: ${rule.displayLabel}",
+                    "Mat: ${rule.displayLabelEn}",
+                    locked = true,
+                )
             }
         }
         // C6(e): Case-sensitive uppercase standalone "PC" only on `norm` (never matches "1/pc" or "10 pcs")
@@ -451,7 +520,7 @@ object OcrNormalizer {
             !PCS_EXCLUSION_REGEX.containsMatchIn(lower)
         ) {
             basePolymers += "PC"
-            addPill(pills, TokenKind.BASE_POLYMER, "PC", "材质: PC", locked = true)
+            addPill(pills, TokenKind.BASE_POLYMER, "PC", "材质: PC", "Mat: PC", locked = true)
         }
         // Layer 3: Guarded Shore-A fallback (75A/85A/90A/95A) — only when NO other explicit polymer
         // is present and NOT preceded by a temperature dash ("70-90°C" misread as "70-90A").
@@ -462,7 +531,7 @@ object OcrNormalizer {
                 if (hasShoreCue) {
                     basePolymers += "TPU"
                 }
-                addPill(pills, TokenKind.BASE_POLYMER, "TPU", "材质: TPU", locked = hasShoreCue)
+                addPill(pills, TokenKind.BASE_POLYMER, "TPU", "材质: TPU", "Mat: TPU", locked = hasShoreCue)
             }
         }
 
@@ -470,25 +539,32 @@ object OcrNormalizer {
         if (CF_SUFFIX_REGEX.containsMatchIn(lower)) {
             rawFinishHints += "cf"
             finishes += FinishType.CF
-            addPill(pills, TokenKind.FINISH, "cf", "碳纤 CF", locked = true)
+            addPill(pills, TokenKind.FINISH, "cf", "碳纤 CF", "CF", locked = true)
         }
         if (GF_SUFFIX_REGEX.containsMatchIn(lower)) {
             rawFinishHints += "gf"
             finishes += FinishType.GF
-            addPill(pills, TokenKind.FINISH, "gf", "玻纤 GF", locked = true)
+            addPill(pills, TokenKind.FINISH, "gf", "玻纤 GF", "GF", locked = true)
         }
         for (rule in FINISH_RULES) {
             if (rule.patterns.any { matchesToken(lower, it) }) {
                 rawFinishHints += rule.canonical
                 rule.finishType?.let { finishes += it }
                 val immediate = rule.canonical in HIGH_PRECISION_FINISH_CANONICALS
-                addPill(pills, TokenKind.FINISH, rule.canonical, rule.displayLabel, locked = immediate)
+                addPill(
+                    pills,
+                    TokenKind.FINISH,
+                    rule.canonical,
+                    rule.displayLabel,
+                    rule.displayLabelEn,
+                    locked = immediate,
+                )
             }
         }
         // Special 3rd-party compound inference: "PolyTerra" implies PLA Matte even if "PLA" wasn't read
         if (matchesToken(lower, "polyterra") || matchesToken(lower, "panchroma")) {
             basePolymers += "PLA"
-            addPill(pills, TokenKind.BASE_POLYMER, "PLA", "材质: PLA", locked = true)
+            addPill(pills, TokenKind.BASE_POLYMER, "PLA", "材质: PLA", "Mat: PLA", locked = true)
         }
 
         // 4. Color name tokens: direct catalog CN/EN/alias match (neutral generic labels) + color-family match
@@ -502,9 +578,11 @@ object OcrNormalizer {
                 val genericCanon = GENERIC_ZH_TO_CANONICAL[zhLow]
                 if (genericCanon != null) {
                     val label = GENERIC_COLOR_DISPLAY_ZH[genericCanon] ?: v.nameZh
-                    addPill(pills, TokenKind.COLOR_NAME, genericCanon, "颜色: $label", locked = true)
+                    val labelEn = displayFamilyEn(genericCanon)
+                    addPill(pills, TokenKind.COLOR_NAME, genericCanon, "颜色: $label", "Color: $labelEn", locked = true)
                 } else {
-                    addPill(pills, TokenKind.COLOR_NAME, zhLow, "颜色: ${v.nameZh}", locked = true)
+                    val dispEn = index.preferredNameEnByZh[zhLow] ?: v.nameEn
+                    addPill(pills, TokenKind.COLOR_NAME, zhLow, "颜色: ${v.nameZh}", "Color: $dispEn", locked = true)
                 }
             }
             val enLower = v.nameEn.lowercase()
@@ -513,7 +591,10 @@ object OcrNormalizer {
                 val dispZh = GENERIC_COLOR_DISPLAY_ZH[canon]
                     ?: index.preferredNameZhByEn[enLower]
                     ?: v.nameZh
-                addPill(pills, TokenKind.COLOR_NAME, canon, "颜色: $dispZh", locked = true)
+                val dispEn = GENERIC_COLOR_DISPLAY_EN[canon]
+                    ?: index.preferredNameEnByEn[enLower]
+                    ?: v.nameEn
+                addPill(pills, TokenKind.COLOR_NAME, canon, "颜色: $dispZh", "Color: $dispEn", locked = true)
             }
             for (alias in v.aliases) {
                 val al = alias.lowercase()
@@ -524,9 +605,11 @@ object OcrNormalizer {
                     val genericCanon = GENERIC_ZH_TO_CANONICAL[al] ?: GENERIC_EN_TO_CANONICAL[al]
                     if (genericCanon != null) {
                         val label = GENERIC_COLOR_DISPLAY_ZH[genericCanon] ?: alias
-                        addPill(pills, TokenKind.COLOR_NAME, genericCanon, "颜色: $label", locked = true)
+                        val labelEn = displayFamilyEn(genericCanon)
+                        addPill(pills, TokenKind.COLOR_NAME, genericCanon, "颜色: $label", "Color: $labelEn", locked = true)
                     } else {
-                        addPill(pills, TokenKind.COLOR_NAME, al, "颜色: $alias", locked = true)
+                        val dispEn = index.preferredNameEnByAlias[al] ?: v.nameEn
+                        addPill(pills, TokenKind.COLOR_NAME, al, "颜色: $alias", "Color: $dispEn", locked = true)
                     }
                 }
             }
@@ -543,11 +626,13 @@ object OcrNormalizer {
                 }
                 if (matched) {
                     val label = GENERIC_COLOR_DISPLAY_ZH[family] ?: displayFamilyZh(family)
+                    val labelEn = displayFamilyEn(family)
                     addPill(
                         pills,
                         TokenKind.COLOR_NAME,
                         family,
                         "颜色: $label",
+                        "Color: $labelEn",
                         locked = !isSingleCjk,
                     )
                     break
@@ -561,7 +646,7 @@ object OcrNormalizer {
         // Soft clear cue when translucent finish is present with no explicit color pill
         val hasAnyColorPill = pills.values.any { it.kind == TokenKind.COLOR_NAME }
         if (FinishType.TRANSLUCENT in finishes && !hasAnyColorPill) {
-            addPill(pills, TokenKind.COLOR_NAME, "clear", "颜色: 透明", locked = true)
+            addPill(pills, TokenKind.COLOR_NAME, "clear", "颜色: 透明", "Color: Clear", locked = true)
         }
 
         // C13: Derive colorKeywords strictly from emitted COLOR_NAME pills (100% parity with StickyOcrAccumulator)
@@ -702,6 +787,7 @@ object OcrNormalizer {
         kind: TokenKind,
         canonical: String,
         displayLabel: String,
+        displayLabelEn: String,
         locked: Boolean = false,
     ) {
         val id = "${kind.name}:$canonical"
@@ -714,14 +800,25 @@ object OcrNormalizer {
                 displayLabel = displayLabel,
                 hits = 1,
                 locked = locked,
+                displayLabelEn = displayLabelEn,
             )
         } else if (locked && !prev.locked) {
-            map[id] = prev.copy(locked = true, displayLabel = displayLabel)
+            map[id] = prev.copy(
+                locked = true,
+                displayLabel = displayLabel,
+                displayLabelEn = displayLabelEn,
+            )
         }
     }
 
     private fun displayFamilyZh(family: String): String =
         GENERIC_COLOR_DISPLAY_ZH[family] ?: family
+
+    private fun displayFamilyEn(family: String): String =
+        GENERIC_COLOR_DISPLAY_EN[family]
+            ?: family.split(' ').joinToString(" ") { word ->
+                word.replaceFirstChar { if (it.isLowerCase()) it.titlecase(java.util.Locale.US) else it.toString() }
+            }
 }
 
 /**

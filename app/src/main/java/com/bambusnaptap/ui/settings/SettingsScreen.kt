@@ -1,7 +1,5 @@
 package com.bambusnaptap.ui.settings
 
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -19,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -36,11 +36,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bambusnaptap.R
 import com.bambusnaptap.data.CuidAccessMode
 import com.bambusnaptap.data.TargetTagType
 import com.bambusnaptap.nfc.NfcHardwareSupport
@@ -51,16 +53,15 @@ import com.bambusnaptap.ui.components.HarmonySecondaryButton
 import com.bambusnaptap.ui.components.HarmonySubHeader
 import com.bambusnaptap.ui.components.SegmentedPillToggle
 import com.bambusnaptap.ui.components.StatusPill
+import com.bambusnaptap.ui.i18n.NfcStrings
 import com.bambusnaptap.ui.theme.HarmonyTheme
 import com.bambusnaptap.ui.theme.tabular
 
 /**
- * Iconic HarmonyOS NEXT Grouped Settings layout:
+ * Iconic HarmonyOS NEXT Grouped Settings layout (100% localized via `R.string.*`):
  * - External `HarmonySubHeader` (`14sp Medium`, `12dp` offset) above each flat `16dp` grouped card
  * - `56dp+` rows separated strictly by `0.5dp` inset `HarmonyHairlineDivider` (never top/bottom)
- * - Bug #6, #8, #10, #22 Fixes: theme-aware semantic colors, `FlowRow` badge wrapping,
- *   gesture-bar bottom padding, `rememberSaveable` legal dialog state, and `LazyColumn` paragraph
- *   viewer for 35KB GPLv3/AGPLv3 notices (zero open jank!).
+ * - TalkBack-clean `selectable`/`toggleable` rows, `rememberSaveable` legal dialog + `LazyColumn`
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -85,23 +86,23 @@ fun SettingsScreen(
     ) {
         // Section 1: NFC Tag Target & Access-Bit Mode
         Column {
-            HarmonySubHeader("NFC 标签类型与权限位")
+            HarmonySubHeader(stringResource(R.string.settings_section_tag_type))
             HarmonyCard(contentPadding = PaddingValues(vertical = 4.dp)) {
                 TagTypeSettingRow(
                     selected = s.tagType == TargetTagType.FUID,
-                    title = "FUID 标签 · 87 87 87",
-                    badgeText = "默认推荐",
+                    title = stringResource(R.string.settings_fuid_title),
+                    badgeText = stringResource(R.string.settings_fuid_badge),
                     badgeTone = BadgeTone.SAFE,
-                    subtitle = "硬件写死 Block 0 (UID) 并写入拓竹原厂权限位，AMS 兼容性最稳。",
+                    subtitle = stringResource(R.string.settings_fuid_sub),
                     onClick = { viewModel.setTagType(TargetTagType.FUID) },
                 )
                 HarmonyHairlineDivider()
                 TagTypeSettingRow(
                     selected = s.tagType == TargetTagType.CUID,
-                    title = "CUID (Gen2) 标签",
-                    badgeText = "实验性 · 先单卡实测 AMS",
+                    title = stringResource(R.string.settings_cuid_title),
+                    badgeText = stringResource(R.string.settings_cuid_badge),
                     badgeTone = BadgeTone.WARN,
-                    subtitle = "支持下方 3 种权限位切换；每次写入后自动执行无损 Block-0 防改写自检。",
+                    subtitle = stringResource(R.string.settings_cuid_sub),
                     onClick = { viewModel.setTagType(TargetTagType.CUID) },
                 )
             }
@@ -109,36 +110,36 @@ fun SettingsScreen(
 
         if (s.tagType == TargetTagType.CUID) {
             Column {
-                HarmonySubHeader("CUID 扇区权限位（Bytes 6–8 · GPB=0x69）")
+                HarmonySubHeader(stringResource(R.string.settings_section_cuid_acl))
                 HarmonyCard(contentPadding = PaddingValues(vertical = 4.dp)) {
                     CuidModeRow(
                         selected = s.cuidAccessMode == CuidAccessMode.REUSABLE_8F0787,
-                        title = "8F 07 87 · 实验可复写（CUID 默认）",
-                        subtitle = "保留 Key A 改写扇区尾，支持本 App 擦除复用；注意硬件禁用 Key B 鉴权，建议先实测 AMS。",
+                        title = stringResource(R.string.settings_cuid_8f_title),
+                        subtitle = stringResource(R.string.settings_cuid_8f_sub),
                         accent = colors.alertText,
                         onClick = { viewModel.setCuidAccessMode(CuidAccessMode.REUSABLE_8F0787) },
                     )
                     HarmonyHairlineDivider()
                     CuidModeRow(
                         selected = s.cuidAccessMode == CuidAccessMode.FULL_LOCK_07878F,
-                        title = "07 87 8F · 逻辑全锁（不可逆）",
-                        subtitle = "合规 CUID 芯片上永久锁死全部扇区与控制位，无法再次擦除复用。",
+                        title = stringResource(R.string.settings_cuid_07_title),
+                        subtitle = stringResource(R.string.settings_cuid_07_sub),
                         accent = colors.warningText,
                         onClick = { viewModel.setCuidAccessMode(CuidAccessMode.FULL_LOCK_07878F) },
                     )
                     HarmonyHairlineDivider()
                     CuidModeRow(
                         selected = s.cuidAccessMode == CuidAccessMode.ORIGINAL_878787,
-                        title = "87 87 87 · 原厂权限位（对照测试）",
-                        subtitle = "与原厂完全一致并保留 Key B 鉴权；合规 CUID 可经 Key B 三步擦除，请结合写后自检观察 AMS 是否覆写。",
+                        title = stringResource(R.string.settings_cuid_87_title),
+                        subtitle = stringResource(R.string.settings_cuid_87_sub),
                         accent = colors.confirmText,
                         onClick = { viewModel.setCuidAccessMode(CuidAccessMode.ORIGINAL_878787) },
                     )
                     if (s.cuidAccessMode == CuidAccessMode.FULL_LOCK_07878F) {
                         HarmonyHairlineDivider()
                         HarmonySwitchRow(
-                            title = "07 87 8F 写卡前二次确认保护",
-                            subtitle = "避免误将测试 CUID 永久锁死（建议保持开启）",
+                            title = stringResource(R.string.settings_cuid_07_guard_title),
+                            subtitle = stringResource(R.string.settings_cuid_07_guard_sub),
                             checked = s.confirmFullLockCuid,
                             onCheckedChange = viewModel::setConfirmFullLockCuid,
                         )
@@ -149,7 +150,7 @@ fun SettingsScreen(
 
         // Section 2: Workflow Preferences
         Column {
-            HarmonySubHeader("写卡与拍摄偏好")
+            HarmonySubHeader(stringResource(R.string.settings_section_workflow))
             HarmonyCard(contentPadding = PaddingValues(vertical = 4.dp)) {
                 Column(
                     modifier = Modifier
@@ -158,41 +159,44 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "默认每卷写入标签数",
+                        text = stringResource(R.string.settings_default_tag_count),
                         style = MaterialTheme.typography.titleMedium,
                         color = colors.textPrimary,
                     )
                     SegmentedPillToggle(
-                        options = listOf(2 to "双标 (2片 · 正反双面)", 1 to "单标 (1片)"),
+                        options = listOf(
+                            2 to stringResource(R.string.settings_tag_count_dual),
+                            1 to stringResource(R.string.settings_tag_count_single),
+                        ),
                         selected = s.defaultTagCount,
                         onSelect = viewModel::setDefaultTagCount,
                     )
                 }
                 HarmonyHairlineDivider()
                 HarmonySwitchRow(
-                    title = "1-Dump 稀缺色卡允许同卷镜像",
-                    subtitle = "仅 1 个原始 UID 的色卡默认降级单标；开启后允许单卷正反两面写同一 UID（严禁用于第 2 卷续打）",
+                    title = stringResource(R.string.settings_mirror_title),
+                    subtitle = stringResource(R.string.settings_mirror_sub),
                     checked = s.allowSameSpoolMirror,
                     onCheckedChange = viewModel::setAllowSameSpoolMirror,
                 )
                 HarmonyHairlineDivider()
                 HarmonySwitchRow(
-                    title = "震动反馈",
-                    subtitle = "贴卡接触、第 1 片完成、整卷完成及异常时震动提示",
+                    title = stringResource(R.string.settings_haptics_title),
+                    subtitle = stringResource(R.string.settings_haptics_sub),
                     checked = s.hapticsEnabled,
                     onCheckedChange = viewModel::setHapticsEnabled,
                 )
                 HarmonyHairlineDivider()
                 HarmonySwitchRow(
-                    title = "音效提示",
-                    subtitle = "写卡成功与异常时播放简短提示音（遵循系统静音模式）",
+                    title = stringResource(R.string.settings_sound_title),
+                    subtitle = stringResource(R.string.settings_sound_sub),
                     checked = s.soundEnabled,
                     onCheckedChange = viewModel::setSoundEnabled,
                 )
                 HarmonyHairlineDivider()
                 HarmonySwitchRow(
-                    title = "拍摄界面默认开启补光灯",
-                    subtitle = "补光灯可统一色温稳定 CIELAB 取色；拍摄时也可随时切换",
+                    title = stringResource(R.string.settings_torch_title),
+                    subtitle = stringResource(R.string.settings_torch_sub),
                     checked = s.torchDefaultOn,
                     onCheckedChange = viewModel::setTorchDefaultOn,
                 )
@@ -201,32 +205,26 @@ fun SettingsScreen(
 
         // Section 3: Diagnostics, Official Catalog Stats & Legal Notices
         Column {
-            HarmonySubHeader("离线色卡库、NFC 诊断与许可")
+            HarmonySubHeader(stringResource(R.string.settings_section_diag))
             HarmonyCard(contentPadding = PaddingValues(16.dp)) {
-                val (hwLabel, hwTone) = when (nfcHardwareSupport) {
-                    NfcHardwareSupport.CONFIRMED_MIFARE -> "已声明支持 MIFARE Classic" to BadgeTone.SAFE
-                    NfcHardwareSupport.UNCONFIRMED_UNTIL_TAP -> "就绪（首次贴卡自动检测）" to BadgeTone.INFO
-                    NfcHardwareSupport.NFC_DISABLED -> "系统 NFC 未开启" to BadgeTone.WARN
-                    NfcHardwareSupport.UNSUPPORTED_MIFARE_HARDWARE -> "不支持 MIFARE Classic 1K" to BadgeTone.DANGER
-                    NfcHardwareSupport.NO_NFC_HARDWARE -> "设备无 NFC 硬件" to BadgeTone.DANGER
-                }
+                val (hwLabelRes, hwTone) = NfcStrings.hardwareStatusBadge(nfcHardwareSupport)
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = "NFC 硬件状态",
+                        text = stringResource(R.string.settings_nfc_hw_status),
                         style = MaterialTheme.typography.titleMedium,
                         color = colors.textPrimary,
                     )
-                    StatusPill(text = hwLabel, tone = hwTone)
+                    StatusPill(text = stringResource(hwLabelRes), tone = hwTone)
                 }
 
                 if (s.unsupportedMifareHardware) {
                     Spacer(Modifier.height(10.dp))
                     HarmonySecondaryButton(
-                        text = "清除不支持缓存并重新检测",
+                        text = stringResource(R.string.settings_clear_hw_cache),
                         onClick = {
                             viewModel.clearCachedUnsupportedMifareFlag()
                             onRefreshNfcSupport()
@@ -240,20 +238,30 @@ fun SettingsScreen(
                 Spacer(Modifier.height(12.dp))
 
                 state.stats?.let { st ->
+                    val statsText = if (state.importedDumpCount > 0) {
+                        stringResource(
+                            R.string.settings_catalog_stats_with_import,
+                            st.variantCount,
+                            st.dumpCount,
+                            state.importedDumpCount,
+                            st.totalNaturalPairs,
+                        )
+                    } else {
+                        stringResource(
+                            R.string.settings_catalog_stats,
+                            st.variantCount,
+                            st.dumpCount,
+                            st.totalNaturalPairs,
+                        )
+                    }
                     Text(
-                        text = buildString {
-                            append("官方色卡库：${st.variantCount} 种色卡 · ${st.dumpCount} 份内置 Dump")
-                            if (state.importedDumpCount > 0) {
-                                append(" + ${state.importedDumpCount} 份本机导入")
-                            }
-                            append("（含 ${st.totalNaturalPairs} 对原厂配对）")
-                        },
+                        text = statsText,
                         style = MaterialTheme.typography.bodySmall.tabular(),
                         color = colors.textSecondary,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "上游提交: ${st.upstreamCommit} · 构建时间: ${st.builtAt}",
+                        text = stringResource(R.string.settings_catalog_commit, st.upstreamCommit, st.builtAt),
                         style = MaterialTheme.typography.bodySmall.tabular(monospace = true),
                         color = colors.textTertiary,
                     )
@@ -261,7 +269,7 @@ fun SettingsScreen(
                 }
 
                 Text(
-                    text = "应用源码采用 Apache-2.0 许可；内置 assets/rfid/ 离线数据融合 Bambu-Lab-RFID-Library（GPLv3）与 BambuStudio 官方色卡表（AGPLv3 构建期数据）。",
+                    text = stringResource(R.string.settings_license_summary),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.textSecondary,
                 )
@@ -272,12 +280,12 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     HarmonySecondaryButton(
-                        text = "数据源声明",
+                        text = stringResource(R.string.settings_btn_upstream_notice),
                         onClick = { legalDialogKind = "notice" },
                         modifier = Modifier.weight(1f),
                     )
                     HarmonySecondaryButton(
-                        text = "GPLv3 许可",
+                        text = stringResource(R.string.settings_btn_gpl_license),
                         onClick = { legalDialogKind = "gpl" },
                         modifier = Modifier.weight(1f),
                     )
@@ -288,9 +296,12 @@ fun SettingsScreen(
         Spacer(Modifier.height(12.dp))
     }
 
-    // Bug #22 Fix: rememberSaveable + 32dp HarmonyOS AlertDialog + LazyColumn paragraph viewer (zero 35KB jank!)
+    // Bug #22 Fix: rememberSaveable + 32dp HarmonyOS AlertDialog + LazyColumn paragraph viewer
     legalDialogKind?.let { kind ->
-        val title = if (kind == "notice") "上游数据源说明" else "GPLv3 RFID 数据集许可"
+        val title = stringResource(
+            if (kind == "notice") R.string.settings_dialog_notice_title
+            else R.string.settings_dialog_gpl_title,
+        )
         val body = if (kind == "notice") {
             state.upstreamNotice.ifBlank { "Data sourced from Bambu-Lab-RFID-Library (GPLv3) and BambuStudio color codes." }
         } else {
@@ -328,7 +339,11 @@ fun SettingsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { legalDialogKind = null }) {
-                    Text("关闭", color = colors.brand, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = stringResource(R.string.common_close),
+                        color = colors.brand,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             },
         )

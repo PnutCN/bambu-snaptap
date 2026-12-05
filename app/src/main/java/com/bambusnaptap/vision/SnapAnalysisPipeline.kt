@@ -9,6 +9,7 @@ import com.bambusnaptap.domain.MatchCandidate
 import com.bambusnaptap.domain.MatchMode
 import com.bambusnaptap.domain.OcrSignals
 import com.bambusnaptap.domain.SnapQuery
+import com.bambusnaptap.domain.StickerSurfaceReasonKind
 import com.bambusnaptap.domain.StickyOcrAccumulator
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicBoolean
@@ -25,7 +26,7 @@ data class SnapLiveState(
     val liveMatchMode: MatchMode = MatchMode.COLOR_ONLY,
     val suggestOcrOnlyForCardboard: Boolean = false,
     val stickerSurfaceAutoDeprioritized: Boolean = false,
-    val stickerSurfaceReason: String? = null,
+    val stickerSurfaceReasonKind: StickerSurfaceReasonKind? = null,
     val crosshairOverlapsText: Boolean = false,
     val ocrOnlyMode: Boolean = false,
     val torchOn: Boolean = false,
@@ -129,7 +130,7 @@ class SnapAnalysisPipeline(
                 liveCandidates = emptyList(),
                 suggestOcrOnlyForCardboard = false,
                 stickerSurfaceAutoDeprioritized = false,
-                stickerSurfaceReason = null,
+                stickerSurfaceReasonKind = null,
                 crosshairOverlapsText = false,
                 ocrOnlyMode = false,
             )
@@ -262,7 +263,7 @@ class SnapAnalysisPipeline(
                 liveMatchMode = result.mode,
                 suggestOcrOnlyForCardboard = result.suggestOcrOnlyForCardboard,
                 stickerSurfaceAutoDeprioritized = result.stickerSurfaceAutoDeprioritized,
-                stickerSurfaceReason = result.stickerSurfaceReason,
+                stickerSurfaceReasonKind = result.stickerSurfaceReasonKind,
                 crosshairOverlapsText = overlapActive,
             )
         }

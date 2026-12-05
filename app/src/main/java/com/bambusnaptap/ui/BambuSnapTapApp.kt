@@ -8,10 +8,9 @@ import android.content.IntentFilter
 import android.nfc.NfcAdapter
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +24,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -47,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +60,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bambusnaptap.AppContainer
+import com.bambusnaptap.R
 import com.bambusnaptap.data.AppSettings
 import com.bambusnaptap.nfc.NfcHardwareSupport
 import com.bambusnaptap.ui.catalog.CatalogScreen
@@ -78,14 +81,14 @@ import com.bambusnaptap.ui.write.TapWriteSheet
 import com.bambusnaptap.ui.write.TapWriteViewModel
 
 enum class MainTab(
-    val label: String,
-    val title: String,
+    @StringRes val labelRes: Int,
+    @StringRes val titleRes: Int,
     val icon: ImageVector,
 ) {
-    SNAP("一拍", "一拍匹配", SnapTapIcons.CameraSnap),
-    CATALOG("色卡", "离线色卡库", SnapTapIcons.PaletteCatalog),
-    INSPECTOR("读卡", "标签查验与擦除", SnapTapIcons.NfcWave),
-    LEDGER("台账", "料卷与 UID 台账", SnapTapIcons.SpoolLedger),
+    SNAP(R.string.tab_snap, R.string.title_snap, SnapTapIcons.CameraSnap),
+    CATALOG(R.string.tab_catalog, R.string.title_catalog, SnapTapIcons.PaletteCatalog),
+    INSPECTOR(R.string.tab_inspector, R.string.title_inspector, SnapTapIcons.NfcWave),
+    LEDGER(R.string.tab_ledger, R.string.title_ledger, SnapTapIcons.SpoolLedger),
 }
 
 @Composable
@@ -227,10 +230,10 @@ fun BambuSnapTapApp(
             .fillMaxSize()
             .background(if (isFullBleedCamera) Color.Black else colors.canvas),
     ) {
-        // HarmonyOS NEXT Flat Title Bar (hidden ONLY on full-bleed camera "一拍" where ⚙️ floats in-viewfinder!)
+        // HarmonyOS NEXT Flat Title Bar (hidden ONLY on full-bleed camera Snap tab where ⚙️ floats in-viewfinder!)
         if (!isFullBleedCamera) {
             HarmonyTitleBar(
-                title = if (showSettings) "设置" else currentTab.title,
+                title = stringResource(if (showSettings) R.string.title_settings else currentTab.titleRes),
                 isSubPage = showSettings,
                 onBack = { showSettings = false },
                 onOpenSettings = { showSettings = true },
@@ -365,7 +368,7 @@ fun BambuSnapTapApp(
  * HarmonyOS NEXT Flat `56dp` Title Bar (`titlebar-0000001929842344.md`):
  * - Seamless canvas background (`0dp` elevation), `16dp` outer horizontal padding
  * - Root tabs: `Title_M 24sp Bold` + circular `40dp` Settings icon button (`48dp` touch target)
- * - Sub-page (`设置`): circular `40dp` Back icon button + `Title_S 20sp Bold`
+ * - Sub-page (Settings): circular `40dp` Back icon button + `Title_S 20sp Bold`
  */
 @Composable
 private fun HarmonyTitleBar(
@@ -387,7 +390,7 @@ private fun HarmonyTitleBar(
         if (isSubPage) {
             HarmonyCircularIconButton(
                 icon = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "返回",
+                contentDescription = stringResource(R.string.cd_back),
                 onClick = onBack,
             )
             Spacer(Modifier.width(4.dp))
@@ -409,7 +412,7 @@ private fun HarmonyTitleBar(
         if (!isSubPage) {
             HarmonyCircularIconButton(
                 icon = Icons.Default.Settings,
-                contentDescription = "设置",
+                contentDescription = stringResource(R.string.cd_settings),
                 onClick = onOpenSettings,
             )
         }
@@ -450,6 +453,7 @@ private fun HarmonyBottomTabBar(
             MainTab.entries.forEach { tab ->
                 val selected = currentTab == tab
                 val tint = if (selected) activeTint else inactiveTint
+                val label = stringResource(tab.labelRes)
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -464,13 +468,13 @@ private fun HarmonyBottomTabBar(
                 ) {
                     Icon(
                         imageVector = tab.icon,
-                        contentDescription = tab.label,
+                        contentDescription = label,
                         tint = tint,
                         modifier = Modifier.size(24.dp),
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = tab.label,
+                        text = label,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         color = tint,
@@ -505,7 +509,7 @@ private fun NfcHardwareGuardBanner(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "NFC 未开启 · 点此前往系统设置打开",
+                    text = stringResource(R.string.nfc_banner_disabled),
                     color = fg,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
@@ -515,7 +519,7 @@ private fun NfcHardwareGuardBanner(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "去打开 →",
+                    text = stringResource(R.string.nfc_banner_open_action),
                     color = fg,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
@@ -533,7 +537,7 @@ private fun NfcHardwareGuardBanner(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
                 Text(
-                    text = "当前手机硬件不支持 MIFARE Classic 1K 写卡（仅可浏览目录与拍照识别）",
+                    text = stringResource(R.string.nfc_banner_unsupported_mifare),
                     color = fg,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
@@ -551,7 +555,7 @@ private fun NfcHardwareGuardBanner(
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
                 Text(
-                    text = "当前设备无 NFC 模块（仅可浏览色卡与拍照识别）",
+                    text = stringResource(R.string.nfc_banner_no_hardware),
                     color = fg,
                     style = MaterialTheme.typography.labelMedium,
                 )

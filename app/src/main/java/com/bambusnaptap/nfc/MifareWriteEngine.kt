@@ -43,16 +43,18 @@ class MifareWriteEngine(
         val block0Check = AccessBits.validateBlock0(targetBlock0)
         if (!block0Check.valid) {
             return WriteOutcome.Error(
-                NfcErrorCode.INVALID_DUMP_BCC_OR_HEADER,
-                "固件数据包 Block 0 校验失败，已中止写入：${block0Check.reason}",
+                code = NfcErrorCode.INVALID_DUMP_BCC_OR_HEADER,
+                message = "固件数据包 Block 0 校验失败，已中止写入：${block0Check.reason}",
+                detail = NfcErrorDetail.INVALID_BLOCK0_HEADER,
             )
         }
         val targetKeys = BambuHkdf.deriveKeys(targetUid)
         val targetTrailers = SectorTrailerBuilder.buildAllForUid(targetUid, effectiveMode, AccessBitMode.GPB_BAMBU)
         if (targetTrailers.any { !AccessBits.isWhitelistedValidTrailer(it) }) {
             return WriteOutcome.Error(
-                NfcErrorCode.INVALID_DUMP_BCC_OR_HEADER,
-                "扇区尾权限位校验异常，已阻止写入以防锁死卡片",
+                code = NfcErrorCode.INVALID_DUMP_BCC_OR_HEADER,
+                message = "扇区尾权限位校验异常，已阻止写入以防锁死卡片",
+                detail = NfcErrorDetail.INVALID_TRAILER_ACL,
             )
         }
 
@@ -66,16 +68,19 @@ class MifareWriteEngine(
             val probe = TagProbe.probeForWrite(io, workingSession)
             when (probe.classification) {
                 TagClassification.UNSUPPORTED_TAG_TYPE -> return WriteOutcome.Error(
-                    NfcErrorCode.UNSUPPORTED_TAG_TYPE,
-                    "不支持的 NFC 标签（需 MIFARE Classic 1K，ATQA=04 00，SAK=08）",
+                    code = NfcErrorCode.UNSUPPORTED_TAG_TYPE,
+                    message = "不支持的 NFC 标签（需 MIFARE Classic 1K，ATQA=04 00，SAK=08）",
+                    detail = NfcErrorDetail.UNSUPPORTED_TAG_TYPE,
                 )
                 TagClassification.FOREIGN_OR_LOCKED -> return WriteOutcome.Error(
-                    NfcErrorCode.FOREIGN_OR_LOCKED_TAG,
-                    "检测到非空白/非拓竹密钥卡（可能是门禁卡或交通卡），已安全中止",
+                    code = NfcErrorCode.FOREIGN_OR_LOCKED_TAG,
+                    message = "检测到非空白/非拓竹密钥卡（可能是门禁卡或交通卡），已安全中止",
+                    detail = NfcErrorDetail.FOREIGN_OR_LOCKED_TAG,
                 )
                 TagClassification.BAMBU_LOCKED_07878F -> return WriteOutcome.Error(
-                    NfcErrorCode.PERMANENTLY_LOCKED_07878F,
-                    "此标签已为 07 87 8F 永久软件锁死状态，无法覆写，请更换空白卡",
+                    code = NfcErrorCode.PERMANENTLY_LOCKED_07878F,
+                    message = "此标签已为 07 87 8F 永久软件锁死状态，无法覆写，请更换空白卡",
+                    detail = NfcErrorDetail.PERMANENTLY_LOCKED_07878F,
                 )
                 TagClassification.BAMBU_REUSABLE_8F0787,
                 TagClassification.BAMBU_ORIGINAL_878787,
@@ -140,9 +145,18 @@ class MifareWriteEngine(
                                 uidHex = unlock.uidHex,
                                 restoredAcl = unlock.restoredAcl,
                                 message = unlock.message,
+                                rollbackSucceeded = unlock.rollbackSucceeded,
                             )
                         is CuidWipeEngine.UnlockResult.Error ->
-                            return WriteOutcome.Error(unlock.code, unlock.message, unlock.cause)
+                            return WriteOutcome.Error(
+                                code = unlock.code,
+                                message = unlock.message,
+                                cause = unlock.cause,
+                                detail = unlock.detail,
+                                sector = unlock.sector,
+                                blockInSector = unlock.blockInSector,
+                                expectedMode = unlock.expectedMode,
+                            )
                         is CuidWipeEngine.UnlockResult.UnlockedToFactoryKeys -> {
                             // Tag is now unlocked to FF..FF across all 16 sectors; proceed to Step 1
                         }
@@ -177,15 +191,19 @@ class MifareWriteEngine(
                     }
                     if (!dataMatches) {
                         return WriteOutcome.Error(
-                            NfcErrorCode.VERIFY_MISMATCH,
-                            "断点恢复校验失败：扇区 $s 已锁但数据与目标不一致，已安全中止",
+                            code = NfcErrorCode.VERIFY_MISMATCH,
+                            message = "断点恢复校验失败：扇区 $s 已锁但数据与目标不一致，已安全中止",
+                            detail = NfcErrorDetail.TEAR_RESUME_DATA_MISMATCH,
+                            sector = s,
                         )
                     }
                     sectorStates[s] = SectorResumeState.ALREADY_LOCKED_TARGET
                 } else {
                     return WriteOutcome.Error(
-                        NfcErrorCode.FOREIGN_OR_LOCKED_TAG,
-                        "预检失败：扇区 $s 无法认证，未写入任何数据（卡片完好）",
+                        code = NfcErrorCode.FOREIGN_OR_LOCKED_TAG,
+                        message = "预检失败：扇区 $s 无法认证，未写入任何数据（卡片完好）",
+                        detail = NfcErrorDetail.PRECHECK_SECTOR_AUTH_FAILED,
+                        sector = s,
                     )
                 }
                 onProgress(WriteProgress(WritePhase.PRECHECK, s + 1, 16, "1/4 扇区预检 ${s + 1}/16"))
@@ -261,12 +279,23 @@ class MifareWriteEngine(
 
             // Step 3: Write Block 0 (UID + Mfr Data) — SKIP if already identical (crucial for FUID tear resume!)
             workingSession = workingSession.copy(phaseReached = WritePhase.WRITING_BLOCK_0)
-            onProgress(WriteProgress(WritePhase.WRITING_BLOCK_0, 0, 1, "3/4 正在写入 Block 0 (UID: $targetUidHex)..."))
+            onProgress(
+                WriteProgress(
+                    phase = WritePhase.WRITING_BLOCK_0,
+                    completedUnits = 0,
+                    totalUnits = 1,
+                    message = "3/4 正在写入 Block 0 (UID: $targetUidHex)...",
+                    targetUidHex = targetUidHex,
+                ),
+            )
             if (!block0AlreadyMatches) {
                 if (sectorStates[0] == SectorResumeState.ALREADY_LOCKED_TARGET) {
                     return WriteOutcome.Error(
-                        NfcErrorCode.VERIFY_MISMATCH,
-                        "扇区 0 已锁且 Block 0 与目标不匹配",
+                        code = NfcErrorCode.VERIFY_MISMATCH,
+                        message = "扇区 0 已锁且 Block 0 与目标不匹配",
+                        detail = NfcErrorDetail.SECTOR0_BLOCK0_MISMATCH,
+                        sector = 0,
+                        blockInSector = 0,
                     )
                 }
                 if (!io.authenticateSectorWithKeyA(0, AccessBitMode.KEY_DEFAULT_FF)) {
@@ -293,9 +322,12 @@ class MifareWriteEngine(
 
                     if (reconnectedOldUid != null && !reconnectedOldUid.contentEquals(targetBlock0)) {
                         return WriteOutcome.Error(
-                            NfcErrorCode.GENUINE_READONLY_BLOCK0,
-                            "写入 Block 0 被芯片拒绝（普通只读 MIFARE 卡或已熔断 FUID），所有扇区密钥未改动，请更换空白 FUID/CUID 卡",
-                            e,
+                            code = NfcErrorCode.GENUINE_READONLY_BLOCK0,
+                            message = "写入 Block 0 被芯片拒绝（普通只读 MIFARE 卡或已熔断 FUID），所有扇区密钥未改动，请更换空白 FUID/CUID 卡",
+                            cause = e,
+                            detail = NfcErrorDetail.GENUINE_READONLY_BLOCK0,
+                            sector = 0,
+                            blockInSector = 0,
                         )
                     }
                     // RF dropped right on Block 0 write (common on some FUID/CUID chips when UID changes)
@@ -311,7 +343,15 @@ class MifareWriteEngine(
                 }
             }
             workingSession = workingSession.copy(uidAlreadyWritten = true)
-            onProgress(WriteProgress(WritePhase.WRITING_BLOCK_0, 1, 1, "3/4 Block 0 写入完成"))
+            onProgress(
+                WriteProgress(
+                    phase = WritePhase.WRITING_BLOCK_0,
+                    completedUnits = 1,
+                    totalUnits = 1,
+                    message = "3/4 Block 0 写入完成",
+                    targetUidHex = targetUidHex,
+                ),
+            )
 
             // Step 4: Write Sector Trailers LAST — S1..S15 FIRST, then Sector 0 Trailer (Block 3) VERY LAST!
             workingSession = workingSession.copy(phaseReached = WritePhase.LOCKING_TRAILERS)
@@ -385,7 +425,14 @@ class MifareWriteEngine(
                 )
             }
             if (verifyError != null) {
-                return WriteOutcome.Error(NfcErrorCode.VERIFY_MISMATCH, verifyError)
+                return WriteOutcome.Error(
+                    code = NfcErrorCode.VERIFY_MISMATCH,
+                    message = verifyError.message,
+                    detail = verifyError.detail,
+                    sector = verifyError.sector,
+                    blockInSector = verifyError.blockInSector,
+                    expectedMode = verifyError.expectedMode,
+                )
             }
 
             val selfTest = runCuidBlock0SelfTest(
@@ -405,18 +452,36 @@ class MifareWriteEngine(
                 recoveredFromTear = recoveredFromTear,
             )
         } catch (e: IOException) {
-            WriteOutcome.Error(NfcErrorCode.RF_IO_ERROR, "NFC 通信中断：${e.message ?: "请保持标签紧贴手机背面 NFC 区域"}", e)
+            WriteOutcome.Error(
+                code = NfcErrorCode.RF_IO_ERROR,
+                message = "NFC 通信中断：${e.message ?: "请保持标签紧贴手机背面 NFC 区域"}",
+                cause = e,
+                detail = NfcErrorDetail.RF_IO_INTERRUPTED,
+            )
         } catch (e: IllegalStateException) {
-            WriteOutcome.Error(NfcErrorCode.RF_IO_ERROR, "NFC 连接状态异常：${e.message ?: "请重新轻贴标签"}", e)
+            WriteOutcome.Error(
+                code = NfcErrorCode.RF_IO_ERROR,
+                message = "NFC 连接状态异常：${e.message ?: "请重新轻贴标签"}",
+                cause = e,
+                detail = NfcErrorDetail.NFC_STATE_INVALID,
+            )
         } finally {
             io.close()
         }
     }
 
+    private data class VerifyMismatch(
+        val detail: NfcErrorDetail,
+        val sector: Int,
+        val blockInSector: Int? = null,
+        val expectedMode: AccessBitMode? = null,
+        val message: String,
+    )
+
     /**
      * Verifies all 16 sectors authenticate with derived Key A (and Key B when supported), all 48 data
      * blocks match [payload] byte-for-byte, and all 16 trailers carry [effectiveMode] + GPB `0x69`.
-     * Returns null on pass, or an error message on mismatch.
+     * Returns null on pass, or a structured [VerifyMismatch] on mismatch.
      */
     @Throws(IOException::class)
     private fun verifyFullReadback(
@@ -425,30 +490,54 @@ class MifareWriteEngine(
         targetKeys: BambuHkdf.DerivedKeySet,
         effectiveMode: AccessBitMode,
         onSectorVerified: (Int) -> Unit = {},
-    ): String? {
+    ): VerifyMismatch? {
         for (s in 0..15) {
             if (!TagProbe.safeAuthA(io, s, targetKeys.keyA(s))) {
-                return "回读校验失败：扇区 $s 拓竹 Key A 认证失败"
+                return VerifyMismatch(
+                    detail = NfcErrorDetail.VERIFY_KEY_A_AUTH_FAILED,
+                    sector = s,
+                    message = "回读校验失败：扇区 $s 拓竹 Key A 认证失败",
+                )
             }
             for (b in 0..2) {
                 val actual = io.readBlock(s * 4 + b)
                 if (!actual.contentEquals(payload.dataBlock(s, b))) {
-                    return "回读校验失败：扇区 $s 块 $b 数据不匹配"
+                    return VerifyMismatch(
+                        detail = NfcErrorDetail.VERIFY_DATA_BLOCK_MISMATCH,
+                        sector = s,
+                        blockInSector = b,
+                        message = "回读校验失败：扇区 $s 块 $b 数据不匹配",
+                    )
                 }
             }
             val tr = io.readBlock(s * 4 + 3)
             val actualMode = AccessBitMode.fromAccessBytes(tr[6], tr[7], tr[8])
             if (actualMode != effectiveMode || tr[9] != AccessBitMode.GPB_BAMBU) {
-                return "回读校验失败：扇区 $s 权限位不匹配（期望 ${effectiveMode.hexCode} 69）"
+                return VerifyMismatch(
+                    detail = NfcErrorDetail.VERIFY_TRAILER_ACL_MISMATCH,
+                    sector = s,
+                    blockInSector = 3,
+                    expectedMode = effectiveMode,
+                    message = "回读校验失败：扇区 $s 权限位不匹配（期望 ${effectiveMode.hexCode} 69）",
+                )
             }
             if (effectiveMode.keyBAuthSupported) {
                 if (!TagProbe.safeAuthB(io, s, targetKeys.keyB(s))) {
-                    return "回读校验失败：扇区 $s Key B 认证失败"
+                    return VerifyMismatch(
+                        detail = NfcErrorDetail.VERIFY_KEY_B_AUTH_FAILED,
+                        sector = s,
+                        message = "回读校验失败：扇区 $s Key B 认证失败",
+                    )
                 }
             } else {
                 // Under 8F 07 87, Key B is readable in plaintext via Key A (NXP Table 6 Note 1)
                 if (!tr.copyOfRange(10, 16).contentEquals(targetKeys.keyB(s))) {
-                    return "回读校验失败：扇区 $s Key B 字段不匹配"
+                    return VerifyMismatch(
+                        detail = NfcErrorDetail.VERIFY_KEY_B_FIELD_MISMATCH,
+                        sector = s,
+                        blockInSector = 3,
+                        message = "回读校验失败：扇区 $s Key B 字段不匹配",
+                    )
                 }
             }
             onSectorVerified(s + 1)

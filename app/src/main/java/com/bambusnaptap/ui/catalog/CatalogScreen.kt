@@ -24,10 +24,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bambusnaptap.R
 import com.bambusnaptap.data.FilamentVariant
 import com.bambusnaptap.domain.VariantCapacity
 import com.bambusnaptap.ui.components.BadgeTone
@@ -41,15 +43,20 @@ import com.bambusnaptap.ui.components.SegmentedPillToggle
 import com.bambusnaptap.ui.components.SpoolCapacityBadge
 import com.bambusnaptap.ui.components.StatusPill
 import com.bambusnaptap.ui.components.SwatchPreview
+import com.bambusnaptap.ui.i18n.asString
+import com.bambusnaptap.ui.i18n.isChineseLocale
+import com.bambusnaptap.ui.i18n.localizedCategoryName
+import com.bambusnaptap.ui.i18n.primaryDisplayName
+import com.bambusnaptap.ui.i18n.secondaryDisplayName
 import com.bambusnaptap.ui.theme.HarmonyTheme
 import com.bambusnaptap.ui.theme.tabular
 
 /**
- * HarmonyOS NEXT Offline Filament Catalog (`348`-color official catalog):
- * - `16dp` outer margins, `44dp` capsule Search Bar with `ImeAction.Search` & `imePadding()` (Bug #10)
- * - `SegmentedPillToggle` switching `全部官方` vs `内置可写`
- * - `40dp` capsule filter chips, flat `16dp` cards, `FlowRow` badges (Bug #8)
- * - Official-only (0-dump) variants display `官方已收录 · 暂缺固件` + 1-tap `用同材质相近色写卡`
+ * HarmonyOS NEXT Offline Filament Catalog (`348`-color official catalog, 100% localized EN/ZH):
+ * - `16dp` outer margins, `44dp` capsule Search Bar with `ImeAction.Search` & `imePadding()`
+ * - `SegmentedPillToggle` switching All Official vs Writable
+ * - `40dp` capsule filter chips, flat `16dp` cards, `FlowRow` badges
+ * - Official-only (0-dump) variants display `Official · No Dump` + 1-tap `Write Closest Match`
  */
 @Composable
 fun CatalogScreen(
@@ -59,6 +66,7 @@ fun CatalogScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = HarmonyTheme.colors
+    val isZh = isChineseLocale()
 
     Column(
         modifier = modifier
@@ -69,7 +77,7 @@ fun CatalogScreen(
         HarmonyCapsuleSearchBar(
             query = state.query,
             onQueryChange = viewModel::setQuery,
-            placeholder = "搜色名 / 材质 / 编号（如 炭黑、Matte、PETG HF）",
+            placeholder = stringResource(R.string.catalog_search_placeholder),
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
         )
 
@@ -77,8 +85,8 @@ fun CatalogScreen(
         if (state.totalVariantCount > 0) {
             SegmentedPillToggle(
                 options = listOf(
-                    CatalogFilterMode.ALL_OFFICIAL to "全部官方 (${state.totalVariantCount})",
-                    CatalogFilterMode.WRITABLE_ONLY to "当前可写 (${state.writableVariantCount})",
+                    CatalogFilterMode.ALL_OFFICIAL to stringResource(R.string.catalog_filter_all, state.totalVariantCount),
+                    CatalogFilterMode.WRITABLE_ONLY to stringResource(R.string.catalog_filter_writable, state.writableVariantCount),
                 ),
                 selected = state.filterMode,
                 onSelect = viewModel::setFilterMode,
@@ -96,13 +104,13 @@ fun CatalogScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             HarmonyCapsuleChip(
-                label = "全部材质",
+                label = stringResource(R.string.catalog_all_materials),
                 selected = state.selectedCategory == null,
                 onClick = { viewModel.selectCategory(null) },
             )
             state.categories.forEach { cat ->
                 HarmonyCapsuleChip(
-                    label = cat,
+                    label = localizedCategoryName(cat),
                     selected = state.selectedCategory == cat,
                     onClick = {
                         viewModel.selectCategory(if (state.selectedCategory == cat) null else cat)
@@ -121,7 +129,7 @@ fun CatalogScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 HarmonyCapsuleChip(
-                    label = "全部子类",
+                    label = stringResource(R.string.catalog_all_subtypes),
                     selected = state.selectedMaterial == null,
                     onClick = { viewModel.selectMaterial(null) },
                 )
@@ -160,12 +168,12 @@ fun CatalogScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Text(
-                                text = state.loadError ?: "加载失败",
+                                text = state.loadError?.asString() ?: stringResource(R.string.catalog_load_failed),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.warningText,
                             )
                             HarmonyPrimaryButton(
-                                text = "重试加载色卡库",
+                                text = stringResource(R.string.catalog_retry_load),
                                 onClick = viewModel::retryLoadCatalog,
                             )
                         }
@@ -185,7 +193,7 @@ fun CatalogScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
-                            text = "未找到匹配色卡，请尝试更短关键词或清空筛选",
+                            text = stringResource(R.string.catalog_empty_search),
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.textSecondary,
                         )
@@ -195,7 +203,7 @@ fun CatalogScreen(
                             state.filterMode != CatalogFilterMode.ALL_OFFICIAL
                         ) {
                             HarmonySecondaryButton(
-                                text = "清空筛选条件",
+                                text = stringResource(R.string.catalog_clear_filters),
                                 onClick = viewModel::clearAllFilters,
                                 tinted = true,
                             )
@@ -219,6 +227,7 @@ fun CatalogScreen(
                             ?.let { state.variantsById[it] }
                         CatalogVariantCard(
                             variant = variant,
+                            isZh = isZh,
                             capacity = capacity,
                             sampleWeightOnlyG = state.sampleWeightByVariant[variant.id],
                             closestWritable = closestWritable,
@@ -235,6 +244,7 @@ fun CatalogScreen(
 @Composable
 private fun CatalogVariantCard(
     variant: FilamentVariant,
+    isZh: Boolean,
     capacity: VariantCapacity?,
     sampleWeightOnlyG: Int?,
     closestWritable: FilamentVariant?,
@@ -243,6 +253,8 @@ private fun CatalogVariantCard(
     val colors = HarmonyTheme.colors
     val totalDumps = capacity?.totalDumps ?: variant.dumps.size
     val isWritable = totalDumps > 0
+    val primaryName = variant.primaryDisplayName(isZh)
+    val secondaryName = variant.secondaryDisplayName(isZh)
 
     HarmonyCard(
         onClick = if (isWritable) {
@@ -275,15 +287,15 @@ private fun CatalogVariantCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        text = variant.nameZh.ifBlank { variant.nameEn },
+                        text = primaryName,
                         style = MaterialTheme.typography.titleMedium,
                         color = colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (variant.nameZh.isNotBlank() && variant.nameEn.isNotBlank()) {
+                    if (secondaryName != null) {
                         Text(
-                            text = variant.nameEn,
+                            text = secondaryName,
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textSecondary,
                             maxLines = 1,
@@ -306,11 +318,15 @@ private fun CatalogVariantCard(
                             modifier = Modifier.align(Alignment.CenterVertically),
                         )
                     }
-                    val meta = buildString {
-                        if (variant.minHotendC > 0 && variant.maxHotendC > 0) {
-                            append("${variant.minHotendC}-${variant.maxHotendC}°C · ")
-                        }
-                        append("${totalDumps}卡库")
+                    val meta = if (variant.minHotendC > 0 && variant.maxHotendC > 0) {
+                        stringResource(
+                            R.string.catalog_hotend_and_dumps,
+                            variant.minHotendC,
+                            variant.maxHotendC,
+                            totalDumps,
+                        )
+                    } else {
+                        stringResource(R.string.catalog_dump_count, totalDumps)
                     }
                     Text(
                         text = meta,
@@ -333,7 +349,7 @@ private fun CatalogVariantCard(
                         )
                         if (capacity.importedDumps > 0) {
                             StatusPill(
-                                text = "含本机导入 ${capacity.importedDumps} 份",
+                                text = stringResource(R.string.catalog_imported_dumps_badge, capacity.importedDumps),
                                 tone = BadgeTone.INFO,
                             )
                         }
@@ -343,7 +359,7 @@ private fun CatalogVariantCard(
 
             if (isWritable) {
                 Text(
-                    text = "写卡",
+                    text = stringResource(R.string.catalog_action_write),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.brand,
@@ -357,15 +373,15 @@ private fun CatalogVariantCard(
             HarmonyHairlineDivider(horizontalInset = 0.dp)
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "该官方色卡暂缺社区固件，可在「读卡」页扫描手头原厂耗材一键导入本机。",
+                text = stringResource(R.string.catalog_official_no_dump_hint),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textSecondary,
             )
             if (closestWritable != null) {
                 Spacer(Modifier.height(8.dp))
-                val closestName = closestWritable.nameZh.ifBlank { closestWritable.nameEn }
+                val closestName = closestWritable.primaryDisplayName(isZh)
                 HarmonySecondaryButton(
-                    text = "用同材质相近色写卡 · $closestName",
+                    text = stringResource(R.string.catalog_use_closest_writable, closestName),
                     onClick = { onSelectVariant(closestWritable) },
                     tinted = true,
                     modifier = Modifier.fillMaxWidth(),

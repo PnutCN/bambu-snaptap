@@ -1,5 +1,6 @@
 package com.bambusnaptap.ui.components
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,10 +20,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bambusnaptap.R
 import com.bambusnaptap.ui.theme.HarmonyTheme
 
 /**
@@ -53,22 +56,23 @@ fun parseBambuRgba(rgbaHex: String): Color {
     }
 }
 
-fun finishDisplayLabel(finish: String): String? = when (finish.lowercase()) {
-    "matte" -> "哑光"
-    "silk" -> "丝绸"
-    "metal" -> "金属"
-    "sparkle" -> "星耀"
-    "galaxy" -> "星空"
-    "marble" -> "大理石"
-    "wood" -> "木质"
-    "glow" -> "夜光"
-    "translucent" -> "半透"
-    "cf" -> "碳纤"
-    "gf" -> "玻纤"
-    "aero" -> "发泡"
-    "tough" -> "高韧"
-    "support" -> "支撑"
-    "flexible" -> "软胶"
+@StringRes
+fun finishDisplayLabelRes(finish: String): Int? = when (finish.lowercase()) {
+    "matte" -> R.string.swatch_tag_matte
+    "silk" -> R.string.swatch_tag_silk
+    "metal" -> R.string.swatch_tag_metal
+    "sparkle" -> R.string.swatch_tag_sparkle
+    "galaxy" -> R.string.swatch_tag_galaxy
+    "marble" -> R.string.swatch_tag_marble
+    "wood" -> R.string.swatch_tag_wood
+    "glow" -> R.string.swatch_tag_glow
+    "translucent" -> R.string.swatch_tag_translucent
+    "cf" -> R.string.swatch_tag_cf
+    "gf" -> R.string.swatch_tag_gf
+    "aero" -> R.string.swatch_tag_aero
+    "tough" -> R.string.swatch_tag_tough
+    "support" -> R.string.swatch_tag_support
+    "flexible" -> R.string.swatch_tag_flexible
     else -> null
 }
 
@@ -94,15 +98,16 @@ fun SwatchPreview(
     val shape = RoundedCornerShape(cornerRadius)
     val isTranslucent = alpha < 255 || colorType.equals("clear", true) || colorType.equals("translucent", true)
     val isShiny = finish.lowercase() in setOf("silk", "metal", "sparkle", "galaxy")
-    val badge = remember(colorType, finish) {
+    val badgeRes = remember(colorType, finish) {
         when {
-            colorType.equals("dual", true) -> "双色"
-            colorType.equals("multi", true) -> "多色"
-            colorType.equals("gradient", true) -> "渐变"
-            colorType.equals("clear", true) -> "透明"
-            else -> finishDisplayLabel(finish)
+            colorType.equals("dual", true) -> R.string.swatch_tag_dual
+            colorType.equals("multi", true) -> R.string.swatch_tag_multi
+            colorType.equals("gradient", true) -> R.string.swatch_tag_gradient
+            colorType.equals("clear", true) -> R.string.swatch_tag_clear
+            else -> finishDisplayLabelRes(finish)
         }
     }
+    val badge = badgeRes?.let { stringResource(it) }
 
     Box(
         modifier = modifier

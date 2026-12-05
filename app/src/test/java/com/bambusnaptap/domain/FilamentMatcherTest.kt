@@ -13,6 +13,7 @@ import com.bambusnaptap.data.FinishType
 import com.bambusnaptap.data.LabColor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -551,5 +552,122 @@ class FilamentMatcherTest {
             )
             assertEquals("Expected PETG HF/Cream #1 for '$label'", "PETG/PETG HF/Cream", hfOnlyCream.candidates[0].variant.id)
         }
+    }
+
+    @Test
+    fun reasonKindAndStickerSurfaceReasonKind_coverAllModesAndConflicts() {
+        val whiteLab = ColorMath.rgbaHexToLab("FFFFFFFF")
+        val blackLab = ColorMath.rgbaHexToLab("000000FF")
+        val whitePaper = LabColor(92.0, -0.5, 2.0)
+        val cardboard = LabColor(60.0, 9.0, 22.0)
+
+        // 1) EXACT_CODE
+        val exactRes = matcher.match(
+            catalog,
+            SnapQuery(primaryLab = blackLab, ocrSignals = OcrSignals(exactCodes = setOf("10101"), basePolymers = setOf("PLA"))),
+        )
+        assertEquals(MatchReasonKind.EXACT_CODE, exactRes.candidates.first().reasonKind)
+        assertNull(exactRes.stickerSurfaceReasonKind)
+
+        // 2) OCR_ONLY modes (mat+color, mat-only, generic)
+        val ocrMatColor = matcher.match(
+            catalog,
+            SnapQuery(ignoreColor = true, ocrSignals = OcrSignals(basePolymers = setOf("PLA"), colorKeywords = setOf("black"))),
+        )
+        assertEquals(MatchReasonKind.OCR_ONLY_MAT_COLOR, ocrMatColor.candidates.first().reasonKind)
+
+        val ocrMat = matcher.match(
+            catalog,
+            SnapQuery(ignoreColor = true, ocrSignals = OcrSignals(basePolymers = setOf("PLA"))),
+        )
+        assertEquals(MatchReasonKind.OCR_ONLY_MAT, ocrMat.candidates.first().reasonKind)
+
+        val ocrGeneric = matcher.match(
+            catalog,
+            SnapQuery(ignoreColor = true, ocrSignals = OcrSignals(colorKeywords = setOf("black"))),
+        )
+        assertEquals(MatchReasonKind.OCR_ONLY_GENERIC, ocrGeneric.candidates.first().reasonKind)
+
+        // 3) Sticker surface conflicts -> WHITE_PAPER_CONFLICT, CARDBOARD_CONFLICT, CROSSHAIR_ON_TEXT
+        val whiteConflict = matcher.match(
+            catalog,
+            SnapQuery(primaryLab = whitePaper, ocrSignals = OcrSignals(basePolymers = setOf("PLA"), colorKeywords = setOf("black"))),
+        )
+        assertEquals(StickerSurfaceReasonKind.WHITE_PAPER_CONFLICT, whiteConflict.stickerSurfaceReasonKind)
+        assertEquals(MatchReasonKind.STICKER_PRIORITY_MAT_COLOR, whiteConflict.candidates.first().reasonKind)
+
+        val whiteColorOnlyConflict = matcher.match(
+            catalog,
+            SnapQuery(primaryLab = whitePaper, ocrSignals = OcrSignals(colorKeywords = setOf("black"))),
+        )
+        assertEquals(StickerSurfaceReasonKind.WHITE_PAPER_CONFLICT, whiteColorOnlyConflict.stickerSurfaceReasonKind)
+        assertEquals(MatchReasonKind.STICKER_PRIORITY_COLOR, whiteColorOnlyConflict.candidates.first().reasonKind)
+
+        val cardboardConflict = matcher.match(
+            catalog,
+            SnapQuery(primaryLab = cardboard, ocrSignals = OcrSignals(basePolymers = setOf("PLA"), colorKeywords = setOf("black"))),
+        )
+        assertEquals(StickerSurfaceReasonKind.CARDBOARD_CONFLICT, cardboardConflict.stickerSurfaceReasonKind)
+        assertEquals(MatchReasonKind.STICKER_PRIORITY_MAT_COLOR, cardboardConflict.candidates.first().reasonKind)
+
+        val textOverlap = matcher.match(
+            catalog,
+            SnapQuery(
+                primaryLab = blackLab,
+                crosshairOverlapsText = true,
+                ocrSignals = OcrSignals(basePolymers = setOf("PLA"), colorKeywords = setOf("black")),
+            ),
+        )
+        assertEquals(StickerSurfaceReasonKind.CROSSHAIR_ON_TEXT, textOverlap.stickerSurfaceReasonKind)
+        assertEquals(MatchReasonKind.STICKER_PRIORITY_MAT_COLOR, textOverlap.candidates.first().reasonKind)
+
+        // 4) COLOR_ONLY & COLOR_ONLY_DUAL
+        val colorOnly = matcher.match(catalog, SnapQuery(primaryLab = blackLab))
+        assertEquals(MatchReasonKind.COLOR_ONLY, colorOnly.candidates.first().reasonKind)
+
+        val colorOnlyDual = matcher.match(
+            catalog,
+            SnapQuery(primaryLab = ColorMath.rgbaHexToLab("2255AAFF"), secondaryLab = ColorMath.rgbaHexToLab("CC22AAFF")),
+        )
+        assertEquals(MatchReasonKind.COLOR_ONLY_DUAL, colorOnlyDual.candidates.first().reasonKind)
+
+        // 5) FULL_FUSION modes (dual, dual+mat, mat+color, mat, color)
+        val fusionDual = matcher.match(
+            catalog,
+            SnapQuery(
+                primaryLab = ColorMath.rgbaHexToLab("2255AAFF"),
+                secondaryLab = ColorMath.rgbaHexToLab("CC22AAFF"),
+                ocrSignals = OcrSignals(basePolymers = setOf("PLA")),
+            ),
+        )
+        assertEquals(MatchReasonKind.FUSION_DUAL, fusionDual.candidates.first().reasonKind)
+
+        val fusionDualMat = matcher.match(
+            catalog,
+            SnapQuery(
+                primaryLab = ColorMath.rgbaHexToLab("2255AAFF"),
+                secondaryLab = ColorMath.rgbaHexToLab("CC22AAFF"),
+                ocrSignals = OcrSignals(basePolymers = setOf("PLA"), rawFinishHints = setOf("dual")),
+            ),
+        )
+        assertEquals(MatchReasonKind.FUSION_DUAL_MAT, fusionDualMat.candidates.first().reasonKind)
+
+        val fusionMatColor = matcher.match(
+            catalog,
+            SnapQuery(primaryLab = whiteLab, ocrSignals = OcrSignals(basePolymers = setOf("PLA"), colorKeywords = setOf("white"))),
+        )
+        assertEquals(MatchReasonKind.FUSION_MAT_COLOR, fusionMatColor.candidates.first().reasonKind)
+
+        val fusionMat = matcher.match(
+            catalog,
+            SnapQuery(primaryLab = blackLab, ocrSignals = OcrSignals(basePolymers = setOf("PLA"))),
+        )
+        assertEquals(MatchReasonKind.FUSION_MAT, fusionMat.candidates.first().reasonKind)
+
+        val fusionColor = matcher.match(
+            catalog,
+            SnapQuery(primaryLab = blackLab, ocrSignals = OcrSignals(colorKeywords = setOf("black"))),
+        )
+        assertEquals(MatchReasonKind.FUSION_COLOR, fusionColor.candidates.first().reasonKind)
     }
 }

@@ -4,10 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.bambusnaptap.AppContainer
+import com.bambusnaptap.R
 import com.bambusnaptap.data.FilamentVariant
 import com.bambusnaptap.data.db.AllocationState
 import com.bambusnaptap.data.db.SpoolStatus
 import com.bambusnaptap.data.db.SpoolWithAllocations
+import com.bambusnaptap.ui.i18n.UiText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,7 +36,7 @@ data class LedgerUiState(
     val activeUidCount: Int = 0,
     val emptySpoolCount: Int = 0,
     val items: List<LedgerSpoolItem> = emptyList(),
-    val catalogLoadError: String? = null,
+    val catalogLoadError: UiText? = null,
 )
 
 class LedgerViewModel(
@@ -86,8 +88,9 @@ class LedgerViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val detail: Any = e.message?.takeIf { it.isNotBlank() } ?: UiText.Res(R.string.snap_retry_generic)
                 _uiState.update {
-                    it.copy(catalogLoadError = "色卡元数据加载失败：${e.message ?: "请重试"}")
+                    it.copy(catalogLoadError = UiText.Res(R.string.ledger_catalog_err, detail))
                 }
             }
         }

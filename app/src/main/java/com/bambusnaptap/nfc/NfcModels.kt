@@ -251,6 +251,7 @@ data class WriteProgress(
     val completedUnits: Int,
     val totalUnits: Int,
     val message: String,
+    val targetUidHex: String? = null,
 )
 
 data class WriteSession(
@@ -271,6 +272,35 @@ enum class NfcErrorCode {
     INVALID_DUMP_BCC_OR_HEADER,
     VERIFY_MISMATCH,
     RF_IO_ERROR,
+}
+
+/**
+ * Fine-grained structured reason for [WriteOutcome.Error] and [WipeOutcome.Error], enabling
+ * 100% reactive localized UI strings without relying on hardcoded [WriteOutcome.Error.message].
+ */
+enum class NfcErrorDetail {
+    GENERIC,
+    INVALID_BLOCK0_HEADER,
+    INVALID_TRAILER_ACL,
+    UNSUPPORTED_TAG_TYPE,
+    FOREIGN_OR_LOCKED_TAG,
+    PRECHECK_SECTOR_AUTH_FAILED,
+    SECTOR0_BAMBU_AUTH_FAILED,
+    PERMANENTLY_LOCKED_07878F,
+    GENUINE_READONLY_BLOCK0,
+    TEAR_RESUME_DATA_MISMATCH,
+    SECTOR0_BLOCK0_MISMATCH,
+    VERIFY_KEY_A_AUTH_FAILED,
+    VERIFY_DATA_BLOCK_MISMATCH,
+    VERIFY_TRAILER_ACL_MISMATCH,
+    VERIFY_KEY_B_AUTH_FAILED,
+    VERIFY_KEY_B_FIELD_MISMATCH,
+    WIPE_UNLOCK_SECTOR_FAILED,
+    WIPE_UNKNOWN_SECTOR_ACL,
+    WIPE_CLEAR_SECTOR_AUTH_FAILED,
+    RESTORE_SECTOR0_FAILED,
+    RF_IO_INTERRUPTED,
+    NFC_STATE_INVALID,
 }
 
 sealed class WriteOutcome {
@@ -305,12 +335,17 @@ sealed class WriteOutcome {
         val uidHex: String,
         val restoredAcl: AccessBitMode,
         val message: String,
+        val rollbackSucceeded: Boolean = true,
     ) : WriteOutcome()
 
     data class Error(
         val code: NfcErrorCode,
         val message: String,
         val cause: Throwable? = null,
+        val detail: NfcErrorDetail = NfcErrorDetail.GENERIC,
+        val sector: Int? = null,
+        val blockInSector: Int? = null,
+        val expectedMode: AccessBitMode? = null,
     ) : WriteOutcome()
 }
 
@@ -325,6 +360,7 @@ sealed class WipeOutcome {
         val uidHex: String,
         val restoredAcl: AccessBitMode,
         val message: String,
+        val rollbackSucceeded: Boolean = true,
     ) : WipeOutcome()
 
     data class RestoredUnlockedTag(
@@ -336,6 +372,10 @@ sealed class WipeOutcome {
         val code: NfcErrorCode,
         val message: String,
         val cause: Throwable? = null,
+        val detail: NfcErrorDetail = NfcErrorDetail.GENERIC,
+        val sector: Int? = null,
+        val blockInSector: Int? = null,
+        val expectedMode: AccessBitMode? = null,
     ) : WipeOutcome()
 }
 

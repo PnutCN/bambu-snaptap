@@ -2,7 +2,6 @@ package com.bambusnaptap.ui.inspector
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -30,12 +30,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bambusnaptap.R
 import com.bambusnaptap.data.FilamentVariant
 import com.bambusnaptap.nfc.AccessBitMode
 import com.bambusnaptap.nfc.CuidBlock0SelfTestResult
@@ -53,16 +55,15 @@ import com.bambusnaptap.ui.components.HarmonyWarningButton
 import com.bambusnaptap.ui.components.SnapTapIcons
 import com.bambusnaptap.ui.components.StatusPill
 import com.bambusnaptap.ui.components.SwatchPreview
+import com.bambusnaptap.ui.i18n.NfcStrings
+import com.bambusnaptap.ui.i18n.asString
+import com.bambusnaptap.ui.i18n.bilingualTitle
+import com.bambusnaptap.ui.i18n.isChineseLocale
 import com.bambusnaptap.ui.theme.HarmonyTheme
 import com.bambusnaptap.ui.theme.tabular
 
 /**
- * HarmonyOS NEXT Tag Inspector & CUID Eraser:
- * - `16dp` outer margins, external `HarmonySubHeader`, flat `16dp` cards, `0.5dp` hairlines
- * - Crisp 4×4 `S00`–`S15` Sector Health grid (`8dp` rounded cells, `11sp`–`12sp` `tnum` monospace)
- * - 1-tap `导入为本地可用固件` CTA when scanning an uncatalogued genuine Bambu spool
- * - Bugs #6, #8, #15, #19 Fixes: theme-aware colors, `weight(1f)` on Switch row, hide `热床 0°C`
- *   when `bedTempC <= 0`, no trailing `" · "` on blank production date, show `armedUidHex` on restore.
+ * HarmonyOS NEXT Tag Inspector & CUID Eraser (100% localized EN/ZH).
  */
 @Composable
 fun InspectorScreen(
@@ -72,6 +73,7 @@ fun InspectorScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = HarmonyTheme.colors
+    val isZh = isChineseLocale()
 
     Column(
         modifier = modifier
@@ -113,16 +115,18 @@ fun InspectorScreen(
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = when (state.pendingAction) {
-                                PendingInspectorAction.WIPE_TO_BLANK -> "等待贴卡擦除 (${state.armedUidHex.orEmpty()})"
+                                PendingInspectorAction.WIPE_TO_BLANK ->
+                                    stringResource(R.string.inspector_wait_wipe, state.armedUidHex.orEmpty())
                                 PendingInspectorAction.RESTORE_UNLOCKED_878787 ->
-                                    "等待贴卡恢复 87 87 87 (${state.armedUidHex.orEmpty()})"
-                                PendingInspectorAction.INSPECT_ONLY -> "贴近任意拓竹/空白 NFC 标签查验"
+                                    stringResource(R.string.inspector_wait_restore, state.armedUidHex.orEmpty())
+                                PendingInspectorAction.INSPECT_ONLY ->
+                                    stringResource(R.string.inspector_wait_scan)
                             },
                             style = MaterialTheme.typography.titleMedium,
                             color = colors.textPrimary,
                         )
                         Text(
-                            text = "自动解码 UID、耗材颜色/温度、16 扇区权限位及 AMS 防改写状态",
+                            text = stringResource(R.string.inspector_header_subtitle),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textSecondary,
                         )
@@ -133,7 +137,7 @@ fun InspectorScreen(
 
                 if (state.pendingAction != PendingInspectorAction.INSPECT_ONLY) {
                     HarmonyOutlineButton(
-                        text = "取消待执行操作，返回普通读卡",
+                        text = stringResource(R.string.inspector_cancel_pending),
                         onClick = viewModel::cancelPendingAction,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -152,7 +156,7 @@ fun InspectorScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(
-                            text = "读卡时执行无损 Block-0 防改写自检",
+                            text = stringResource(R.string.inspector_toggle_selftest),
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.textSecondary,
                             modifier = Modifier.weight(1f),
@@ -180,19 +184,22 @@ fun InspectorScreen(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = banner.title,
+                        text = banner.title.asString(),
                         style = MaterialTheme.typography.titleSmall,
                         color = accent,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = banner.body,
+                        text = banner.body.asString(),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.textPrimary,
                     )
                     if (state.reclaimableWipedUid != null) {
                         HarmonyPrimaryButton(
-                            text = "同步回收台账中的旧 UID (${state.reclaimableWipedUid})",
+                            text = stringResource(
+                                R.string.inspector_reclaim_wiped_btn,
+                                state.reclaimableWipedUid!!,
+                            ),
                             onClick = viewModel::reclaimWipedUidInLedger,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -204,19 +211,25 @@ fun InspectorScreen(
         // 3. Decoded Tag Details
         val probe = state.probe
         if (probe != null) {
+            val ledgerSummary = state.ledgerMatch?.let { (spool, alloc) ->
+                val statusLabel = stringResource(
+                    if (spool.status == "ACTIVE") R.string.inspector_ledger_status_active
+                    else R.string.inspector_ledger_status_reclaimed,
+                )
+                stringResource(R.string.inspector_ledger_summary, statusLabel, alloc.side, spool.accessMode)
+            }
             Column {
-                HarmonySubHeader("标签解析详情")
+                HarmonySubHeader(stringResource(R.string.inspector_section_details))
                 TagProbeDetailCard(
                     probe = probe,
+                    isZh = isZh,
                     selfTest = state.selfTest,
                     matchedVariant = state.matchedVariant,
                     matchedVariantWritable = state.matchedVariantWritable,
                     canImportGenuineDump = state.canImportGenuineDump,
                     isAlreadyInDumpPool = state.isAlreadyInDumpPool,
                     isImportingDump = state.isImportingDump,
-                    ledgerSummary = state.ledgerMatch?.let { (spool, alloc) ->
-                        "本机台账: ${if (spool.status == "ACTIVE") "在用" else "已回收"} · 第 ${alloc.side} 面 (${spool.accessMode})"
-                    },
+                    ledgerSummary = ledgerSummary,
                     canWipe = viewModel.isWipable(probe.classification),
                     onImportGenuineDump = viewModel::importCurrentGenuineTag,
                     onWipeToBlank = viewModel::armWipeToBlank,
@@ -234,6 +247,7 @@ fun InspectorScreen(
 @Composable
 private fun TagProbeDetailCard(
     probe: TagProbeResult,
+    isZh: Boolean,
     selfTest: CuidBlock0SelfTestResult,
     matchedVariant: FilamentVariant?,
     matchedVariantWritable: Boolean,
@@ -248,16 +262,7 @@ private fun TagProbeDetailCard(
     onCloneVariant: () -> Unit,
 ) {
     val colors = HarmonyTheme.colors
-    val (classLabel, classTone) = when (probe.classification) {
-        TagClassification.BLANK_FACTORY -> "出厂空白卡 (FF..FF)" to BadgeTone.SAFE
-        TagClassification.BAMBU_ORIGINAL_878787 -> "拓竹原厂 / FUID / CUID (87 87 87)" to BadgeTone.SAFE
-        TagClassification.BAMBU_REUSABLE_8F0787 -> "可复写 CUID (8F 07 87)" to BadgeTone.WARN
-        TagClassification.BAMBU_LOCKED_07878F -> "已逻辑全锁 CUID (07 87 8F)" to BadgeTone.DANGER
-        TagClassification.BAMBU_UNLOCKED_RECOVERY -> "扇区 0 未锁恢复态 (FF 07 80)" to BadgeTone.WARN
-        TagClassification.PARTIAL_TEAR -> "写入中断残卡 (部分扇区)" to BadgeTone.WARN
-        TagClassification.FOREIGN_OR_LOCKED -> "未知密钥 / 非拓竹卡片" to BadgeTone.DANGER
-        TagClassification.UNSUPPORTED_TAG_TYPE -> "非 1K 标签" to BadgeTone.DANGER
-    }
+    val (classLabelRes, classTone) = NfcStrings.tagClassificationBadge(probe.classification)
 
     HarmonyCard(contentPadding = PaddingValues(16.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -278,9 +283,12 @@ private fun TagProbeDetailCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    StatusPill(text = classLabel, tone = classTone)
+                    StatusPill(text = stringResource(classLabelRes), tone = classTone)
                     if (isAlreadyInDumpPool) {
-                        StatusPill(text = "✓ 已收录于本机固件库", tone = BadgeTone.SAFE)
+                        StatusPill(
+                            text = stringResource(R.string.inspector_badge_already_in_pool),
+                            tone = BadgeTone.SAFE,
+                        )
                     }
                     ledgerSummary?.let {
                         StatusPill(text = it, tone = BadgeTone.INFO)
@@ -291,16 +299,13 @@ private fun TagProbeDetailCard(
             // CUID Block-0 Self-Test Verdict
             when (selfTest) {
                 CuidBlock0SelfTestResult.PASSED_AMS_SAFE -> {
-                    StatusPill(text = "✅ Block-0 防改写自检通过（只读 / AMS 安全）", tone = BadgeTone.SAFE)
+                    StatusPill(text = stringResource(R.string.inspector_selftest_passed), tone = BadgeTone.SAFE)
                 }
                 CuidBlock0SelfTestResult.FAILED_LEAKY_CUID_WARNING -> {
-                    StatusPill(
-                        text = "⚠️ 危险：Block-0 可改写（漏写 CUID，装入 AMS 有砖卡风险）",
-                        tone = BadgeTone.DANGER,
-                    )
+                    StatusPill(text = stringResource(R.string.inspector_selftest_leaky), tone = BadgeTone.DANGER)
                 }
                 CuidBlock0SelfTestResult.INCONCLUSIVE_RF_ERROR -> {
-                    StatusPill(text = "⚠️ Block-0 自检通信波动，请贴稳重试", tone = BadgeTone.WARN)
+                    StatusPill(text = stringResource(R.string.inspector_selftest_inconclusive), tone = BadgeTone.WARN)
                 }
                 CuidBlock0SelfTestResult.NOT_APPLICABLE -> Unit
             }
@@ -324,7 +329,7 @@ private fun TagProbeDetailCard(
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            text = matchedVariant?.let { "${it.material} · ${it.nameZh.ifBlank { it.nameEn }}" }
+                            text = matchedVariant?.bilingualTitle(isZh)
                                 ?: "${info?.detailedType.orEmpty()} (${info?.variantId.orEmpty()})",
                             style = MaterialTheme.typography.titleMedium,
                             color = colors.textPrimary,
@@ -332,17 +337,22 @@ private fun TagProbeDetailCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                         if (info != null) {
-                            // Bug #19 Fix: Hide "热床 0°C" when bedTempC <= 0 and omit blank fields cleanly
-                            val thermalSpec = buildList {
-                                if (info.minHotendC > 0 && info.maxHotendC > 0) {
-                                    add("喷嘴 ${info.minHotendC}-${info.maxHotendC}°C")
-                                }
-                                if (info.bedTempC > 0) {
-                                    add("热床 ${info.bedTempC}°C")
-                                }
-                                if (info.spoolWeightG > 0) add("${info.spoolWeightG}g")
-                                if (info.filamentLengthM > 0) add("${info.filamentLengthM}m")
-                            }.joinToString(" · ")
+                            val nozzlePart = if (info.minHotendC > 0 && info.maxHotendC > 0) {
+                                stringResource(R.string.inspector_spec_nozzle, info.minHotendC, info.maxHotendC)
+                            } else {
+                                null
+                            }
+                            val bedPart = if (info.bedTempC > 0) {
+                                stringResource(R.string.inspector_spec_bed, info.bedTempC)
+                            } else {
+                                null
+                            }
+                            val thermalSpec = listOfNotNull(
+                                nozzlePart,
+                                bedPart,
+                                info.spoolWeightG.takeIf { it > 0 }?.let { "${it}g" },
+                                info.filamentLengthM.takeIf { it > 0 }?.let { "${it}m" },
+                            ).joinToString(" · ")
                             if (thermalSpec.isNotEmpty()) {
                                 Text(
                                     text = thermalSpec,
@@ -375,23 +385,22 @@ private fun TagProbeDetailCard(
                 }
             }
 
-            // 16-Sector Health Grid (HarmonyOS clean 4×4 matrix, 8dp rounded cells, 11–12sp tnum!)
+            // 16-Sector Health Grid (HarmonyOS clean 4×4 matrix)
             if (probe.sectorHealth.isNotEmpty()) {
                 HarmonyHairlineDivider(horizontalInset = 0.dp)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "16 扇区健康度与权限位 (S00–S15)",
+                        text = stringResource(R.string.inspector_sector_grid_title),
                         style = MaterialTheme.typography.titleSmall,
                         color = colors.textPrimary,
                     )
                     if (probe.primaryAccessMode == AccessBitMode.CUID_REUSABLE_8F0787) {
                         val keyBPlaintextOk = probe.sectorHealth.all { it.keyBReadableMatch == true }
                         Text(
-                            text = if (keyBPlaintextOk) {
-                                "8F 07 87 说明：NXP 规范下 Key B 鉴权已禁用（正常）；已通过 Key A 读取全部 16 扇区明文 Key B 校验通过 ✓"
-                            } else {
-                                "8F 07 87 说明：Key B 鉴权硬件禁用，请检查下方异常扇区。"
-                            },
+                            text = stringResource(
+                                if (keyBPlaintextOk) R.string.inspector_8f_note_ok
+                                else R.string.inspector_8f_note_check,
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textSecondary,
                         )
@@ -422,10 +431,12 @@ private fun TagProbeDetailCard(
             // Contextual Action Buttons
             HarmonyHairlineDivider(horizontalInset = 0.dp)
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                // 1-tap Local Genuine Dump Import CTA (unlocks official variants with 0 bundled dumps!)
                 if (canImportGenuineDump && matchedVariant != null) {
                     HarmonyPrimaryButton(
-                        text = if (isImportingDump) "正在导入本机固件库…" else "导入为本地可用固件（解锁复刻）",
+                        text = stringResource(
+                            if (isImportingDump) R.string.inspector_import_busy
+                            else R.string.inspector_import_cta,
+                        ),
                         onClick = onImportGenuineDump,
                         enabled = !isImportingDump,
                         modifier = Modifier.fillMaxWidth(),
@@ -435,14 +446,14 @@ private fun TagProbeDetailCard(
                 if (matchedVariant != null && matchedVariantWritable) {
                     if (canImportGenuineDump) {
                         HarmonySecondaryButton(
-                            text = "复刻此耗材到新标签（分配新 UID）",
+                            text = stringResource(R.string.inspector_clone_cta),
                             onClick = onCloneVariant,
                             tinted = true,
                             modifier = Modifier.fillMaxWidth(),
                         )
                     } else {
                         HarmonyPrimaryButton(
-                            text = "复刻此耗材到新标签（分配新 UID）",
+                            text = stringResource(R.string.inspector_clone_cta),
                             onClick = onCloneVariant,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -451,19 +462,19 @@ private fun TagProbeDetailCard(
 
                 if (probe.classification == TagClassification.BAMBU_UNLOCKED_RECOVERY) {
                     HarmonyWarningButton(
-                        text = "一键恢复扇区 0 权限位至 87 87 87",
+                        text = stringResource(R.string.inspector_restore_87_cta),
                         onClick = onRestoreUnlocked,
                         isAlertTone = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else if (canWipe) {
                     HarmonyOutlineButton(
-                        text = "擦除并还原为空白卡（仅 CUID · 含只读保护）",
+                        text = stringResource(R.string.inspector_wipe_cta),
                         onClick = onWipeToBlank,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else if (probe.classification == TagClassification.BAMBU_LOCKED_07878F) {
-                    StatusPill(text = "该标签已逻辑全锁 (07 87 8F)，不可擦除", tone = BadgeTone.DANGER)
+                    StatusPill(text = stringResource(R.string.inspector_locked_07_note), tone = BadgeTone.DANGER)
                 }
             }
         }

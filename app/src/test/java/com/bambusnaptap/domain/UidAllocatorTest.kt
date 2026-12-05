@@ -451,16 +451,21 @@ class UidAllocatorTest {
         assertEquals(0, initialCap.importedDumps)
         assertTrue(allocator.planAndReserveSpool(officialZeroDump, 1, "8F0787") is AllocationPlan.Exhausted)
 
-        // Reject invalid length, invalid BCC, invalid SAK, blank core block, and blank RSA signature (APP-P1-7)
-        assertTrue(allocator.importGenuineDump(ByteArray(100), officialZeroDump.id, 1000) is ImportDumpResult.Invalid)
+        // Reject invalid length, invalid BCC, invalid SAK, blank core block, blank RSA signature, and uninitialized storage (APP-P1-7)
+        val uninitAlloc = UidAllocator(buildRepo(listOf(richVariant, officialZeroDump)), dao, importedDumpDao = null)
+        val uninitRes = uninitAlloc.importGenuineDump(ByteArray(768), officialZeroDump.id, 1000) as ImportDumpResult.Invalid
+        assertEquals(ImportDumpErrorKind.STORAGE_NOT_INITIALIZED, uninitRes.errorKind)
+
+        val badLenRes = allocator.importGenuineDump(ByteArray(100), officialZeroDump.id, 1000) as ImportDumpResult.Invalid
+        assertEquals(ImportDumpErrorKind.INVALID_LENGTH, badLenRes.errorKind)
         val badBcc = buildValidData48(byteArrayOf(0x11, 0x22, 0x33, 0x44), ByteArray(16) { 0x5A }, corruptBcc = true)
-        assertTrue(allocator.importGenuineDump(badBcc, officialZeroDump.id, 1000) is ImportDumpResult.Invalid)
+        assertEquals(ImportDumpErrorKind.INVALID_BCC, (allocator.importGenuineDump(badBcc, officialZeroDump.id, 1000) as ImportDumpResult.Invalid).errorKind)
         val badSak = buildValidData48(byteArrayOf(0x11, 0x22, 0x33, 0x44), ByteArray(16) { 0x5A }, sak = 0x20)
-        assertTrue(allocator.importGenuineDump(badSak, officialZeroDump.id, 1000) is ImportDumpResult.Invalid)
+        assertEquals(ImportDumpErrorKind.INVALID_SAK, (allocator.importGenuineDump(badSak, officialZeroDump.id, 1000) as ImportDumpResult.Invalid).errorKind)
         val blankBlock9 = buildValidData48(byteArrayOf(0x11, 0x22, 0x33, 0x44), ByteArray(16) { 0x5A }, blankCoreSlot = 7)
-        assertTrue(allocator.importGenuineDump(blankBlock9, officialZeroDump.id, 1000) is ImportDumpResult.Invalid)
+        assertEquals(ImportDumpErrorKind.BLANK_CORE_BLOCK, (allocator.importGenuineDump(blankBlock9, officialZeroDump.id, 1000) as ImportDumpResult.Invalid).errorKind)
         val blankRsa = buildValidData48(byteArrayOf(0x11, 0x22, 0x33, 0x44), ByteArray(16) { 0x5A }, blankRsa = true)
-        assertTrue(allocator.importGenuineDump(blankRsa, officialZeroDump.id, 1000) is ImportDumpResult.Invalid)
+        assertEquals(ImportDumpErrorKind.BLANK_RSA_SIGNATURE, (allocator.importGenuineDump(blankRsa, officialZeroDump.id, 1000) as ImportDumpResult.Invalid).errorKind)
 
         // Reject bundled UID duplicate (AA000001 belongs to richVariant)
         val bundledDup = buildValidData48(byteArrayOf(0xAA.toByte(), 0x00, 0x00, 0x01), ByteArray(16) { 0x11 })

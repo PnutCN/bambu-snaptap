@@ -272,4 +272,41 @@ class MifareWriteEngineTest {
         assertEquals(CuidBlock0SelfTestResult.PASSED_AMS_SAFE, ok.selfTest)
         assertTrue(ok.recoveredFromTear)
     }
+
+    @Test
+    fun structuredLocalizationContract_populatesProgressUidAndErrorDetails() {
+        // 1. Writing Block 0 progress carries targetUidHex for locale-agnostic UI formatting
+        val blank = FakeMifareTagIo(FakeMifareTagIo.SiliconProfile.FUID_BLANK)
+        val payload = FakeMifareTagIo.createTestPayload(uidHex = "0A8BD1F2")
+        val progressLog = mutableListOf<WriteProgress>()
+        val ok = engine.executeWrite(
+            blank,
+            WriteSession(payload, TagTargetType.FUID, AccessBitMode.BAMBU_ORIGINAL_878787),
+            onProgress = { progressLog.add(it) },
+        )
+        assertTrue(ok is WriteOutcome.Success)
+        val b0Events = progressLog.filter { it.phase == WritePhase.WRITING_BLOCK_0 }
+        assertTrue("Expected Block 0 progress updates", b0Events.isNotEmpty())
+        assertTrue(b0Events.all { it.targetUidHex == "0A8BD1F2" })
+
+        // 2. Invalid Block 0 BCC emits INVALID_BLOCK0_HEADER
+        val badBytes = payload.data48Blocks.copyOf()
+        badBytes[4] = (badBytes[4].toInt() xor 0xFF).toByte()
+        val badRes = engine.executeWrite(
+            FakeMifareTagIo(FakeMifareTagIo.SiliconProfile.FUID_BLANK),
+            WriteSession(WritePayload(0, badBytes), TagTargetType.FUID, AccessBitMode.BAMBU_ORIGINAL_878787),
+        ) as WriteOutcome.Error
+        assertEquals(NfcErrorCode.INVALID_DUMP_BCC_OR_HEADER, badRes.code)
+        assertEquals(NfcErrorDetail.INVALID_BLOCK0_HEADER, badRes.detail)
+
+        // 3. Permanently locked 07 87 8F tag emits PERMANENTLY_LOCKED_07878F detail
+        val lockedTag = FakeMifareTagIo(FakeMifareTagIo.SiliconProfile.CUID_SPEC_COMPLIANT)
+        lockedTag.preloadBambuDump(payload, AccessBitMode.CUID_FULL_LOCK_07878F)
+        val lockedRes = engine.executeWrite(
+            lockedTag,
+            WriteSession(payload, TagTargetType.CUID, AccessBitMode.CUID_REUSABLE_8F0787, allowOverwriteUsedCuid = true),
+        ) as WriteOutcome.Error
+        assertEquals(NfcErrorCode.PERMANENTLY_LOCKED_07878F, lockedRes.code)
+        assertEquals(NfcErrorDetail.PERMANENTLY_LOCKED_07878F, lockedRes.detail)
+    }
 }

@@ -2,6 +2,7 @@ package com.bambusnaptap.nfc
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -252,5 +253,33 @@ class CuidWipeEngineTest {
         assertEquals("Empty 00000000 slot in Block 16 must be skipped", listOf("#FF6A13FF", "#0047BBFF"), decoded.allColorsHex)
         assertEquals("NaN filament diameter must sanitize to 0f", 0f, decoded.filamentDiameterMm, 0.0001f)
         assertEquals("Out-of-range nozzle diameter must sanitize to 0f", 0f, decoded.nozzleDiameterMm, 0.0001f)
+    }
+
+    @Test
+    fun structuredLocalizationContract_reportsRollbackStatusAndErrorDetails() {
+        val payload = FakeMifareTagIo.createTestPayload(uidHex = "0A8BD1F2")
+
+        // 1. Genuine read-only Block 0 with clean rollback -> rollbackSucceeded = true
+        val genuine = FakeMifareTagIo(FakeMifareTagIo.SiliconProfile.GENUINE_BAMBU_READONLY_BLOCK0)
+        genuine.preloadBambuDump(payload, AccessBitMode.BAMBU_ORIGINAL_878787, fuseBlock0 = true)
+        val aborted = wipeEngine.wipeToBlank(genuine) as WipeOutcome.ReadOnlyBlock0AbortedSafely
+        assertTrue(aborted.rollbackSucceeded)
+        assertEquals(AccessBitMode.BAMBU_ORIGINAL_878787, aborted.restoredAcl)
+
+        // 2. Genuine read-only Block 0 where RF drops during rollback -> rollbackSucceeded = false
+        val tornRollback = FakeMifareTagIo(FakeMifareTagIo.SiliconProfile.GENUINE_BAMBU_READONLY_BLOCK0)
+        tornRollback.preloadBambuDump(payload, AccessBitMode.BAMBU_ORIGINAL_878787, fuseBlock0 = true)
+        // Write #1 unlocks S0 ACL, Write #2 is Block-0 probe (NAK -> IOException), Write #3 is rollback!
+        tornRollback.failWriteOnAttemptNumber = 3
+        val tornAborted = wipeEngine.wipeToBlank(tornRollback) as WipeOutcome.ReadOnlyBlock0AbortedSafely
+        assertFalse(tornAborted.rollbackSucceeded)
+        assertEquals(AccessBitMode.BAMBU_ORIGINAL_878787, tornAborted.restoredAcl)
+
+        // 3. 07 87 8F permanently locked tag emits structured detail
+        val locked = FakeMifareTagIo(FakeMifareTagIo.SiliconProfile.CUID_SPEC_COMPLIANT)
+        locked.preloadBambuDump(payload, AccessBitMode.CUID_FULL_LOCK_07878F)
+        val err = wipeEngine.wipeToBlank(locked) as WipeOutcome.Error
+        assertEquals(NfcErrorCode.PERMANENTLY_LOCKED_07878F, err.code)
+        assertEquals(NfcErrorDetail.PERMANENTLY_LOCKED_07878F, err.detail)
     }
 }

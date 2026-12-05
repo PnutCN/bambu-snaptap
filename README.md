@@ -2,14 +2,14 @@
 
 > **一拍一碰 · 拓竹耗材 NFC 写卡器（Android · HarmonyOS NEXT 设计规范）**
 
-Snap a photo of a filament spool (bundled offline Chinese+English OCR + CIELAB `ΔE2000` crosshair color sampling) to match against the **complete 348-color official Bambu Lab master catalog**, then tap a blank or reusable MIFARE Classic 1K tag (**FUID** / **CUID Gen2**) to write it directly from your Android phone — 100% offline, zero GMS runtime dependency, `arm64-v8a` Release APK **11.68 MiB (12.25 MB)**.
+Snap a photo of a filament spool (bundled offline Chinese+English OCR + CIELAB `ΔE2000` crosshair color sampling) to match against the **complete 348-color official Bambu Lab master catalog**, then tap a blank or reusable MIFARE Classic 1K tag (**FUID** / **CUID Gen2**) to write it directly from your Android phone — **full English + Simplified Chinese UI with automatic system language switching** (Android 13+ `locales_config.xml` per-app locale support), 100% offline, zero GMS runtime dependency, `arm64-v8a` Release APK **11.89 MiB (12.47 MB)**.
 
 ---
 
 ## Features
 
 1. **一拍 (Full-Bleed Camera-First Filament Matching)**
-   - **HarmonyOS NEXT Visual System**: Full-bleed edge-to-edge camera viewfinder under transparent status bar, Light (`雪域灰 #F1F3F5`) & OLED Dark (`#000000`) adaptive themes, tabular numerals (`tnum`), `32dp` bottom sheets & dialogs, `>= 40–48dp` touch targets.
+   - **HarmonyOS NEXT Visual System & Bilingual i18n**: Full-bleed edge-to-edge camera viewfinder under transparent status bar, Light (`雪域灰 #F1F3F5`) & OLED Dark (`#000000`) adaptive themes, tabular numerals (`tnum`), `32dp` bottom sheets & dialogs, `>= 40–48dp` touch targets, and **full English (`res/values/strings.xml`) + Simplified Chinese (`res/values-zh/strings.xml`) localization** driven reactively by system/per-app locale (`res/xml/locales_config.xml`, `UiText`, structured `domain/` + `nfc/` localization contracts).
    - **Offline Chinese + English OCR**: Bundled Google ML Kit Text Recognition v2 (`com.google.mlkit:text-recognition-chinese:16.0.1`, containing both `Hani_ctc` and `Latn_ctc` models; zero network / zero GMS runtime required) running off the UI thread with **rotated `cropRect` viewport filtering** (ignoring off-screen neighboring spools) and **scene-aware Sticky OCR Pills** (instant frame-1 latching, neutral Chinese HUD labels, 90° filament-tilt persistence, automatic 2-frame conflicting-spool replacement & stale-finish decay, **smart dismissed-pill un-dismiss on scene change / fast absence without same-sticker bounce-back**, fiber-percentage suffix parsing like `PETG-CF15` / `PA-CF`, and boilerplate filtering).
    - **Crosshair CIELAB `ΔE2000` Sampling & Symmetric Ranking**: Zero-copy `YUV_420_888` `cropRect`-aligned central circular ROI sampler with specular glare & strand-groove rejection, 4-frame EMA stability feedback, `previewView.meteringPointFactory` tap-to-lock AE/AWB, optional `补光稳色` torch toggle, optional 2nd-color capture (`+ 取第二色`), **symmetric glare-only `kL`** (zero specialty-finish `ΔE` bias), **hard polymer thermal-safety gating**, **`PETG Basic` default for standard/economy PETG** (`PETG HF` for explicit `HF`/`高速`/`高流` or HF-only colors), `2.85mm` diameter guard, and automatic **sticker-surface (white paper / cardboard / overlapping OCR text) color de-weighting**.
    - **Top 3–5 Swatch Confirmation**: Visual swatches (solid, translucent checkerboard, 2–4 color split/gradient), `< 1 ms` material override chips, `trayGroupId`-aware spool capacity badges, and 1-tap same-polymer closest-color fallback for 0-dump official variants.
@@ -43,8 +43,9 @@ Snap a photo of a filament spool (bundled offline Chinese+English OCR + CIELAB `
 |---|---|
 | Python packer tests (`scripts/test_sync_rfid_library.py`) | **6 / 6 PASS** |
 | Official Master Catalog (`d27781108dc0` + `2273faba1db5`) | **348 variants** (`281` writable · `67` official-only · `6` legacy) · **9,595 dumps** · **1,991 factory pairs** |
-| Android JVM unit tests (`./gradlew testDebugUnitTest`) | **93 / 93 PASS** (`nfc/` 36, `domain/` 37, `vision/` 15, `data/` 5; **0 Kotlin warnings**, incl. Android-ICU, 5-digit/Shore-A, Option A PETG Basic & smart pill un-dismiss guards) |
-| Release `arm64-v8a` APK (`app-release.apk`) | **12,248,233 B (11.68 MiB / 12.25 MB)** — **7.75 MB under 20 MB gate** (live verified on Xiaomi 14 `adb`) |
+| Android JVM unit tests (`./gradlew testDebugUnitTest`) | **97 / 97 PASS** (`nfc/` 38, `domain/` 39, `vision/` 15, `data/` 5; **0 Kotlin warnings**, incl. Android-ICU, 5-digit/Shore-A, Option A PETG Basic, smart pill un-dismiss & bilingual i18n contracts) |
+| Release `arm64-v8a` APK (`app-release.apk`) | **12,468,029 B (11.89 MiB / 12.47 MB)** — **7.53 MB under 20 MB gate** (dual-locale `en-US`/`zh-CN`/system-auto verified on Xiaomi 14 `adb`) |
+| Localization (`en` default + `zh` + `locales_config.xml`) | **428 / 428** key & format-specifier parity · **0** CJK leaks in English strings or UI/ViewModel state · Android 13+ per-app locale selector ready |
 | 12-photo real-spool benchmark on 348 variants (exact `n=10`) | **10 / 10 (100%) Hit@1** · **11 / 12 Hit@3** · **12 / 12 Polymer@1 & All Top-5** |
 | 5,939-case 348-color stress matrix & 27 3rd-party labels | **27 / 27 (100%) Exact #1** · `0` PA-CF polymer / `2.85mm` / `PLA PRO` / `丝绸白` / `Clear` hijacks · **8 / 8 WCAG-AA contrast PASS** |
 | Hygiene & signing | `arm64-v8a` only · zero barcode libs · ML Kit `datatransport` schedulers stripped · `allowBackup=false` · `apksigner` PASS |
@@ -110,7 +111,11 @@ app/src/main/java/com/bambusnaptap/
   data/                       # CatalogRepository (348 variants), DumpStore (Data48 + local imports), Room v2, SettingsDataStore
   domain/                     # ColorMath (CIEDE2000), OcrNormalizer (cached regex), FilamentMatcher, UidAllocator
   vision/                     # ColorRoiSampler (cropRect YUV->Lab), OcrAnalyzer (bg Executor + bbox), SnapAnalysisPipeline
-  ui/                         # HarmonyOS NEXT Material 3 Compose screens: snap, catalog, write, inspector, ledger, settings
+  ui/                         # HarmonyOS NEXT Material 3 Compose screens (snap, catalog, write, inspector, ledger, settings) + i18n/ (UiText, MatchStrings, NfcStrings)
+app/src/main/res/
+  values/strings.xml          # Default English strings (428 keys)
+  values-zh/strings.xml       # Simplified Chinese strings (428 keys, 1:1 parity)
+  xml/locales_config.xml      # Android 13+ native system & per-app locale declaration (en, zh)
 .github/workflows/build.yml   # CI build, tests, and < 20 MiB arm64-only APK gate
 ```
 

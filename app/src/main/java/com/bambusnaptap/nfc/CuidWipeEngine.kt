@@ -24,12 +24,17 @@ class CuidWipeEngine {
             val uidHex: String,
             val restoredAcl: AccessBitMode,
             val message: String,
+            val rollbackSucceeded: Boolean = true,
         ) : UnlockResult()
 
         data class Error(
             val code: NfcErrorCode,
             val message: String,
             val cause: Throwable? = null,
+            val detail: NfcErrorDetail = NfcErrorDetail.GENERIC,
+            val sector: Int? = null,
+            val blockInSector: Int? = null,
+            val expectedMode: AccessBitMode? = null,
         ) : UnlockResult()
     }
 
@@ -46,16 +51,19 @@ class CuidWipeEngine {
             val probe = TagProbe.probeForWrite(io)
             when (probe.classification) {
                 TagClassification.UNSUPPORTED_TAG_TYPE -> return WipeOutcome.Error(
-                    NfcErrorCode.UNSUPPORTED_TAG_TYPE,
-                    "不支持的标签类型（需 MIFARE Classic 1K，ATQA=04 00，SAK=08）",
+                    code = NfcErrorCode.UNSUPPORTED_TAG_TYPE,
+                    message = "不支持的标签类型（需 MIFARE Classic 1K，ATQA=04 00，SAK=08）",
+                    detail = NfcErrorDetail.UNSUPPORTED_TAG_TYPE,
                 )
                 TagClassification.FOREIGN_OR_LOCKED -> return WipeOutcome.Error(
-                    NfcErrorCode.FOREIGN_OR_LOCKED_TAG,
-                    "非拓竹密钥标签（可能是门禁卡或公交卡），已拒绝擦除以防误损",
+                    code = NfcErrorCode.FOREIGN_OR_LOCKED_TAG,
+                    message = "非拓竹密钥标签（可能是门禁卡或公交卡），已拒绝擦除以防误损",
+                    detail = NfcErrorDetail.FOREIGN_OR_LOCKED_TAG,
                 )
                 TagClassification.BAMBU_LOCKED_07878F -> return WipeOutcome.Error(
-                    NfcErrorCode.PERMANENTLY_LOCKED_07878F,
-                    "此标签已处于 07 87 8F 永久软件锁死状态，无法擦除或复写",
+                    code = NfcErrorCode.PERMANENTLY_LOCKED_07878F,
+                    message = "此标签已处于 07 87 8F 永久软件锁死状态，无法擦除或复写",
+                    detail = NfcErrorDetail.PERMANENTLY_LOCKED_07878F,
                 )
                 TagClassification.BLANK_FACTORY -> return WipeOutcome.Success(
                     oldUidHex = probe.uidHex,
@@ -74,9 +82,18 @@ class CuidWipeEngine {
                                 uidHex = unlock.uidHex,
                                 restoredAcl = unlock.restoredAcl,
                                 message = unlock.message,
+                                rollbackSucceeded = unlock.rollbackSucceeded,
                             )
                         is UnlockResult.Error ->
-                            WipeOutcome.Error(unlock.code, unlock.message, unlock.cause)
+                            WipeOutcome.Error(
+                                code = unlock.code,
+                                message = unlock.message,
+                                cause = unlock.cause,
+                                detail = unlock.detail,
+                                sector = unlock.sector,
+                                blockInSector = unlock.blockInSector,
+                                expectedMode = unlock.expectedMode,
+                            )
                         is UnlockResult.UnlockedToFactoryKeys -> {
                             // Clear all 47 data blocks and write a clean, BCC-valid dummy Block 0
                             val zeroBlock = ByteArray(16)
@@ -84,14 +101,24 @@ class CuidWipeEngine {
                             onProgress(WriteProgress(WritePhase.WIPING_CUID, 16, 20, "正在清空数据块并重置空白 UID..."))
                             for (s in 1..15) {
                                 if (!io.authenticateSectorWithKeyA(s, AccessBitMode.KEY_DEFAULT_FF)) {
-                                    return WipeOutcome.Error(NfcErrorCode.RF_IO_ERROR, "清空扇区 $s 密钥认证失败")
+                                    return WipeOutcome.Error(
+                                        code = NfcErrorCode.RF_IO_ERROR,
+                                        message = "清空扇区 $s 密钥认证失败",
+                                        detail = NfcErrorDetail.WIPE_CLEAR_SECTOR_AUTH_FAILED,
+                                        sector = s,
+                                    )
                                 }
                                 for (b in 0..2) {
                                     io.writeBlock(s * 4 + b, zeroBlock)
                                 }
                             }
                             if (!io.authenticateSectorWithKeyA(0, AccessBitMode.KEY_DEFAULT_FF)) {
-                                return WipeOutcome.Error(NfcErrorCode.RF_IO_ERROR, "清空扇区 0 密钥认证失败")
+                                return WipeOutcome.Error(
+                                    code = NfcErrorCode.RF_IO_ERROR,
+                                    message = "清空扇区 0 密钥认证失败",
+                                    detail = NfcErrorDetail.WIPE_CLEAR_SECTOR_AUTH_FAILED,
+                                    sector = 0,
+                                )
                             }
                             io.writeBlock(1, zeroBlock)
                             io.writeBlock(2, zeroBlock)
@@ -107,9 +134,19 @@ class CuidWipeEngine {
                 }
             }
         } catch (e: IOException) {
-            WipeOutcome.Error(NfcErrorCode.RF_IO_ERROR, "擦除过程中通信中断：${e.message ?: "请重新贴卡"}", e)
+            WipeOutcome.Error(
+                code = NfcErrorCode.RF_IO_ERROR,
+                message = "擦除过程中通信中断：${e.message ?: "请重新贴卡"}",
+                cause = e,
+                detail = NfcErrorDetail.RF_IO_INTERRUPTED,
+            )
         } catch (e: IllegalStateException) {
-            WipeOutcome.Error(NfcErrorCode.RF_IO_ERROR, "NFC 连接状态异常：${e.message ?: "请重新贴卡"}", e)
+            WipeOutcome.Error(
+                code = NfcErrorCode.RF_IO_ERROR,
+                message = "NFC 连接状态异常：${e.message ?: "请重新贴卡"}",
+                cause = e,
+                detail = NfcErrorDetail.NFC_STATE_INVALID,
+            )
         } finally {
             io.close()
         }
@@ -129,7 +166,12 @@ class CuidWipeEngine {
             val uidHex = uid.toHexUpper()
             val derived = BambuHkdf.deriveKeys(uid)
             if (!io.authenticateSectorWithKeyA(0, derived.keyA(0))) {
-                return WipeOutcome.Error(NfcErrorCode.FOREIGN_OR_LOCKED_TAG, "无法使用拓竹派生 Key A 认证扇区 0")
+                return WipeOutcome.Error(
+                    code = NfcErrorCode.FOREIGN_OR_LOCKED_TAG,
+                    message = "无法使用拓竹派生 Key A 认证扇区 0",
+                    detail = NfcErrorDetail.SECTOR0_BAMBU_AUTH_FAILED,
+                    sector = 0,
+                )
             }
             val trailer = SectorTrailerBuilder.build(
                 keyA = derived.keyA(0),
@@ -140,9 +182,20 @@ class CuidWipeEngine {
             io.writeBlock(3, trailer)
             WipeOutcome.RestoredUnlockedTag(uidHex = uidHex, restoredAcl = restoreMode)
         } catch (e: IOException) {
-            WipeOutcome.Error(NfcErrorCode.RF_IO_ERROR, "恢复扇区 0 权限位失败：${e.message}", e)
+            WipeOutcome.Error(
+                code = NfcErrorCode.RF_IO_ERROR,
+                message = "恢复扇区 0 权限位失败：${e.message}",
+                cause = e,
+                detail = NfcErrorDetail.RESTORE_SECTOR0_FAILED,
+                sector = 0,
+            )
         } catch (e: IllegalStateException) {
-            WipeOutcome.Error(NfcErrorCode.RF_IO_ERROR, "NFC 连接状态异常：${e.message}", e)
+            WipeOutcome.Error(
+                code = NfcErrorCode.RF_IO_ERROR,
+                message = "NFC 连接状态异常：${e.message}",
+                cause = e,
+                detail = NfcErrorDetail.NFC_STATE_INVALID,
+            )
         } finally {
             io.close()
         }
@@ -161,8 +214,9 @@ class CuidWipeEngine {
     ): UnlockResult {
         if (origMode == AccessBitMode.CUID_FULL_LOCK_07878F) {
             return UnlockResult.Error(
-                NfcErrorCode.PERMANENTLY_LOCKED_07878F,
-                "此标签为 07 87 8F 永久锁死状态，无法解锁",
+                code = NfcErrorCode.PERMANENTLY_LOCKED_07878F,
+                message = "此标签为 07 87 8F 永久锁死状态，无法解锁",
+                detail = NfcErrorDetail.PERMANENTLY_LOCKED_07878F,
             )
         }
 
@@ -200,17 +254,28 @@ class CuidWipeEngine {
                     uidHex = uidHex,
                     restoredAcl = actualOrigMode,
                     message = "检测到只读 Block 0（已熔断 FUID 或普通只读卡），已安全中止且未修改扇区 1–15 数据",
+                    rollbackSucceeded = true,
                 )
             }
             if (actualOrigMode != AccessBitMode.FACTORY_BLANK_FF0780) {
                 if (!TagProbe.safeAuthA(io, 0, AccessBitMode.KEY_DEFAULT_FF)) {
-                    return UnlockResult.Error(NfcErrorCode.RF_IO_ERROR, "重置扇区 0 权限位失败")
+                    return UnlockResult.Error(
+                        code = NfcErrorCode.RF_IO_ERROR,
+                        message = "重置扇区 0 权限位失败",
+                        detail = NfcErrorDetail.WIPE_UNLOCK_SECTOR_FAILED,
+                        sector = 0,
+                    )
                 }
                 io.writeBlock(3, blankTrailer)
             }
         } else {
             if (!TagProbe.safeAuthA(io, 0, derived.keyA(0))) {
-                return UnlockResult.Error(NfcErrorCode.FOREIGN_OR_LOCKED_TAG, "无法使用拓竹 Key A 认证扇区 0")
+                return UnlockResult.Error(
+                    code = NfcErrorCode.FOREIGN_OR_LOCKED_TAG,
+                    message = "无法使用拓竹 Key A 认证扇区 0",
+                    detail = NfcErrorDetail.SECTOR0_BAMBU_AUTH_FAILED,
+                    sector = 0,
+                )
             }
             val origBlock0 = io.readBlock(0)
             val origTrailer0 = io.readBlock(3)
@@ -220,8 +285,10 @@ class CuidWipeEngine {
 
             if (actualOrigMode == AccessBitMode.CUID_FULL_LOCK_07878F) {
                 return UnlockResult.Error(
-                    NfcErrorCode.PERMANENTLY_LOCKED_07878F,
-                    "此标签扇区 0 为 07 87 8F 永久锁死状态，无法解锁",
+                    code = NfcErrorCode.PERMANENTLY_LOCKED_07878F,
+                    message = "此标签扇区 0 为 07 87 8F 永久锁死状态，无法解锁",
+                    detail = NfcErrorDetail.PERMANENTLY_LOCKED_07878F,
+                    sector = 0,
                 )
             }
 
@@ -241,8 +308,11 @@ class CuidWipeEngine {
                 }
                 if (!s0UnlockAuthed) {
                     return UnlockResult.Error(
-                        NfcErrorCode.RF_IO_ERROR,
-                        "扇区 0 解锁认证失败（当前权限位 ${actualOrigMode.hexCode}）",
+                        code = NfcErrorCode.RF_IO_ERROR,
+                        message = "扇区 0 解锁认证失败（当前权限位 ${actualOrigMode.hexCode}）",
+                        detail = NfcErrorDetail.WIPE_UNLOCK_SECTOR_FAILED,
+                        sector = 0,
+                        expectedMode = actualOrigMode,
                     )
                 }
                 io.writeBlock(3, unlockedS0KeepKeys)
@@ -251,7 +321,12 @@ class CuidWipeEngine {
             // Step W2: Non-Destructive Block-0 Write Probe (exact identical 16 bytes!)
             // Under FF 07 80, Key A has full R/W access to Block 0 & Trailer 3.
             if (!TagProbe.safeAuthA(io, 0, derived.keyA(0))) {
-                return UnlockResult.Error(NfcErrorCode.RF_IO_ERROR, "扇区 0 解锁后 Key A 重新认证失败")
+                return UnlockResult.Error(
+                    code = NfcErrorCode.RF_IO_ERROR,
+                    message = "扇区 0 解锁后 Key A 重新认证失败",
+                    detail = NfcErrorDetail.WIPE_UNLOCK_SECTOR_FAILED,
+                    sector = 0,
+                )
             }
             val block0Writable = try {
                 io.writeBlock(0, origBlock0)
@@ -300,12 +375,18 @@ class CuidWipeEngine {
                     uidHex = uidHex,
                     restoredAcl = restoreMode,
                     message = msg,
+                    rollbackSucceeded = rollbackOk,
                 )
             }
 
             // Block 0 is CONFIRMED WRITABLE (CUID Gen2)! Reset Sector 0 trailer to FF..FF first.
             if (!TagProbe.safeAuthA(io, 0, derived.keyA(0))) {
-                return UnlockResult.Error(NfcErrorCode.RF_IO_ERROR, "重置扇区 0 密钥失败")
+                return UnlockResult.Error(
+                    code = NfcErrorCode.RF_IO_ERROR,
+                    message = "重置扇区 0 密钥失败",
+                    detail = NfcErrorDetail.WIPE_UNLOCK_SECTOR_FAILED,
+                    sector = 0,
+                )
             }
             io.writeBlock(3, blankTrailer)
         }
@@ -323,17 +404,33 @@ class CuidWipeEngine {
             }
 
             if (!TagProbe.safeAuthA(io, s, derived.keyA(s))) {
-                return UnlockResult.Error(NfcErrorCode.RF_IO_ERROR, "解锁扇区 $s 失败：Key A 认证未通过")
+                return UnlockResult.Error(
+                    code = NfcErrorCode.RF_IO_ERROR,
+                    message = "解锁扇区 $s 失败：Key A 认证未通过",
+                    detail = NfcErrorDetail.WIPE_UNLOCK_SECTOR_FAILED,
+                    sector = s,
+                )
             }
             val tr = io.readBlock(s * 4 + 3)
             val sMode = AccessBitMode.fromAccessBytes(tr[6], tr[7], tr[8])
-                ?: return UnlockResult.Error(NfcErrorCode.RF_IO_ERROR, "扇区 $s 权限位未知，中止解锁")
+                ?: return UnlockResult.Error(
+                    code = NfcErrorCode.RF_IO_ERROR,
+                    message = "扇区 $s 权限位未知，中止解锁",
+                    detail = NfcErrorDetail.WIPE_UNKNOWN_SECTOR_ACL,
+                    sector = s,
+                )
 
             when (sMode) {
                 AccessBitMode.BAMBU_ORIGINAL_878787 -> {
                     // Pass 1: Key B unlocks ACL from 87 87 87 -> FF 07 80 preserving keys
                     if (!TagProbe.safeAuthB(io, s, derived.keyB(s))) {
-                        return UnlockResult.Error(NfcErrorCode.RF_IO_ERROR, "扇区 $s Key B 解锁 87 87 87 失败")
+                        return UnlockResult.Error(
+                            code = NfcErrorCode.RF_IO_ERROR,
+                            message = "扇区 $s Key B 解锁 87 87 87 失败",
+                            detail = NfcErrorDetail.WIPE_UNLOCK_SECTOR_FAILED,
+                            sector = s,
+                            expectedMode = sMode,
+                        )
                     }
                     io.writeBlock(
                         s * 4 + 3,
@@ -341,7 +438,12 @@ class CuidWipeEngine {
                     )
                     // Pass 2: Key A resets keys to FF..FF
                     if (!TagProbe.safeAuthA(io, s, derived.keyA(s))) {
-                        return UnlockResult.Error(NfcErrorCode.RF_IO_ERROR, "扇区 $s Key A 重置默认密钥失败")
+                        return UnlockResult.Error(
+                            code = NfcErrorCode.RF_IO_ERROR,
+                            message = "扇区 $s Key A 重置默认密钥失败",
+                            detail = NfcErrorDetail.WIPE_UNLOCK_SECTOR_FAILED,
+                            sector = s,
+                        )
                     }
                     io.writeBlock(s * 4 + 3, blankTrailer)
                 }
@@ -351,14 +453,21 @@ class CuidWipeEngine {
                     val authed = TagProbe.safeAuthA(io, s, derived.keyA(s)) ||
                         TagProbe.safeAuthB(io, s, derived.keyB(s))
                     if (!authed) {
-                        return UnlockResult.Error(NfcErrorCode.RF_IO_ERROR, "扇区 $s 重置密钥认证失败")
+                        return UnlockResult.Error(
+                            code = NfcErrorCode.RF_IO_ERROR,
+                            message = "扇区 $s 重置密钥认证失败",
+                            detail = NfcErrorDetail.WIPE_UNLOCK_SECTOR_FAILED,
+                            sector = s,
+                        )
                     }
                     io.writeBlock(s * 4 + 3, blankTrailer)
                 }
                 AccessBitMode.CUID_FULL_LOCK_07878F -> {
                     return UnlockResult.Error(
-                        NfcErrorCode.PERMANENTLY_LOCKED_07878F,
-                        "扇区 $s 为 07 87 8F 永久锁死状态，无法解锁",
+                        code = NfcErrorCode.PERMANENTLY_LOCKED_07878F,
+                        message = "扇区 $s 为 07 87 8F 永久锁死状态，无法解锁",
+                        detail = NfcErrorDetail.PERMANENTLY_LOCKED_07878F,
+                        sector = s,
                     )
                 }
             }

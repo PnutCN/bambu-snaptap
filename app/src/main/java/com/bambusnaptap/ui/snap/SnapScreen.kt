@@ -52,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,6 +62,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bambusnaptap.R
 import com.bambusnaptap.data.FilamentVariant
 import com.bambusnaptap.ui.components.HarmonyCircularIconButton
 import com.bambusnaptap.ui.components.HarmonyPrimaryButton
@@ -68,6 +70,10 @@ import com.bambusnaptap.ui.components.HarmonySecondaryButton
 import com.bambusnaptap.ui.components.SnapTapIcons
 import com.bambusnaptap.ui.components.SwatchPreview
 import com.bambusnaptap.ui.components.parseBambuRgba
+import com.bambusnaptap.ui.i18n.MatchStrings
+import com.bambusnaptap.ui.i18n.asString
+import com.bambusnaptap.ui.i18n.bilingualTitle
+import com.bambusnaptap.ui.i18n.isChineseLocale
 import com.bambusnaptap.ui.theme.HarmonyDarkColors
 import com.bambusnaptap.ui.theme.HarmonyTheme
 import com.bambusnaptap.ui.theme.tabular
@@ -98,6 +104,7 @@ fun SnapScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val live = uiState.live
+    val isZh = isChineseLocale()
 
     LaunchedEffect(isScreenActive) {
         viewModel.setAnalysisPaused(!isScreenActive)
@@ -328,7 +335,7 @@ fun SnapScreen(
                             .padding(horizontal = 14.dp, vertical = 9.dp),
                     ) {
                         Text(
-                            text = "对准贴纸即识别 · 无色名时再对准料丝",
+                            text = stringResource(R.string.snap_hud_aim_hint),
                             color = Color.White.copy(alpha = 0.92f),
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
@@ -361,7 +368,7 @@ fun SnapScreen(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     Text(
-                                        text = pill.displayLabel,
+                                        text = MatchStrings.pillLabel(pill, isZh),
                                         color = HarmonyDarkColors.brandOnColor,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
@@ -369,7 +376,7 @@ fun SnapScreen(
                                     )
                                     Icon(
                                         imageVector = Icons.Default.Close,
-                                        contentDescription = "清除词条",
+                                        contentDescription = stringResource(R.string.cd_dismiss_pill),
                                         tint = HarmonyDarkColors.brandOnColor,
                                         modifier = Modifier.size(14.dp),
                                     )
@@ -382,7 +389,7 @@ fun SnapScreen(
                 // Floating HarmonyOS 40dp dark-glass Settings button (48dp hit target)
                 HarmonyCircularIconButton(
                     icon = Icons.Default.Settings,
-                    contentDescription = "设置",
+                    contentDescription = stringResource(R.string.cd_settings),
                     onClick = onOpenSettings,
                     containerColor = HarmonyDarkColors.cameraGlass,
                     iconTint = Color.White,
@@ -409,7 +416,7 @@ fun SnapScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "色卡库加载失败：$err（点此重试）",
+                        text = stringResource(R.string.snap_catalog_load_error_pill, err.asString()),
                         color = Color.White,
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 2,
@@ -428,7 +435,7 @@ fun SnapScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "检测到纸盒背景，点击切换「仅用文字匹配」",
+                        text = stringResource(R.string.snap_cardboard_suggest),
                         color = Color.White,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
@@ -465,7 +472,7 @@ fun SnapScreen(
                 if (hasFlashUnit) {
                     HudPillButton(
                         icon = if (live.torchOn) SnapTapIcons.TorchOn else SnapTapIcons.TorchOff,
-                        label = if (live.torchOn) "补光已开" else "补光稳色",
+                        label = stringResource(if (live.torchOn) R.string.snap_torch_on else R.string.snap_torch_off),
                         active = live.torchOn,
                         onClick = {
                             viewModel.toggleTorch()
@@ -477,7 +484,7 @@ fun SnapScreen(
                 val secondHex = live.secondarySample?.hexRgb
                 HudPillButton(
                     icon = SnapTapIcons.DualColorDrop,
-                    label = if (secondHex != null) "已取第二色 ×" else "+ 第二色",
+                    label = stringResource(if (secondHex != null) R.string.snap_second_color_captured else R.string.snap_second_color_add),
                     active = secondHex != null,
                     swatchDotHex = secondHex,
                     onClick = {
@@ -488,7 +495,7 @@ fun SnapScreen(
 
                 HudPillButton(
                     icon = SnapTapIcons.TextOnly,
-                    label = if (live.ocrOnlyMode) "仅用文字 ✓" else "仅用文字",
+                    label = stringResource(if (live.ocrOnlyMode) R.string.snap_text_only_on else R.string.snap_text_only_off),
                     active = live.ocrOnlyMode,
                     onClick = { viewModel.toggleOcrOnlyMode() },
                 )
@@ -529,7 +536,7 @@ fun SnapScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
-                                text = "${top1.variant.material} · ${top1.variant.nameZh.ifBlank { top1.variant.nameEn }}",
+                                text = top1.variant.bilingualTitle(isZh),
                                 color = Color.White,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
@@ -546,7 +553,11 @@ fun SnapScreen(
                             )
                         }
                         Text(
-                            text = if (!top1IsWritable) "官方收录(暂缺固件) · 点此查看替代" else top1.reasonBadge,
+                            text = if (!top1IsWritable) {
+                                stringResource(R.string.snap_top1_official_no_dump)
+                            } else {
+                                MatchStrings.matchReason(top1).asString()
+                            },
                             color = Color.White.copy(alpha = 0.72f),
                             style = MaterialTheme.typography.bodySmall.tabular(),
                             maxLines = 1,
@@ -583,7 +594,7 @@ fun SnapScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = if (top1IsWritable) "直写" else "查看",
+                            text = stringResource(if (top1IsWritable) R.string.snap_quick_write else R.string.snap_quick_view),
                             color = HarmonyDarkColors.brandOnColor,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
@@ -605,14 +616,14 @@ fun SnapScreen(
                 if (live.ocrSignals.hasAnySignal || live.secondarySample != null) {
                     CameraSideAction(
                         icon = Icons.Default.Refresh,
-                        label = "重扫",
+                        label = stringResource(R.string.snap_reset),
                         onClick = { viewModel.resetSignals() },
                     )
                 } else {
                     Spacer(Modifier.size(56.dp))
                 }
 
-                // Big 72dp Shutter Button ("一拍") with loading state (Bug #17)
+                // Big 72dp Shutter Button ("Snap" / "一拍") with loading state (Bug #17)
                 Box(
                     modifier = Modifier
                         .size(72.dp)
@@ -637,7 +648,7 @@ fun SnapScreen(
                         )
                     } else {
                         Text(
-                            text = "一拍",
+                            text = stringResource(R.string.snap_shutter),
                             color = HarmonyDarkColors.brandOnColor,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
@@ -648,7 +659,7 @@ fun SnapScreen(
                 // Right action: Manual Catalog search
                 CameraSideAction(
                     icon = SnapTapIcons.PaletteCatalog,
-                    label = "色卡库",
+                    label = stringResource(R.string.snap_browse_catalog),
                     onClick = { onNavigateToCatalog(viewModel.buildCatalogSearchSeed()) },
                 )
             }
@@ -809,37 +820,36 @@ private fun CameraPermissionFallback(
                 }
                 Spacer(Modifier.height(20.dp))
                 Text(
-                    text = "开启相机，体验「一拍一碰」",
+                    text = stringResource(R.string.snap_perm_title),
                     style = MaterialTheme.typography.headlineSmall,
                     color = colors.textPrimary,
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = if (permanentlyDenied) {
-                        "相机权限已被系统禁止询问，请前往应用权限设置开启相机，或直接使用离线色卡库写卡。"
-                    } else {
-                        "纯离线 OCR 文字识别 + 准星取色匹配官方耗材，所有识别均在本地完成，不上传任何图片。"
-                    },
+                    text = stringResource(
+                        if (permanentlyDenied) R.string.snap_perm_body_permanent
+                        else R.string.snap_perm_body_normal,
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.textSecondary,
                 )
                 Spacer(Modifier.height(24.dp))
                 if (permanentlyDenied) {
                     HarmonyPrimaryButton(
-                        text = "前往系统设置开启相机",
+                        text = stringResource(R.string.snap_perm_open_settings),
                         onClick = onOpenAppSettings,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else {
                     HarmonyPrimaryButton(
-                        text = "授予相机权限",
+                        text = stringResource(R.string.snap_perm_grant),
                         onClick = onRequestPermission,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
                 Spacer(Modifier.height(12.dp))
                 HarmonySecondaryButton(
-                    text = "暂不开相机，浏览离线色卡库",
+                    text = stringResource(R.string.snap_perm_skip_catalog),
                     onClick = onGoToCatalog,
                     modifier = Modifier.fillMaxWidth(),
                 )

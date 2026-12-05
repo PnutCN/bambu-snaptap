@@ -17,9 +17,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.bambusnaptap.R
 import com.bambusnaptap.ui.theme.HarmonyTheme
 import com.bambusnaptap.ui.theme.tabular
 
@@ -70,11 +72,11 @@ fun SpoolCapacityBadge(
     sampleWeightOnlyG: Int? = null,
 ) {
     val (label, tone) = when {
-        totalDumps == 0 -> "官方已收录 · 暂缺固件" to BadgeTone.WARN
-        maxNewDualTagSpools >= 2 -> "可写 $maxNewDualTagSpools 卷(双标)" to BadgeTone.SAFE
-        maxNewDualTagSpools == 1 -> "仅余 1 卷(双标)" to BadgeTone.WARN
-        maxNewSingleTagSpools >= 1 -> "仅余单标 $maxNewSingleTagSpools 卷" to BadgeTone.WARN
-        else -> "余量为 0 · 需回收" to BadgeTone.DANGER
+        totalDumps == 0 -> stringResource(R.string.capacity_official_no_dump) to BadgeTone.WARN
+        maxNewDualTagSpools >= 2 -> stringResource(R.string.capacity_dual_spools, maxNewDualTagSpools) to BadgeTone.SAFE
+        maxNewDualTagSpools == 1 -> stringResource(R.string.capacity_one_dual_spool) to BadgeTone.WARN
+        maxNewSingleTagSpools >= 1 -> stringResource(R.string.capacity_single_spools, maxNewSingleTagSpools) to BadgeTone.WARN
+        else -> stringResource(R.string.capacity_empty_reclaim) to BadgeTone.DANGER
     }
     FlowRow(
         modifier = modifier,
@@ -83,7 +85,7 @@ fun SpoolCapacityBadge(
     ) {
         StatusPill(text = label, tone = tone)
         if (totalDumps != 0 && sampleWeightOnlyG != null && sampleWeightOnlyG < 1000) {
-            StatusPill(text = "${sampleWeightOnlyG}g样品", tone = BadgeTone.INFO)
+            StatusPill(text = stringResource(R.string.badge_sample_weight, sampleWeightOnlyG), tone = BadgeTone.INFO)
         }
     }
 }
@@ -121,7 +123,7 @@ fun DualTagPlacementGraphic(modifier: Modifier = Modifier) {
         }
         Box(modifier = Modifier.weight(1f)) {
             Text(
-                text = "贴标提示：将两片标签分别贴在料盘内芯正反两侧，AMS 任意方向装盘均可快速识别。",
+                text = stringResource(R.string.dual_tag_placement_tip),
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textSecondary,
             )

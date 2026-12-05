@@ -24,8 +24,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.bambusnaptap.R
 import com.bambusnaptap.ui.theme.HarmonyDarkColors
 import com.bambusnaptap.ui.theme.tabular
 import com.bambusnaptap.vision.ColorStability
@@ -120,13 +122,13 @@ fun CrosshairOverlay(
 
         // 2. Micro telemetry pill positioned cleanly BELOW center without shifting reticle center
         val statusText: String? = when {
-            ocrOnlyMode -> "仅用文字匹配"
-            stickerSurfaceAutoDeprioritized -> "已按标签文字优先"
+            ocrOnlyMode -> stringResource(R.string.crosshair_text_only)
+            stickerSurfaceAutoDeprioritized -> stringResource(R.string.crosshair_sticker_priority)
             sample == null -> null // Avoid duplicating top HUD hint before first frame arrives
-            sample.stability == ColorStability.OVEREXPOSED -> "过曝 · 请稍拉远"
-            sample.stability == ColorStability.GLARE_WARNING -> "反光偏强 · 微调角度"
-            sample.stability == ColorStability.LOCKED -> "已稳色 ${sample.hexRgb}"
-            else -> "取色中 ${sample.hexRgb}"
+            sample.stability == ColorStability.OVEREXPOSED -> stringResource(R.string.crosshair_overexposed)
+            sample.stability == ColorStability.GLARE_WARNING -> stringResource(R.string.crosshair_glare)
+            sample.stability == ColorStability.LOCKED -> stringResource(R.string.crosshair_locked, sample.hexRgb)
+            else -> stringResource(R.string.crosshair_sampling, sample.hexRgb)
         }
 
         if (statusText != null) {

@@ -632,6 +632,130 @@ class OcrNormalizerTest {
         assertTrue("Switching PETG->PLA must restore white on Frame 1", "white" in sig.colorKeywords)
     }
 
+    @Test
+    fun stickyTokens_englishLabelsHaveZeroCjkAcrossAllTokenKinds() {
+        val cjkRegex = Regex("[\\u4E00-\\u9FFF]")
+        val i18nCatalog = sampleCatalog + listOf(
+            FilamentVariant(
+                id = "PETG/PETG HF/Cream",
+                category = "PETG",
+                material = "PETG HF",
+                materialIds = listOf("GFG02"),
+                variantIds = listOf("G02-Y0"),
+                filamentCode = "33403",
+                nameEn = "Cream",
+                nameZh = "奶油白",
+                aliases = listOf("米白", "乳白"),
+                finish = FinishType.BASIC,
+                colorType = ColorType.SOLID,
+                colorsRgba = listOf("F9DFB9FF"),
+                colorsLab = listOf(listOf(90.05, 3.28, 21.92)),
+            ),
+            FilamentVariant(
+                id = "PETG/PETG Basic/Dark Beige",
+                category = "PETG",
+                material = "PETG Basic",
+                materialIds = listOf("GFG00"),
+                variantIds = listOf("G00-D1"),
+                filamentCode = "30401",
+                nameEn = "Dark Beige",
+                nameZh = "深米色",
+                aliases = listOf("深卡其", "沙色"),
+                finish = FinishType.BASIC,
+                colorType = ColorType.SOLID,
+                colorsRgba = listOf("DBC8B6FF"),
+                colorsLab = listOf(listOf(81.7, 3.73, 11.41)),
+            ),
+            FilamentVariant(
+                id = "PLA/PLA Basic/Hot Pink",
+                category = "PLA",
+                material = "PLA Basic",
+                materialIds = listOf("GFA00"),
+                variantIds = listOf("A00-P1"),
+                filamentCode = "10204",
+                nameEn = "Hot Pink",
+                nameZh = "亮粉色",
+                aliases = listOf("玫粉"),
+                finish = FinishType.BASIC,
+                colorType = ColorType.SOLID,
+                colorsRgba = listOf("F5547CFF"),
+                colorsLab = listOf(listOf(62.0, 65.0, 12.0)),
+            ),
+        )
+
+        val probes = listOf(
+            "Bambu 10300 GFA00 A00-A0",
+            "Support Material PVA 支撑材料",
+            "PA-CF 碳纤尼龙 黑色",
+            "PETG-GF30 高流 奶油白",
+            "PETG 深卡其 经济型",
+            "PLA Silk+ Silk Dual Multi-Color Gradient Matte Metal Sparkle Galaxy Marble Wood Glow Aero Tough+ Tough Basic",
+            "PETG Translucent 半透明",
+            "PLA+ 玉石白 炭黑 Hot Pink",
+            "PC 透明 ABS ASA TPU 软胶 PET-CF PPS-CF",
+        )
+
+        val allEnLabels = HashMap<String, String>()
+        val acc = StickyOcrAccumulator(latchThreshold = 1)
+        for (probe in probes) {
+            val frame = OcrNormalizer.extractFrameTokens(probe, i18nCatalog)
+            assertTrue("Expected non-empty pills for '$probe'", frame.pills.isNotEmpty())
+            for (pill in frame.pills) {
+                assertFalse(
+                    "displayLabelEn must NEVER contain CJK for pill ${pill.id}: '${pill.displayLabelEn}'",
+                    cjkRegex.containsMatchIn(pill.displayLabelEn),
+                )
+                assertTrue("displayLabelEn must be non-blank for ${pill.id}", pill.displayLabelEn.isNotBlank())
+                allEnLabels[pill.id] = pill.displayLabelEn
+            }
+            // Verify StickyOcrAccumulator preserves displayLabelEn through copy()
+            acc.reset()
+            val sticky = acc.observeFrame(probe, i18nCatalog)
+            for (pill in sticky.pills) {
+                assertFalse(
+                    "Sticky pill displayLabelEn must NEVER contain CJK for ${pill.id}: '${pill.displayLabelEn}'",
+                    cjkRegex.containsMatchIn(pill.displayLabelEn),
+                )
+            }
+        }
+
+        // Verify exact expected English labels across every token kind
+        assertEquals("Code 10300", allEnLabels["EXACT_CODE:10300"])
+        assertEquals("GFA00", allEnLabels["EXACT_CODE:GFA00"])
+        assertEquals("A00-A0", allEnLabels["EXACT_CODE:A00-A0"])
+        assertEquals("Mat: Support", allEnLabels["BASE_POLYMER:Support Material"])
+        assertEquals("Mat: PA/Nylon", allEnLabels["BASE_POLYMER:PA"])
+        assertEquals("Mat: PETG", allEnLabels["BASE_POLYMER:PETG"])
+        assertEquals("Mat: PLA", allEnLabels["BASE_POLYMER:PLA"])
+        assertEquals("Mat: PC", allEnLabels["BASE_POLYMER:PC"])
+        assertEquals("Mat: TPU", allEnLabels["BASE_POLYMER:TPU"])
+        assertEquals("Matte", allEnLabels["FINISH:matte"])
+        assertEquals("Silk+", allEnLabels["FINISH:silk+"])
+        assertEquals("Silk", allEnLabels["FINISH:silk"])
+        assertEquals("Dual", allEnLabels["FINISH:dual"])
+        assertEquals("Multi", allEnLabels["FINISH:multi"])
+        assertEquals("Gradient", allEnLabels["FINISH:gradient"])
+        assertEquals("CF", allEnLabels["FINISH:cf"])
+        assertEquals("GF", allEnLabels["FINISH:gf"])
+        assertEquals("HF", allEnLabels["FINISH:hf"])
+        assertEquals("Translucent", allEnLabels["FINISH:translucent"])
+        assertEquals("Metal", allEnLabels["FINISH:metal"])
+        assertEquals("Sparkle", allEnLabels["FINISH:sparkle"])
+        assertEquals("Galaxy", allEnLabels["FINISH:galaxy"])
+        assertEquals("Marble", allEnLabels["FINISH:marble"])
+        assertEquals("Wood", allEnLabels["FINISH:wood"])
+        assertEquals("Glow", allEnLabels["FINISH:glow"])
+        assertEquals("Aero", allEnLabels["FINISH:aero"])
+        assertEquals("Tough+", allEnLabels["FINISH:tough+"])
+        assertEquals("Tough", allEnLabels["FINISH:tough"])
+        assertEquals("Basic", allEnLabels["FINISH:basic"])
+        assertEquals("Color: Cream", allEnLabels["COLOR_NAME:奶油白"])
+        assertEquals("Color: Dark Beige", allEnLabels["COLOR_NAME:深卡其"])
+        assertEquals("Color: Hot Pink", allEnLabels["COLOR_NAME:hot pink"])
+        assertEquals("Color: Black", allEnLabels["COLOR_NAME:black"])
+        assertEquals("Color: Clear", allEnLabels["COLOR_NAME:clear"])
+    }
+
     private fun extractLookbehindBodies(pattern: String): List<String> {
         val result = ArrayList<String>()
         var i = 0

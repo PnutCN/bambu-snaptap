@@ -4,13 +4,16 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.bambusnaptap.AppContainer
+import com.bambusnaptap.R
 import com.bambusnaptap.data.FilamentVariant
 import com.bambusnaptap.data.db.UserImportedDumpEntity
 import com.bambusnaptap.domain.MatchCandidate
 import com.bambusnaptap.domain.MatchMode
 import com.bambusnaptap.domain.SnapQuery
+import com.bambusnaptap.domain.StickerSurfaceReasonKind
 import com.bambusnaptap.domain.TokenKind
 import com.bambusnaptap.domain.VariantCapacity
+import com.bambusnaptap.ui.i18n.UiText
 import com.bambusnaptap.vision.SnapAnalysisPipeline
 import com.bambusnaptap.vision.SnapLiveState
 import kotlinx.coroutines.CancellationException
@@ -42,7 +45,7 @@ data class SnapCatalogSeed(
 
 data class SnapUiState(
     val isLoadingCatalog: Boolean = true,
-    val catalogLoadError: String? = null,
+    val catalogLoadError: UiText? = null,
     val totalVariantCount: Int = 0,
     val variantsById: Map<String, FilamentVariant> = emptyMap(),
     val live: SnapLiveState = SnapLiveState(),
@@ -54,7 +57,7 @@ data class SnapUiState(
     val sheetCandidates: List<MatchCandidate> = emptyList(),
     val sheetMode: MatchMode = MatchMode.COLOR_ONLY,
     val sheetStickerAutoDeprioritized: Boolean = false,
-    val sheetStickerReason: String? = null,
+    val sheetStickerReasonKind: StickerSurfaceReasonKind? = null,
     val materialOverrideChips: List<String> = emptyList(),
     val capacities: Map<String, VariantCapacity> = emptyMap(),
     val sampleWeightByVariant: Map<String, Int> = emptyMap(),
@@ -154,10 +157,11 @@ class SnapViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val detail: Any = e.message?.takeIf { it.isNotBlank() } ?: UiText.Res(R.string.snap_retry_generic)
                 _uiState.update {
                     it.copy(
                         isLoadingCatalog = false,
-                        catalogLoadError = "离线色卡库加载失败：${e.message ?: "请点击重试"}",
+                        catalogLoadError = UiText.Res(R.string.snap_catalog_load_error_msg, detail),
                     )
                 }
             }
@@ -224,7 +228,7 @@ class SnapViewModel(
                 sheetCandidates = result.candidates,
                 sheetMode = result.mode,
                 sheetStickerAutoDeprioritized = result.stickerSurfaceAutoDeprioritized,
-                sheetStickerReason = result.stickerSurfaceReason,
+                sheetStickerReasonKind = result.stickerSurfaceReasonKind,
             )
         }
     }
@@ -240,7 +244,7 @@ class SnapViewModel(
                 sheetCandidates = result.candidates,
                 sheetMode = result.mode,
                 sheetStickerAutoDeprioritized = result.stickerSurfaceAutoDeprioritized,
-                sheetStickerReason = result.stickerSurfaceReason,
+                sheetStickerReasonKind = result.stickerSurfaceReasonKind,
             )
         }
     }

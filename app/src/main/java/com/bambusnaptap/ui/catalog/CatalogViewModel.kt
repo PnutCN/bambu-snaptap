@@ -4,9 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.bambusnaptap.AppContainer
+import com.bambusnaptap.R
 import com.bambusnaptap.data.FilamentVariant
 import com.bambusnaptap.data.db.UserImportedDumpEntity
 import com.bambusnaptap.domain.VariantCapacity
+import com.bambusnaptap.ui.i18n.UiText
 import com.bambusnaptap.ui.snap.SnapCatalogSeed
 import com.bambusnaptap.ui.snap.SnapViewModel
 import kotlinx.coroutines.CancellationException
@@ -26,7 +28,7 @@ enum class CatalogFilterMode {
 
 data class CatalogUiState(
     val isLoading: Boolean = true,
-    val loadError: String? = null,
+    val loadError: UiText? = null,
     val query: String = "",
     val filterMode: CatalogFilterMode = CatalogFilterMode.ALL_OFFICIAL,
     val selectedCategory: String? = null,
@@ -124,10 +126,11 @@ class CatalogViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val detail: Any = e.message?.takeIf { it.isNotBlank() } ?: UiText.Res(R.string.snap_retry_generic)
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        loadError = "离线色卡库加载失败：${e.message ?: "请点击重试"}",
+                        loadError = UiText.Res(R.string.snap_catalog_load_error_msg, detail),
                     )
                 }
             }

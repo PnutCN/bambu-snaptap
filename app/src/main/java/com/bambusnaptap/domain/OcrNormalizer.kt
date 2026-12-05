@@ -173,7 +173,7 @@ object OcrNormalizer {
         KeywordRule("cf", "碳纤 CF", listOf("carbon", "碳纤", "碳纤维"), FinishType.CF),
         KeywordRule("gf", "玻纤 GF", listOf("glass fiber", "玻纤", "玻璃纤维"), FinishType.GF),
         // C6(b) + C10: Removed bare "speed" and decoupled FinishType.BASIC (scored via rawFinishHints only!)
-        KeywordRule("hf", "高速 HF", listOf("hf", "high flow", "high speed", "rapid", "hyper", "高速", "高流动", "快打"), null),
+        KeywordRule("hf", "高速 HF", listOf("hf", "high flow", "high speed", "rapid", "hyper", "高速", "高流动", "高流", "快打"), null),
         KeywordRule("translucent", "半透/透明", listOf("translucent", "trans lucent", "transparent", "clear", "半透", "半透明", "透明", "冰透", "水晶", "琉璃"), FinishType.TRANSLUCENT),
         KeywordRule("metal", "金属 Metal", listOf("metal", "metallic", "金属"), FinishType.METAL),
         KeywordRule("sparkle", "闪粉 Sparkle", listOf("sparkle", "闪粉", "星闪", "亮片"), FinishType.SPARKLE),
@@ -270,10 +270,11 @@ object OcrNormalizer {
         "棕", "咖", "胡桃", "米", "木", "铜", "沙", "卡其", "杏", "焦糖", "拿铁",
     )
 
-    // C8: Removed "gray"/"grey"/"ash"/"silver"/"银"/"灰" so gray/silver spools on white stickers DO trigger deprio!
+    // C8 + Option A: Removed gray/silver AND warm chromatic cream/奶油 (PETG HF/Cream #F9DFB9 has C*=22.2)
+    // so gray/silver/cream spools photographed on neutral white stickers DO trigger stickerAutoDeprioritized!
     private val WHITE_OR_LIGHT_NEUTRAL_TOKENS = setOf(
-        "white", "ivory", "jade white", "bone white", "cream", "pure white", "light gray",
-        "浅灰", "玉石白", "象牙白", "骨白", "米白", "奶油", "白色", "纯白", "正白", "白",
+        "white", "ivory", "jade white", "bone white", "pure white", "light gray",
+        "浅灰", "玉石白", "象牙白", "骨白", "米白", "白色", "纯白", "正白", "白",
     )
 
     private val CLEAR_OR_NEUTRAL_KEYWORDS = setOf(

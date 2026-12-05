@@ -491,8 +491,10 @@ class FilamentMatcher {
 
         if (hints.isEmpty() && finishes.isEmpty()) {
             var base = when {
-                matLower == "pla basic" || matLower == "petg hf" || matLower == "abs" || matLower == "asa" -> 0.90
+                matLower == "pla basic" || matLower == "petg basic" || matLower == "abs" || matLower == "asa" -> 0.92
+                matLower == "petg hf" -> 0.85
                 matLower == "pla matte" -> 0.82
+                matLower == "petg matte" -> 0.80
                 else -> 0.72
             }
             val temp = ocr.hotendTempRangeC
@@ -503,18 +505,22 @@ class FilamentMatcher {
             return base
         }
 
-        // Specific compound sub-line rules (C10, C6d)
+        // Specific compound sub-line rules (Option A: PETG Basic default for standard/basic PETG; PETG HF when "hf" requested)
         if ("hf" in hints && finishes.isEmpty()) {
             return when {
                 matLower.contains("hf") -> 1.0
                 matLower == "pla basic" -> 0.95
-                matLower == "petg basic" || matLower in NICHE_MATERIALS -> 0.75
+                matLower == "petg basic" -> 0.80
+                matLower in NICHE_MATERIALS -> 0.75
                 matLower == "pla matte" || matLower == "petg matte" -> 0.80
                 else -> 0.72
             }
         }
         if ("hf" in hints && matLower.contains("hf")) return 1.0
         if ("hf" in hints && matLower == "pla basic") return 0.95
+        if ("hf" in hints && matLower == "petg basic") return 0.80
+        if ("basic" in hints && "hf" !in hints && matLower == "petg basic") return 1.0
+        if ("basic" in hints && "hf" !in hints && matLower == "petg hf") return 0.84
         if ("silk+" in hints && matLower == "pla silk+") return 1.0
         if ("silk+" in hints && matLower.startsWith("pla silk")) return 0.85
         if (("dual" in hints || "multi" in hints) && matLower == "pla silk multi-color") return 1.0
@@ -532,7 +538,8 @@ class FilamentMatcher {
         // Multi/dual/gradient hint with no explicit finish on a polymer without multi-color lines (e.g. PETG)
         if (finishes.isEmpty() && ocr.mentionsMultiColor) {
             return when {
-                matLower == "petg hf" || matLower == "petg basic" || matLower == "pla basic" -> 0.85
+                matLower == "petg basic" || matLower == "pla basic" -> 0.88
+                matLower == "petg hf" -> 0.84
                 matLower == "petg matte" || matLower == "pla matte" -> 0.80
                 else -> 0.65
             }
@@ -693,7 +700,6 @@ class FilamentMatcher {
             "pla lite",
             "pla palette",
             "pla pure",
-            "petg basic",
         )
         private val ENGINEERING_CF_ONLY_CATEGORIES = setOf("PA", "PET", "PPS")
         private val GENERIC_WHITE_KEYWORDS = setOf("white", "白色", "纯白", "正白")

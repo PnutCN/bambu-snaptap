@@ -331,9 +331,10 @@ class OcrNormalizerTest {
         assertTrue(OcrNormalizer.extractFrameTokens("TPU 75A 2.85mm Black", auditCatalog).mentions285mm)
         assertFalse(OcrNormalizer.extractFrameTokens("TPU 95A 1.75mm Black", auditCatalog).mentions285mm)
 
-        // C8: Gray & Translucent Orange are NOT white-neutral; Translucent Clear IS
+        // C8: Gray, Translucent Orange, and warm chromatic Cream (#F9DFB9, C*=22.2) are NOT white-neutral; Translucent Clear IS
         assertFalse(OcrNormalizer.mentionsWhiteOrLightNeutral(OcrNormalizer.extractFrameTokens("PLA Gray", auditCatalog)))
         assertFalse(OcrNormalizer.mentionsWhiteOrLightNeutral(OcrNormalizer.extractFrameTokens("PLA Translucent Orange", auditCatalog)))
+        assertFalse(OcrNormalizer.mentionsWhiteOrLightNeutral(OcrNormalizer.extractFrameTokens("PETG Cream", auditCatalog)))
         assertTrue(OcrNormalizer.mentionsWhiteOrLightNeutral(OcrNormalizer.extractFrameTokens("PETG Translucent Clear", auditCatalog)))
 
         // C11: Multi-word specific colors suppress subsumed generic parent pills

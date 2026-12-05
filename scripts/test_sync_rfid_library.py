@@ -433,6 +433,9 @@ class TestSyncRfidLibrary(unittest.TestCase):
             # Legacy RFID-only SKU marked isOfficial=False and prior=0.0 (C9)
             self.assertFalse(by_id["PLA/PLA Basic/Green"]["isOfficial"])
             self.assertEqual(by_id["PLA/PLA Basic/Green"]["prior"], 0.0)
+            # Option A: Official PETG Basic prior (0.04) > PETG HF prior (0.03)
+            self.assertEqual(packer.MATERIAL_PRIOR["PETG Basic"], 0.04)
+            self.assertEqual(packer.MATERIAL_PRIOR["PETG HF"], 0.03)
 
             # C2: Material names must NEVER leak into variant.aliases
             for v in cat["variants"]:

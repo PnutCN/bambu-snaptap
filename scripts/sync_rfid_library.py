@@ -139,7 +139,8 @@ OFFICIAL_MATERIAL_SPECS: Dict[str, Tuple[int, int, int, float, float]] = {
 MATERIAL_PRIOR: Dict[str, float] = {
     "PLA Basic": 0.04,
     "PLA Matte": 0.04,
-    "PETG HF": 0.04,
+    "PETG Basic": 0.04,
+    "PETG HF": 0.03,
     "PLA Silk+": 0.03,
     "PLA Silk": 0.02,
     "PLA Silk Multi-Color": 0.03,
@@ -175,7 +176,6 @@ MATERIAL_PRIOR: Dict[str, float] = {
     "PPS-CF": 0.01,
     "PLA Dynamic": 0.01,
     # Discontinued / legacy / niche lines get 0.00 prior
-    "PETG Basic": 0.0,
     "PLA Tough": 0.0,
     "PLA Lite": 0.01,
     "TPU 75A (2.85mm)": 0.0,

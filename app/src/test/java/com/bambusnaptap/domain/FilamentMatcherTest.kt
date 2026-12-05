@@ -487,4 +487,69 @@ class FilamentMatcherTest {
         )
         assertEquals("TPU/TPU 95A HF/Black", bambuTpuRes.candidates.first().variant.id)
     }
+
+    @Test
+    fun optionA_petgBasicDefaultForStandardPetg_petgHfForExplicitHfOrHfOnlyColor() {
+        val petgPool = listOf(
+            variant("PETG/PETG Basic/Black", "PETG", "PETG Basic", "Black", "黑色", FinishType.BASIC, listOf("000000FF"), code = "30105", prior = 0.04),
+            variant("PETG/PETG Basic/Dark Beige", "PETG", "PETG Basic", "Dark Beige", "深米色", FinishType.BASIC, listOf("DBC8B6FF"), code = "30401", prior = 0.04),
+            variant("PETG/PETG Basic/White", "PETG", "PETG Basic", "White", "白色", FinishType.BASIC, listOf("FFFFFFFF"), code = "30106", prior = 0.04),
+            variant("PETG/PETG Basic/Yellow", "PETG", "PETG Basic", "Yellow", "黄色", FinishType.BASIC, listOf("FCE300FF"), code = "30402", prior = 0.04),
+            variant("PETG/PETG HF/Black", "PETG", "PETG HF", "Black", "黑色", FinishType.BASIC, listOf("000000FF"), code = "33101", prior = 0.03),
+            variant("PETG/PETG HF/White", "PETG", "PETG HF", "White", "白色", FinishType.BASIC, listOf("FFFFFFFF"), code = "33100", prior = 0.03),
+            variant("PETG/PETG HF/Yellow", "PETG", "PETG HF", "Yellow", "黄色", FinishType.BASIC, listOf("FFD00BFF"), code = "33400", prior = 0.03),
+            variant("PETG/PETG HF/Cream", "PETG", "PETG HF", "Cream", "奶油白", FinishType.BASIC, listOf("F9DFB9FF"), code = "33403", prior = 0.03),
+            variant("PETG/PETG Matte/Black", "PETG", "PETG Matte", "Black", "黑色", FinishType.MATTE, listOf("000000FF"), prior = 0.02),
+        )
+        val whitePaper = LabColor(92.0, -0.55, 4.73)
+
+        // 1) Bare "PETG Black" -> #1 PETG Basic/Black, #2 PETG HF/Black
+        val bareBlack = matcher.match(
+            petgPool,
+            SnapQuery(primaryLab = whitePaper, ocrSignals = OcrNormalizer.extractFrameTokens("PETG Black", petgPool)),
+        )
+        assertEquals("PETG/PETG Basic/Black", bareBlack.candidates[0].variant.id)
+        assertEquals("PETG/PETG HF/Black", bareBlack.candidates[1].variant.id)
+
+        // 2) "R3D PETG 经济型 黑色" -> #1 PETG Basic/Black, #2 PETG HF/Black
+        val r3dBlack = matcher.match(
+            petgPool,
+            SnapQuery(primaryLab = whitePaper, ocrSignals = OcrNormalizer.extractFrameTokens("R3D PETG 经济型 黑色", petgPool)),
+        )
+        assertEquals("PETG/PETG Basic/Black", r3dBlack.candidates[0].variant.id)
+        assertEquals("PETG/PETG HF/Black", r3dBlack.candidates[1].variant.id)
+
+        // 3) "SUNLU PETG White" -> #1 PETG Basic/White, #2 PETG HF/White
+        val sunluWhite = matcher.match(
+            petgPool,
+            SnapQuery(primaryLab = whitePaper, ocrSignals = OcrNormalizer.extractFrameTokens("SUNLU PETG White", petgPool)),
+        )
+        assertEquals("PETG/PETG Basic/White", sunluWhite.candidates[0].variant.id)
+        assertEquals("PETG/PETG HF/White", sunluWhite.candidates[1].variant.id)
+
+        // 4) Explicit HF / 高速 / 高流 / Rapid -> #1 PETG HF, #2 PETG Basic!
+        for (label in listOf("PETG HF Black", "高速 PETG 黑色", "高流 PETG 黑色")) {
+            val res = matcher.match(
+                petgPool,
+                SnapQuery(primaryLab = whitePaper, ocrSignals = OcrNormalizer.extractFrameTokens(label, petgPool)),
+            )
+            assertEquals("Expected PETG HF/Black #1 for '$label'", "PETG/PETG HF/Black", res.candidates[0].variant.id)
+            assertEquals("Expected PETG Basic/Black #2 for '$label'", "PETG/PETG Basic/Black", res.candidates[1].variant.id)
+        }
+        val rapidWhite = matcher.match(
+            petgPool,
+            SnapQuery(primaryLab = whitePaper, ocrSignals = OcrNormalizer.extractFrameTokens("Rapid PETG White", petgPool)),
+        )
+        assertEquals("PETG/PETG HF/White", rapidWhite.candidates[0].variant.id)
+        assertEquals("PETG/PETG Basic/White", rapidWhite.candidates[1].variant.id)
+
+        // 5) HF-only color ("PETG Cream" / "PETG 奶油白") even on neutral white sticker -> #1 PETG HF/Cream (NOT Dark Beige)!
+        for (label in listOf("PETG Cream", "PETG 奶油白")) {
+            val hfOnlyCream = matcher.match(
+                petgPool,
+                SnapQuery(primaryLab = whitePaper, ocrSignals = OcrNormalizer.extractFrameTokens(label, petgPool)),
+            )
+            assertEquals("Expected PETG HF/Cream #1 for '$label'", "PETG/PETG HF/Cream", hfOnlyCream.candidates[0].variant.id)
+        }
+    }
 }

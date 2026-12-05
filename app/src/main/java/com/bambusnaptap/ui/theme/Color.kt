@@ -5,8 +5,7 @@ import androidx.compose.ui.graphics.Color
 
 /**
  * Official HarmonyOS NEXT Color Token palette mapped for Bambu SnapTap.
- * Reference: `/Users/pnut/Projects/design-guidelines/content/harmonyos-design/通用设计基础/视觉风格/color-0000001776857164.md`
- * and `系统特性-能力/系统特性/dark-mode-0000001823255497.md`.
+ * Follows the HarmonyOS NEXT Design System Color & Dark Mode specification.
  *
  * APP-P1-8 & P2 Contrast Fixes (HarmonyOS 2.1.4.1 / WCAG AA >= 4.5:1):
  * - Dedicated `*Text` tokens (`infoText`, `confirmText`, `alertText`, `warningText`) guarantee

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- App & Navigation -->
-    <string name="app_name">一拍一碰</string>
+    <string name="app_name">Bambu SnapTap</string>
     <string name="tab_snap">一拍</string>
     <string name="tab_catalog">色卡</string>
     <string name="tab_inspector">读卡</string>

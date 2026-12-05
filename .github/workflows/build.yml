@@ -1,16 +1,27 @@
-name: Build & Verify Bambu SnapTap APK
+name: Build & Release Bambu SnapTap
 
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*.*.*' ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+permissions:
+  contents: read
+
 jobs:
   build:
+    name: Build, Test & Verify Multi-ABI APKs
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repository
@@ -29,6 +40,21 @@ jobs:
 
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve release version metadata
+        id: version
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RAW_VERSION="${GITHUB_REF_NAME#v}"
+            echo "version=$RAW_VERSION" >> "$GITHUB_OUTPUT"
+            echo "is_tag=true" >> "$GITHUB_OUTPUT"
+          else
+            DEFAULT_VER=$(grep -E 'ANDROID_VERSION_NAME.*"[0-9]+\.[0-9]+\.[0-9]+"' app/build.gradle.kts | head -n1 | sed -E 's/.*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/')
+            DEFAULT_VER="${DEFAULT_VER:-1.0.0}"
+            echo "version=${DEFAULT_VER}" >> "$GITHUB_OUTPUT"
+            echo "is_tag=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Resolved version: $(grep '^version=' "$GITHUB_OUTPUT")"
 
       - name: Resolve upstream RFID Library & BambuStudio commits
         id: upstream_sha
@@ -66,43 +92,197 @@ jobs:
       - name: Run Android JVM unit tests
         run: ./gradlew testDebugUnitTest --stacktrace
 
-      - name: Build Release arm64-v8a APK
+      - name: Prepare optional release keystore
+        id: signing
+        if: github.event_name != 'pull_request'
         env:
-          KEYSTORE_PATH: ${{ secrets.KEYSTORE_PATH }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/release-keystore.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_FILE"
+            chmod 600 "$KEYSTORE_FILE"
+            echo "keystore_path=$KEYSTORE_FILE" >> "$GITHUB_OUTPUT"
+            echo "mode=release-keystore" >> "$GITHUB_OUTPUT"
+            echo "Decoded release signing keystore into runner temp directory."
+          else
+            echo "keystore_path=" >> "$GITHUB_OUTPUT"
+            echo "mode=debug-fallback" >> "$GITHUB_OUTPUT"
+            echo "Release signing secrets not configured; falling back to Gradle debug signing."
+          fi
+
+      - name: Build Multi-ABI & Universal Release APKs
+        env:
+          ANDROID_VERSION_NAME: ${{ steps.version.outputs.version }}
+          ANDROID_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew assembleRelease --stacktrace
 
-      - name: Enforce APK < 20 MB & arm64-only hygiene gate
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release-keystore.jks"
+
+      - name: Enforce Multi-ABI APK Hygiene, Signing, Locale & Label Gate
         run: |
-          APK="app/build/outputs/apk/release/app-release.apk"
-          test -f "$APK"
-          SIZE=$(stat -c%s "$APK")
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BUILD_TOOLS_DIR=$(ls -1d "${SDK_ROOT}"/build-tools/* | sort -V | tail -n 1)
+          AAPT2="${BUILD_TOOLS_DIR}/aapt2"
+          APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
+          echo "Using build-tools: ${BUILD_TOOLS_DIR}"
+
+          APK_DIR="app/build/outputs/apk/release"
+          SPLIT_ABIS=(arm64-v8a armeabi-v7a x86_64 x86)
           LIMIT=$((20 * 1024 * 1024))
-          echo "Release APK size: $SIZE bytes ($(awk "BEGIN {printf \"%.2f\", $SIZE/1048576}") MiB)"
-          if [ "$SIZE" -ge "$LIMIT" ]; then
-            echo "ERROR: APK exceeds 20 MiB limit ($SIZE >= $LIMIT)" >&2
-            exit 1
-          fi
-          # Verify arm64-v8a only (no armeabi-v7a / x86 / x86_64)
-          if unzip -l "$APK" | grep -E "lib/(armeabi-v7a|x86|x86_64)/"; then
-            echo "ERROR: Non-arm64-v8a native libraries found in APK" >&2
-            exit 1
-          fi
-          # Verify zero barcode libs (deferred)
-          if unzip -l "$APK" | grep -E "libbarhopper|mlkit_barcode_models"; then
-            echo "ERROR: Unexpected barcode libraries found in APK" >&2
-            exit 1
-          fi
-          # Verify packed RFID assets present
-          for f in assets/rfid/dumps.bin assets/rfid/catalog.json assets/rfid/LICENSE-RFID-LIBRARY-GPLv3.txt assets/rfid/UPSTREAM_NOTICE.txt; do
-            unzip -l "$APK" | grep -q "$f" || { echo "ERROR: Missing $f in APK" >&2; exit 1; }
+
+          verify_common_hygiene() {
+            local apk="$1"
+            local listing="$2"
+            # Verify APK signature
+            "$APKSIGNER" verify "$apk"
+            # Verify zero barcode libs (deferred)
+            if grep -E "libbarhopper|mlkit_barcode_models" <<< "$listing"; then
+              echo "ERROR: Unexpected barcode libraries found in $apk" >&2
+              exit 1
+            fi
+            # Verify packed RFID assets present
+            for f in assets/rfid/dumps.bin assets/rfid/catalog.json assets/rfid/LICENSE-RFID-LIBRARY-GPLv3.txt assets/rfid/UPSTREAM_NOTICE.txt; do
+              grep -q "$f" <<< "$listing" || { echo "ERROR: Missing $f in $apk" >&2; exit 1; }
+            done
+            # Verify Android 13+ localeConfig present and ML Kit datatransport telemetry stripped
+            local manifest_tree
+            manifest_tree=$("$AAPT2" dump xmltree "$apk" --file AndroidManifest.xml)
+            grep -q "localeConfig" <<< "$manifest_tree" || { echo "ERROR: Missing android:localeConfig in $apk" >&2; exit 1; }
+            if grep -E "TransportBackendDiscovery|JobInfoSchedulerService|AlarmManagerSchedulerBroadcastReceiver" <<< "$manifest_tree"; then
+              echo "ERROR: ML Kit datatransport telemetry component leaked into $apk" >&2
+              exit 1
+            fi
+            # Verify app launcher name is consistently 'Bambu SnapTap' in EN and ZH
+            local badging
+            badging=$("$AAPT2" dump badging "$apk")
+            grep -q "application-label:'Bambu SnapTap'" <<< "$badging" || { echo "ERROR: Unexpected default application-label in $apk" >&2; exit 1; }
+            grep -q "application-label-zh:'Bambu SnapTap'" <<< "$badging" || { echo "ERROR: Unexpected zh application-label in $apk" >&2; exit 1; }
+          }
+
+          for abi in "${SPLIT_ABIS[@]}"; do
+            APK="${APK_DIR}/app-${abi}-release.apk"
+            test -f "$APK" || { echo "ERROR: Missing split APK $APK" >&2; exit 1; }
+            SIZE=$(stat -c%s "$APK")
+            MIB=$(awk "BEGIN {printf \"%.2f\", $SIZE/1048576}")
+            echo "Split APK [${abi}]: ${SIZE} bytes (${MIB} MiB)"
+            if [ "$SIZE" -ge "$LIMIT" ]; then
+              echo "ERROR: ${abi} APK exceeds 20 MiB limit (${SIZE} >= ${LIMIT})" >&2
+              exit 1
+            fi
+            LISTING=$(unzip -l "$APK")
+            # Must contain its own OCR native library and zero other ABI folders
+            grep -q "lib/${abi}/libmlkit_google_ocr_pipeline.so" <<< "$LISTING" || {
+              echo "ERROR: Missing lib/${abi}/libmlkit_google_ocr_pipeline.so in $APK" >&2
+              exit 1
+            }
+            for other in "${SPLIT_ABIS[@]}"; do
+              if [ "$other" != "$abi" ] && grep -q "lib/${other}/" <<< "$LISTING"; then
+                echo "ERROR: Foreign ABI lib/${other}/ leaked into ${abi} split APK $APK" >&2
+                exit 1
+              fi
+            done
+            verify_common_hygiene "$APK" "$LISTING"
           done
 
-      - name: Upload Release APK artifact
+          UNIVERSAL="${APK_DIR}/app-universal-release.apk"
+          test -f "$UNIVERSAL" || { echo "ERROR: Missing universal APK $UNIVERSAL" >&2; exit 1; }
+          USIZE=$(stat -c%s "$UNIVERSAL")
+          UMIB=$(awk "BEGIN {printf \"%.2f\", $USIZE/1048576}")
+          echo "Universal APK: ${USIZE} bytes (${UMIB} MiB)"
+          ULISTING=$(unzip -l "$UNIVERSAL")
+          for abi in "${SPLIT_ABIS[@]}"; do
+            grep -q "lib/${abi}/libmlkit_google_ocr_pipeline.so" <<< "$ULISTING" || {
+              echo "ERROR: Missing lib/${abi}/libmlkit_google_ocr_pipeline.so in universal APK" >&2
+              exit 1
+            }
+          done
+          verify_common_hygiene "$UNIVERSAL" "$ULISTING"
+          echo "All 5 Release APKs (4 ABI splits + universal) passed hygiene, signing, locale & label gates!"
+
+      - name: Stage Release APKs, SHA256SUMS & Job Summary
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode || 'debug-fallback' }}
+        run: |
+          set -euo pipefail
+          rm -rf dist
+          mkdir -p dist
+          APK_DIR="app/build/outputs/apk/release"
+
+          for variant in arm64-v8a armeabi-v7a x86_64 x86 universal; do
+            cp "${APK_DIR}/app-${variant}-release.apk" "dist/Bambu-SnapTap-${APP_VERSION}-${variant}.apk"
+          done
+
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          ls -lh dist/
+
+          {
+            echo "## Bambu SnapTap v${APP_VERSION} — Multi-ABI Release APKs"
+            echo ""
+            echo "- **Signing:** \`${SIGNING_MODE}\`"
+            echo "- **Supported Languages:** English (\`en\`, default) & Simplified Chinese (\`zh\`, automatic system locale switching)"
+            echo ""
+            echo "| APK File | Target Devices | Size | SHA-256 |"
+            echo "|---|---|---|---|"
+            for variant in arm64-v8a armeabi-v7a x86_64 x86 universal; do
+              FILE="Bambu-SnapTap-${APP_VERSION}-${variant}.apk"
+              SIZE=$(stat -c%s "dist/${FILE}")
+              MIB=$(awk "BEGIN {printf \"%.2f\", $SIZE/1048576}")
+              HASH=$(awk -v f="$FILE" '$2 == f {print $1}' dist/SHA256SUMS.txt)
+              case "$variant" in
+                arm64-v8a)   TARGET="Modern 64-bit ARM phones (Recommended)" ;;
+                armeabi-v7a) TARGET="Older / budget 32-bit ARM phones" ;;
+                x86_64)      TARGET="64-bit x86 tablets, Chromebooks, emulators" ;;
+                x86)         TARGET="Legacy 32-bit x86 devices & emulators" ;;
+                universal)   TARGET="All Android ABIs (Universal fallback)" ;;
+              esac
+              echo "| \`${FILE}\` | ${TARGET} | ${MIB} MiB (${SIZE} B) | \`${HASH}\` |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Multi-ABI Release APKs & Checksums
         uses: actions/upload-artifact@v4
         with:
-          name: bambu-snaptap-arm64-release-apk
-          path: app/build/outputs/apk/release/app-release.apk
+          name: bambu-snaptap-release-apks
+          path: dist/*
           retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download Multi-ABI Release APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: bambu-snaptap-release-apks
+          path: dist
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG_NAME" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Bambu SnapTap ${TAG_NAME}" \
+              --generate-notes
+          fi

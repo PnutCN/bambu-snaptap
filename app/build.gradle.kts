@@ -12,31 +12,50 @@ android {
     namespace = "com.bambusnaptap"
     compileSdk = 35
 
+    val resolvedVersionName = (System.getenv("ANDROID_VERSION_NAME") ?: "1.0.0")
+        .trim()
+        .removePrefix("v")
+        .ifBlank { "1.0.0" }
+    val resolvedVersionCode = System.getenv("ANDROID_VERSION_CODE")?.trim()?.toIntOrNull() ?: 1
+
     defaultConfig {
         applicationId = "com.bambusnaptap"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
 
-        // arm64-v8a only to stay well under the 20 MB APK target (saves >12.5 MB of unused ML Kit ABIs)
-        ndk {
-            abiFilters += "arm64-v8a"
+    // Build lean per-ABI APKs (< 20 MiB each) for all mainstream Android architectures
+    // supported by ML Kit & CameraX, plus a universal fallback APK.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+            isUniversalApk = true
         }
     }
 
-    val envKeystorePath = System.getenv("KEYSTORE_PATH")
+    val envKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+        ?: System.getenv("KEYSTORE_PATH")
     val hasReleaseKeystore = !envKeystorePath.isNullOrBlank() && File(envKeystorePath).exists()
 
     signingConfigs {
         if (hasReleaseKeystore) {
             create("release") {
                 storeFile = File(envKeystorePath!!)
-                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
-                keyAlias = System.getenv("KEY_ALIAS") ?: ""
-                keyPassword = System.getenv("KEY_PASSWORD") ?: ""
+                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                    ?: System.getenv("KEYSTORE_PASSWORD")
+                    ?: ""
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+                    ?: System.getenv("KEY_ALIAS")
+                    ?: ""
+                keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+                    ?: System.getenv("KEY_PASSWORD")
+                    ?: ""
             }
         }
     }
@@ -79,8 +98,8 @@ android {
 
     packaging {
         jniLibs {
-            // MANDATORY for < 20 MB APK: compresses arm64 libmlkit_google_ocr_pipeline.so
-            // inside the APK from 11.06 MB raw down to 4.41 MB.
+            // MANDATORY for < 20 MiB per-ABI APKs: compresses libmlkit_google_ocr_pipeline.so
+            // inside each APK (e.g. arm64-v8a 10.55 MiB raw -> 4.20 MiB compressed).
             useLegacyPackaging = true
         }
         resources {

@@ -1,8 +1,8 @@
 # Bambu SnapTap
 
-> **一拍一碰 · 拓竹耗材 NFC 写卡器（Android · HarmonyOS NEXT 设计规范）**
+> **Snap & Tap · Offline Bambu Lab Filament NFC Tag Writer for Android (一拍一碰 · 拓竹耗材 NFC 写卡器)**
 
-Snap a photo of a filament spool (bundled offline Chinese+English OCR + CIELAB `ΔE2000` crosshair color sampling) to match against the **complete 348-color official Bambu Lab master catalog**, then tap a blank or reusable MIFARE Classic 1K tag (**FUID** / **CUID Gen2**) to write it directly from your Android phone — **full English + Simplified Chinese UI with automatic system language switching** (Android 13+ `locales_config.xml` per-app locale support), 100% offline, zero GMS runtime dependency, `arm64-v8a` Release APK **11.89 MiB (12.47 MB)**.
+Snap a photo of a filament spool (bundled offline Chinese+English OCR + CIELAB `ΔE2000` crosshair color sampling) to match against the **complete 348-color official Bambu Lab master catalog**, then tap a blank or reusable MIFARE Classic 1K tag (**FUID** / **CUID Gen2**) to write it directly from your Android phone — **full English + Simplified Chinese UI with automatic system language switching** (Android 13+ `locales_config.xml` per-app locale support), 100% offline, zero GMS runtime dependency, multi-ABI Release APKs (**11.04–12.08 MiB** per ABI, plus universal fallback).
 
 ---
 
@@ -44,11 +44,48 @@ Snap a photo of a filament spool (bundled offline Chinese+English OCR + CIELAB `
 | Python packer tests (`scripts/test_sync_rfid_library.py`) | **6 / 6 PASS** |
 | Official Master Catalog (`d27781108dc0` + `2273faba1db5`) | **348 variants** (`281` writable · `67` official-only · `6` legacy) · **9,595 dumps** · **1,991 factory pairs** |
 | Android JVM unit tests (`./gradlew testDebugUnitTest`) | **97 / 97 PASS** (`nfc/` 38, `domain/` 39, `vision/` 15, `data/` 5; **0 Kotlin warnings**, incl. Android-ICU, 5-digit/Shore-A, Option A PETG Basic, smart pill un-dismiss & bilingual i18n contracts) |
-| Release `arm64-v8a` APK (`app-release.apk`) | **12,468,029 B (11.89 MiB / 12.47 MB)** — **7.53 MB under 20 MB gate** (dual-locale `en-US`/`zh-CN`/system-auto verified on Xiaomi 14 `adb`) |
-| Localization (`en` default + `zh` + `locales_config.xml`) | **428 / 428** key & format-specifier parity · **0** CJK leaks in English strings or UI/ViewModel state · Android 13+ per-app locale selector ready |
+| Release Split APKs (`arm64-v8a` / `armeabi-v7a` / `x86_64` / `x86`) | **11.89 MiB** (`12,468,009 B`) · **11.04 MiB** (`11,573,071 B`) · **11.96 MiB** (`12,540,114 B`) · **12.08 MiB** (`12,663,747 B`) — all **< 20 MiB gate** |
+| Release Universal APK (`universal`) | **23.97 MiB** (`25,133,544 B`) — bundles all 4 mainstream ABIs as a fallback |
+| Localization (`en` default + `zh` + `locales_config.xml`) | **428 / 428** key & format-specifier parity · **0** CJK leaks in English strings or UI/ViewModel state · app name **`Bambu SnapTap`** in EN & ZH · Android 13+ per-app locale selector ready |
 | 12-photo real-spool benchmark on 348 variants (exact `n=10`) | **10 / 10 (100%) Hit@1** · **11 / 12 Hit@3** · **12 / 12 Polymer@1 & All Top-5** |
 | 5,939-case 348-color stress matrix & 27 3rd-party labels | **27 / 27 (100%) Exact #1** · `0` PA-CF polymer / `2.85mm` / `PLA PRO` / `丝绸白` / `Clear` hijacks · **8 / 8 WCAG-AA contrast PASS** |
-| Hygiene & signing | `arm64-v8a` only · zero barcode libs · ML Kit `datatransport` schedulers stripped · `allowBackup=false` · `apksigner` PASS |
+| Hygiene & signing | Strict per-ABI `.so` isolation · zero barcode libs · ML Kit `datatransport` schedulers stripped · `allowBackup=false` · `apksigner` PASS on all 5 APKs |
+
+---
+
+## Supported Android Architectures (Multi-ABI APKs)
+
+Every GitHub Actions run and tagged GitHub Release builds **4 lean per-ABI split APKs** (`< 20 MiB` each) plus a **Universal fallback APK** and `SHA256SUMS.txt`:
+
+| APK Variant | Target Devices | Release Size |
+|---|---|---|
+| `arm64-v8a` *(Recommended)* | Modern 64-bit ARM Android phones (Xiaomi, Pixel, Samsung, OnePlus, OPPO, vivo, etc.) | **11.89 MiB** |
+| `armeabi-v7a` | Older / budget 32-bit ARM Android phones | **11.04 MiB** |
+| `x86_64` | 64-bit x86 Android tablets, Chromebooks, Windows Subsystem for Android, emulators | **11.96 MiB** |
+| `x86` | Legacy 32-bit x86 Android devices & emulators | **12.08 MiB** |
+| `universal` | All 4 ABIs combined (choose if unsure of your device architecture) | **23.97 MiB** |
+
+---
+
+## GitHub Actions CI & Automated Releases
+
+`.github/workflows/build.yml` runs on every push to `main`, pull request, manual `workflow_dispatch`, and `v*.*.*` tag:
+
+1. Syncs & caches upstream `Bambu-Lab-RFID-Library` + `BambuStudio` color catalog by upstream commit SHA, then packs `Data48` assets.
+2. Runs Python packer tests (`6/6`) and Android JVM unit tests (`97/97`).
+3. Builds all 5 Release APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`, `universal`), verifies `< 20 MiB` on every split ABI, strict native ABI isolation, `apksigner verify`, packed RFID assets, `localeConfig`, stripped ML Kit `datatransport` telemetry, and `Bambu SnapTap` EN/ZH labels.
+4. Publishes renamed APKs (`Bambu-SnapTap-<version>-<abi>.apk`) + `SHA256SUMS.txt` as workflow artifacts, and automatically creates/updates a **GitHub Release** when pushing a `v*.*.*` tag.
+
+### Optional Release Keystore Signing (Repository Secrets)
+
+By default, CI and local builds fall back to Gradle's debug keystore so test APKs can be sideloaded immediately. To sign release APKs with your own keystore in GitHub Actions, configure these 4 Repository Secrets:
+
+- `ANDROID_KEYSTORE_BASE64` — Base64-encoded `.jks` / `.keystore` file (`base64 -i release.jks | tr -d '\n'`)
+- `ANDROID_KEYSTORE_PASSWORD` — Keystore password
+- `ANDROID_KEY_ALIAS` — Signing key alias
+- `ANDROID_KEY_PASSWORD` — Key password
+
+The decoded keystore is stored only in `$RUNNER_TEMP` with mode `600`, never runs on pull requests, and is always deleted in an `if: always()` cleanup step.
 
 ---
 
@@ -74,11 +111,11 @@ python3 -m unittest discover -s scripts -p "test_*.py" -v
 # 2. Run all JVM unit tests
 ./gradlew testDebugUnitTest
 
-# 3. Build arm64-v8a Release APK (falls back to debug signing if KEYSTORE_* env vars are unset)
+# 3. Build all 5 Release APKs (4 ABI splits + universal; falls back to debug signing if ANDROID_KEYSTORE_* env vars are unset)
 ./gradlew assembleRelease
 
-# 4. Install onto USB-connected Android phone (e.g., Xiaomi 14 HyperOS)
-adb install -r app/build/outputs/apk/release/app-release.apk
+# 4. Install onto USB-connected Android phone (e.g., 64-bit ARM device)
+adb install -r app/build/outputs/apk/release/app-arm64-v8a-release.apk
 ```
 
 ---
@@ -116,7 +153,7 @@ app/src/main/res/
   values/strings.xml          # Default English strings (428 keys)
   values-zh/strings.xml       # Simplified Chinese strings (428 keys, 1:1 parity)
   xml/locales_config.xml      # Android 13+ native system & per-app locale declaration (en, zh)
-.github/workflows/build.yml   # CI build, tests, and < 20 MiB arm64-only APK gate
+.github/workflows/build.yml   # Multi-ABI CI build, tests, hygiene/signing gate & v*.*.* GitHub Releases
 ```
 
 ---

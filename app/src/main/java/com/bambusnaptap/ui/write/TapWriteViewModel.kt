@@ -18,6 +18,7 @@ import com.bambusnaptap.nfc.CuidBlock0SelfTestResult
 import com.bambusnaptap.nfc.NfcTagEvent
 import com.bambusnaptap.nfc.TagProbeResult
 import com.bambusnaptap.nfc.TagTargetType
+import com.bambusnaptap.nfc.WipeOutcome
 import com.bambusnaptap.nfc.WriteOutcome
 import com.bambusnaptap.nfc.WritePhase
 import com.bambusnaptap.nfc.WriteProgress
@@ -47,7 +48,12 @@ data class WrittenTagRecord(
     val tagType: TagTargetType,
     val selfTest: CuidBlock0SelfTestResult,
     val recoveredFromTear: Boolean,
-)
+) {
+    val selfTestStatus: CuidBlock0SelfTestResult get() = selfTest
+    val isLeakyCuid: Boolean get() = selfTest == CuidBlock0SelfTestResult.FAILED_LEAKY_CUID_WARNING
+    val isWipableLeakyCuid: Boolean
+        get() = isLeakyCuid && accessMode != AccessBitMode.CUID_FULL_LOCK_07878F
+}
 
 enum class TapNoticeTone { INFO, WARN, DANGER, SAFE }
 
@@ -72,6 +78,9 @@ enum class TapWriteStage {
     PENDING_RE_TAP_FINISH,
     TEAR_RECOVERY,
     OVERWRITE_PROMPT,
+    LEAKY_CUID_STOPPED,
+    LEAKY_CUID_WIPE_READY,
+    LEAKY_CUID_WIPED,
     SPOOL_COMPLETE,
 }
 
@@ -98,6 +107,12 @@ data class TapWriteUiState(
     val armedOverwriteUid: String? = null,
     val armedOverwriteSecondsLeft: Int = 0,
     val tearBannerMessage: UiText? = null,
+    val hasAnyLeakyCuid: Boolean = false,
+    val lastLeakyTagUidHex: String? = null,
+    val lastLeakyTagAccessMode: AccessBitMode? = null,
+    val leakyWipeTargetUidHex: String? = null,
+    val leakyWipeCompletedNewUidHex: String? = null,
+    val leakyWipeUidReclaimed: Boolean = false,
 ) {
     val isOpen: Boolean get() = stage != TapWriteStage.CLOSED
     val isWriteLocked: Boolean get() = stage == TapWriteStage.WRITING
@@ -106,6 +121,10 @@ data class TapWriteUiState(
     val currentPlannedTag: PlannedTag? get() = plannedTags.getOrNull(currentTagIndex)
     val effectiveTagType: TagTargetType get() = settings.tagType.toNfcTagType()
     val effectiveAccessMode: AccessBitMode get() = settings.effectiveNfcAccessMode()
+    val canWipeLastLeakyTag: Boolean
+        get() = !lastLeakyTagUidHex.isNullOrBlank() &&
+            lastLeakyTagAccessMode != null &&
+            lastLeakyTagAccessMode != AccessBitMode.CUID_FULL_LOCK_07878F
     val needsFullLockGuard: Boolean
         get() = effectiveTagType == TagTargetType.CUID &&
             effectiveAccessMode == AccessBitMode.CUID_FULL_LOCK_07878F &&
@@ -497,10 +516,133 @@ class TapWriteViewModel(
                         capacity = updatedCap,
                         armedOverwriteUid = null,
                         armedOverwriteSecondsLeft = 0,
+                        notice = if (state.hasAnyLeakyCuid) {
+                            null
+                        } else {
+                            TapNotice(
+                                title = UiText.Res(R.string.write_notice_finished_early_title),
+                                body = UiText.Res(R.string.write_notice_finished_early_body),
+                                tone = TapNoticeTone.SAFE,
+                            )
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Primary safe interception action for a wipable leaky CUID (`8F 07 87` / `87 87 87`):
+     * immediately releases any unwritten Tag 2 reservation and arms a one-tap erase for that exact UID.
+     */
+    fun startWipeLeakyTagAndStop() {
+        viewModelScope.launch(Dispatchers.IO) {
+            stateMutex.withLock {
+                val state = _uiState.value
+                if (state.stage != TapWriteStage.LEAKY_CUID_STOPPED &&
+                    state.stage != TapWriteStage.SPOOL_COMPLETE
+                ) {
+                    return@withLock
+                }
+                if (!state.canWipeLastLeakyTag) return@withLock
+                val targetUid = state.lastLeakyTagUidHex ?: return@withLock
+                val spoolId = state.spoolId
+                if (spoolId != null && state.plannedTags.size == 2 && state.writtenTags.size == 1) {
+                    container.uidAllocator.finishEarlyAfterFirstTag(spoolId)
+                    activeSpoolCompleted = true
+                }
+                activeRecoverySession = null
+                clearArmedOverwriteToken()
+                _uiState.update {
+                    it.copy(
+                        stage = TapWriteStage.LEAKY_CUID_WIPE_READY,
+                        leakyWipeTargetUidHex = targetUid,
+                        armedOverwriteUid = null,
+                        armedOverwriteSecondsLeft = 0,
+                        progress = null,
+                        notice = null,
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Safe stop action when the user does not want to wipe Tag 1 (or Tag 1 used irreversible `07 87 8F`):
+     * releases Tag 2 reservation and shows the unmistakable red danger completion card.
+     */
+    fun stopAfterLeakyTag1() {
+        viewModelScope.launch(Dispatchers.IO) {
+            stateMutex.withLock {
+                val state = _uiState.value
+                val spoolId = state.spoolId ?: return@withLock
+                val variant = state.variant ?: return@withLock
+                if (state.plannedTags.size == 2 && state.writtenTags.size == 1) {
+                    container.uidAllocator.finishEarlyAfterFirstTag(spoolId)
+                }
+                activeSpoolCompleted = true
+                val updatedCap = container.uidAllocator.computeCapacity(variant)
+                activeRecoverySession = null
+                clearArmedOverwriteToken()
+                _uiState.update {
+                    it.copy(
+                        stage = TapWriteStage.SPOOL_COMPLETE,
+                        capacity = updatedCap,
+                        leakyWipeTargetUidHex = null,
+                        armedOverwriteUid = null,
+                        armedOverwriteSecondsLeft = 0,
+                        progress = null,
+                        notice = null,
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Exits the armed leaky-tag wipe prompt without erasing and shows the red danger completion card
+     * so the user still receives the clear "DO NOT Insert in AMS" notice before closing.
+     */
+    fun skipLeakyWipeAndStop() {
+        viewModelScope.launch(Dispatchers.IO) {
+            stateMutex.withLock {
+                val state = _uiState.value
+                val updatedCap = state.variant?.let { container.uidAllocator.computeCapacity(it) }
+                activeSpoolCompleted = true
+                _uiState.update {
+                    it.copy(
+                        stage = TapWriteStage.SPOOL_COMPLETE,
+                        capacity = updatedCap ?: it.capacity,
+                        leakyWipeTargetUidHex = null,
+                        progress = null,
+                        notice = null,
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Explicit muted override from [TapWriteStage.LEAKY_CUID_STOPPED] allowing the user to write Tag 2
+     * despite Tag 1 failing the Block-0 lock self-test. Preserves `hasAnyLeakyCuid = true` and a danger notice.
+     */
+    fun overrideLeakyCuidAndContinueToTag2() {
+        viewModelScope.launch(Dispatchers.IO) {
+            stateMutex.withLock {
+                val state = _uiState.value
+                if (state.stage != TapWriteStage.LEAKY_CUID_STOPPED) return@withLock
+                if (state.currentTagIndex + 1 >= state.plannedTags.size) return@withLock
+                val leakyUid = state.lastLeakyTagUidHex ?: state.writtenTags.lastOrNull()?.uidHex.orEmpty()
+                _uiState.update {
+                    it.copy(
+                        stage = TapWriteStage.READY_TO_TAP,
+                        currentTagIndex = state.currentTagIndex + 1,
+                        progress = null,
+                        tearBannerMessage = null,
                         notice = TapNotice(
-                            title = UiText.Res(R.string.write_notice_finished_early_title),
-                            body = UiText.Res(R.string.write_notice_finished_early_body),
-                            tone = TapNoticeTone.SAFE,
+                            title = UiText.Res(R.string.write_notice_leaky_override_title),
+                            body = UiText.Res(R.string.write_notice_leaky_override_body, leakyUid),
+                            tone = TapNoticeTone.DANGER,
                         ),
                     )
                 }
@@ -574,7 +716,18 @@ class TapWriteViewModel(
                 is NfcTagEvent.MifareTagDiscovered -> Unit
             }
 
-            // Only process write taps in active waiting/recovery stages
+            // One-tap safe wipe of a freshly detected leaky CUID back to blank + Ledger UID reclaim
+            if (state.stage == TapWriteStage.LEAKY_CUID_WIPE_READY) {
+                handleLeakyWipeTap(
+                    event = event,
+                    state = state,
+                    haptics = haptics,
+                    sound = sound,
+                )
+                return
+            }
+
+            // Only process write taps in active waiting/recovery stages (LEAKY_CUID_STOPPED blocks Tag 2!)
             if (state.stage !in setOf(
                     TapWriteStage.READY_TO_TAP,
                     TapWriteStage.PENDING_RE_TAP_FINISH,
@@ -753,48 +906,76 @@ class TapWriteViewModel(
 
                 val cur = _uiState.value
                 val newWritten = cur.writtenTags + record
+                val isLeakyCuid = outcome.selfTest == CuidBlock0SelfTestResult.FAILED_LEAKY_CUID_WARNING
+                val anyLeaky = cur.hasAnyLeakyCuid || isLeakyCuid
+                val leakyUidHex = if (isLeakyCuid) outcome.uidHex.uppercase() else cur.lastLeakyTagUidHex
+                val leakyAccessMode = if (isLeakyCuid) outcome.accessMode else cur.lastLeakyTagAccessMode
                 val hasNextTag = cur.currentTagIndex + 1 < cur.plannedTags.size
 
                 if (hasNextTag) {
                     justWrittenTag1Uid = outcome.uidHex.uppercase()
                     tag1WrittenAtMs = System.currentTimeMillis()
-                    container.feedbackController.onTag1Success(haptics, sound)
-                    val selfTestPrefix = formatSelfTestInline(outcome.selfTest)
-                    val tag1Body = if (selfTestPrefix != null) {
-                        UiText.Joined(
-                            parts = listOf(selfTestPrefix, UiText.Res(R.string.write_notice_tag1_ok_body)),
-                            separator = " ",
-                        )
+                    if (isLeakyCuid) {
+                        // NEVER play success chime or auto-advance to Tag 2 when Tag 1 is a leaky CUID!
+                        container.feedbackController.onWarningOrError(haptics, sound)
+                        _uiState.update {
+                            it.copy(
+                                stage = TapWriteStage.LEAKY_CUID_STOPPED,
+                                writtenTags = newWritten,
+                                hasAnyLeakyCuid = true,
+                                lastLeakyTagUidHex = leakyUidHex,
+                                lastLeakyTagAccessMode = leakyAccessMode,
+                                progress = null,
+                                tearBannerMessage = null,
+                                notice = null,
+                            )
+                        }
                     } else {
-                        UiText.Res(R.string.write_notice_tag1_ok_body)
-                    }
-                    _uiState.update {
-                        it.copy(
-                            stage = TapWriteStage.READY_TO_TAP,
-                            writtenTags = newWritten,
-                            currentTagIndex = cur.currentTagIndex + 1,
-                            progress = null,
-                            tearBannerMessage = null,
-                            notice = TapNotice(
-                                title = UiText.Res(R.string.write_notice_tag1_ok_title, outcome.uidHex),
-                                body = tag1Body,
-                                tone = if (outcome.selfTest == CuidBlock0SelfTestResult.FAILED_LEAKY_CUID_WARNING) {
-                                    TapNoticeTone.DANGER
-                                } else {
-                                    TapNoticeTone.SAFE
-                                },
-                            ),
-                        )
+                        container.feedbackController.onTag1Success(haptics, sound)
+                        val selfTestPrefix = formatSelfTestInline(outcome.selfTest)
+                        val tag1Body = if (selfTestPrefix != null) {
+                            UiText.Joined(
+                                parts = listOf(selfTestPrefix, UiText.Res(R.string.write_notice_tag1_ok_body)),
+                                separator = " ",
+                            )
+                        } else {
+                            UiText.Res(R.string.write_notice_tag1_ok_body)
+                        }
+                        _uiState.update {
+                            it.copy(
+                                stage = TapWriteStage.READY_TO_TAP,
+                                writtenTags = newWritten,
+                                currentTagIndex = cur.currentTagIndex + 1,
+                                hasAnyLeakyCuid = anyLeaky,
+                                lastLeakyTagUidHex = leakyUidHex,
+                                lastLeakyTagAccessMode = leakyAccessMode,
+                                progress = null,
+                                tearBannerMessage = null,
+                                notice = TapNotice(
+                                    title = UiText.Res(R.string.write_notice_tag1_ok_title, outcome.uidHex),
+                                    body = tag1Body,
+                                    tone = TapNoticeTone.SAFE,
+                                ),
+                            )
+                        }
                     }
                 } else {
                     activeSpoolCompleted = true
-                    container.feedbackController.onSpoolComplete(haptics, sound)
+                    if (anyLeaky) {
+                        // NEVER celebrate a spool containing a leaky CUID!
+                        container.feedbackController.onWarningOrError(haptics, sound)
+                    } else {
+                        container.feedbackController.onSpoolComplete(haptics, sound)
+                    }
                     val updatedCap = container.uidAllocator.computeCapacity(variant)
                     _uiState.update {
                         it.copy(
                             stage = TapWriteStage.SPOOL_COMPLETE,
                             writtenTags = newWritten,
                             capacity = updatedCap,
+                            hasAnyLeakyCuid = anyLeaky,
+                            lastLeakyTagUidHex = leakyUidHex,
+                            lastLeakyTagAccessMode = leakyAccessMode,
                             progress = null,
                             tearBannerMessage = null,
                             notice = null,
@@ -883,6 +1064,128 @@ class TapWriteViewModel(
                         ),
                     )
                 }
+            }
+        }
+    }
+
+    private suspend fun handleLeakyWipeTap(
+        event: NfcTagEvent.MifareTagDiscovered,
+        state: TapWriteUiState,
+        haptics: Boolean,
+        sound: Boolean,
+    ) {
+        val expectedUid = state.leakyWipeTargetUidHex
+        val tappedUid = event.uidHex.uppercase()
+        if (!expectedUid.isNullOrBlank() && !tappedUid.equals(expectedUid, ignoreCase = true)) {
+            container.feedbackController.onWarningOrError(haptics, sound)
+            _uiState.update {
+                it.copy(
+                    notice = TapNotice(
+                        title = UiText.Res(R.string.write_leaky_wipe_uid_mismatch_title),
+                        body = UiText.Res(R.string.write_leaky_wipe_uid_mismatch_body, expectedUid, tappedUid),
+                        tone = TapNoticeTone.DANGER,
+                    ),
+                )
+            }
+            return
+        }
+
+        container.feedbackController.onTagContact(haptics)
+        _uiState.update {
+            it.copy(
+                stage = TapWriteStage.WRITING,
+                notice = null,
+                progress = WriteProgress(WritePhase.WIPING_CUID, 0, 20, ""),
+            )
+        }
+
+        try {
+            val outcome = container.cuidWipeEngine.wipeToBlank(
+                io = event.io,
+                onProgress = { progress ->
+                    _uiState.update { it.copy(progress = progress) }
+                },
+            )
+            when (outcome) {
+                is WipeOutcome.Success -> {
+                    val reclaimed = container.uidAllocator.reclaimWipedCuidUid(outcome.oldUidHex)
+                    activeSpoolCompleted = true
+                    val updatedCap = state.variant?.let { container.uidAllocator.computeCapacity(it) }
+                    container.feedbackController.onSpoolComplete(haptics, sound)
+                    _uiState.update {
+                        it.copy(
+                            stage = TapWriteStage.LEAKY_CUID_WIPED,
+                            capacity = updatedCap ?: it.capacity,
+                            leakyWipeCompletedNewUidHex = outcome.newUidHex,
+                            leakyWipeUidReclaimed = reclaimed,
+                            progress = null,
+                            notice = null,
+                        )
+                    }
+                }
+                is WipeOutcome.ReadOnlyBlock0AbortedSafely -> {
+                    container.feedbackController.onWarningOrError(haptics, sound)
+                    val bodyRes = if (outcome.rollbackSucceeded) {
+                        R.string.write_notice_readonly_rollback_body
+                    } else {
+                        R.string.write_notice_readonly_rollback_incomplete_body
+                    }
+                    _uiState.update {
+                        it.copy(
+                            stage = TapWriteStage.LEAKY_CUID_WIPE_READY,
+                            progress = null,
+                            notice = TapNotice(
+                                title = UiText.Res(R.string.write_notice_readonly_rollback_title),
+                                body = UiText.Res(bodyRes, outcome.restoredAcl.hexCode),
+                                tone = if (outcome.rollbackSucceeded) TapNoticeTone.INFO else TapNoticeTone.WARN,
+                            ),
+                        )
+                    }
+                }
+                is WipeOutcome.RestoredUnlockedTag -> {
+                    container.feedbackController.onWarningOrError(haptics, sound)
+                    _uiState.update {
+                        it.copy(
+                            stage = TapWriteStage.LEAKY_CUID_WIPE_READY,
+                            progress = null,
+                        )
+                    }
+                }
+                is WipeOutcome.Error -> {
+                    container.feedbackController.onWarningOrError(haptics, sound)
+                    _uiState.update {
+                        it.copy(
+                            stage = TapWriteStage.LEAKY_CUID_WIPE_READY,
+                            progress = null,
+                            notice = TapNotice(
+                                title = NfcStrings.errorTitle(outcome.code),
+                                body = NfcStrings.errorBody(
+                                    code = outcome.code,
+                                    detail = outcome.detail,
+                                    sector = outcome.sector,
+                                    blockInSector = outcome.blockInSector,
+                                    expectedMode = outcome.expectedMode,
+                                ),
+                                tone = TapNoticeTone.DANGER,
+                            ),
+                        )
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            container.feedbackController.onWarningOrError(haptics, sound)
+            _uiState.update {
+                it.copy(
+                    stage = TapWriteStage.LEAKY_CUID_WIPE_READY,
+                    progress = null,
+                    notice = TapNotice(
+                        title = UiText.Res(R.string.write_notice_io_error_title),
+                        body = UiText.Res(R.string.write_notice_io_error_body, e.javaClass.simpleName),
+                        tone = TapNoticeTone.DANGER,
+                    ),
+                )
             }
         }
     }

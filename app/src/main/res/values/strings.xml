@@ -172,6 +172,7 @@
     <string name="write_sample_suffix"> · %dg Sample</string>
 
     <string name="write_step_done">✓ %1$d/%2$d Written</string>
+    <string name="write_step_leaky">⚠ %1$d/%2$d Leaky</string>
     <string name="write_step_front">%1$d/%2$d Front Tag</string>
     <string name="write_step_back">%1$d/%2$d Back Tag</string>
     <string name="write_uid_prefix">UID %s</string>
@@ -186,6 +187,7 @@
     <string name="write_finish_early_after_tag1">Finish with 1 tag &amp; release Tag 2 UID</string>
 
     <string name="write_writing_title">Writing · Do not move tag!</string>
+    <string name="write_erasing_leaky_title">Erasing Leaky CUID · Do not move tag!</string>
     <string name="write_writing_phase_fmt">Step %1$s · %2$s</string>
     <string name="write_phase_precheck">Checking tag sectors, hold steady…</string>
     <string name="write_phase_wiping">Erasing reusable CUID (%1$d/%2$d)…</string>
@@ -241,9 +243,35 @@
 
     <string name="write_complete_title">Spool Complete! Bound %d Tag(s)</string>
     <string name="write_complete_tag_row">Tag %1$d · UID %2$s</string>
+    <string name="write_complete_tag_mode_safe">%1$s · %2$s ✓</string>
+    <string name="write_complete_tag_mode_leaky">%1$s · %2$s · Leaky</string>
     <string name="write_selftest_passed">✅ CUID Block-0 Lock Self-Test Passed (AMS Safe)</string>
-    <string name="write_selftest_leaky">⚠️ Leaky CUID Warning: Block-0 unlocked — high AMS brick risk!</string>
+    <string name="write_selftest_leaky">⚠ Leaky CUID · Block 0 Writable (Do Not Use)</string>
     <string name="write_selftest_inconclusive">⚠️ Block-0 Self-Test RF glitch — verify in Inspect</string>
+    <string name="write_leaky_stop_title">DANGER: Leaky CUID on Tag 1 — Tag 2 Halted</string>
+    <string name="write_leaky_stop_tag_badge">Tag 1 · UID %1$s · %2$s</string>
+    <string name="write_leaky_stop_body">Block 0 remained writable despite locking. Loading this tag into Bambu AMS triggers anti-clone checks that overwrite Block 0 and corrupt it. Tag 2 has been stopped so you do not waste another tag from this leaky CUID batch.</string>
+    <string name="write_leaky_stop_locked_note">Written in permanent 07 87 8F mode (cannot be erased). Do NOT insert Tag 1 into AMS — discard it and switch to FUID.</string>
+    <string name="write_leaky_stop_wipe_cta">Wipe Tag &amp; Stop</string>
+    <string name="write_leaky_stop_skip2_cta">Stop &amp; Skip 2nd Tag</string>
+    <string name="write_leaky_stop_override_cta">I Understand the Risk — Continue to Tag 2</string>
+    <string name="write_leaky_wipe_ready_title">Hold Leaky CUID Against NFC to Erase</string>
+    <string name="write_leaky_wipe_ready_uid">Target UID: %s · Resets to blank &amp; reclaims Ledger UID</string>
+    <string name="write_leaky_wipe_ready_hint">Any unwritten Tag 2 reservation has been released. Only this exact UID will be erased — hold steady for ~1s.</string>
+    <string name="write_leaky_wipe_skip_cta">Skip Wipe &amp; Stop</string>
+    <string name="write_leaky_wipe_uid_mismatch_title">Wrong Tag · Wipe Blocked</string>
+    <string name="write_leaky_wipe_uid_mismatch_body">Expected leaky tag %1$s, but tapped %2$s. Hold the leaky tag you just wrote to erase it safely.</string>
+    <string name="write_leaky_wiped_title">Leaky CUID Erased &amp; Write Stopped</string>
+    <string name="write_leaky_wiped_body_reclaimed">Old UID %1$s was erased to blank (new UID %2$s · FF 07 80) and its Ledger UID has been returned to the free pool. Switch to FUID or a spec-compliant CUID batch before writing again.</string>
+    <string name="write_leaky_wiped_body_only">Old UID %1$s was erased to blank (new UID %2$s · FF 07 80). Switch to FUID or a spec-compliant CUID batch before writing again.</string>
+    <string name="write_complete_leaky_danger_title">DANGER: Leaky CUID — DO NOT Insert in AMS</string>
+    <string name="write_complete_leaky_danger_body">Block 0 remained writable despite the ACL lock. Inserting this tag into Bambu AMS triggers anti-clone checks that overwrite Block 0 and corrupt the tag. Do NOT load into AMS — switch to FUID or a spec-compliant CUID batch.</string>
+    <string name="write_complete_leaky_close_cta">Understood — Close</string>
+    <string name="write_complete_leaky_wipe_cta">Erase Leaky Tag &amp; Reclaim UID</string>
+    <string name="write_complete_leaky_inspect_hint">Tip: Reusable CUID tags (8F 07 87 / 87 87 87) can also be erased back to blank and reclaimed in the Inspect tab.</string>
+    <string name="write_complete_leaky_locked_hint">Note: Tags written with 07 87 8F cannot be erased. Discard this leaky tag and switch to FUID.</string>
+    <string name="write_notice_leaky_override_title">High Risk: Tag 1 Is a Leaky CUID</string>
+    <string name="write_notice_leaky_override_body">Tag 1 (%s) failed the Block-0 lock self-test and Tag 2 is likely from the same leaky batch. Do NOT insert either tag into Bambu AMS.</string>
     <string name="write_stock_dual_left">%d dual left</string>
     <string name="write_stock_single_left">%d single left</string>
     <string name="write_stock_need_reclaim">reclaim needed</string>
@@ -352,8 +380,12 @@
     <string name="inspector_ledger_status_active">Active</string>
     <string name="inspector_ledger_status_reclaimed">Reclaimed</string>
     <string name="inspector_selftest_passed">✅ Block-0 Lock Self-Test Passed (Read-Only / AMS Safe)</string>
-    <string name="inspector_selftest_leaky">⚠️ Danger: Block-0 Writable (Leaky CUID — AMS Brick Risk)</string>
+    <string name="inspector_selftest_leaky">⚠ Leaky CUID · Block 0 Writable (Do Not Use)</string>
     <string name="inspector_selftest_inconclusive">⚠️ Block-0 Self-Test RF glitch — hold steady and retry</string>
+    <string name="inspector_leaky_danger_title">DANGER: Leaky CUID — DO NOT Insert in AMS</string>
+    <string name="inspector_leaky_danger_body">DO NOT insert into AMS: Block 0 remains writable and AMS anti-clone checks will overwrite and corrupt this tag. Erase it or switch to FUID.</string>
+    <string name="inspector_leaky_danger_wipe_cta">Erase to Blank Now</string>
+    <string name="inspector_leaky_danger_locked_note">This tag is permanently locked (07 87 8F) and cannot be erased. Discard it and switch to FUID.</string>
     <string name="inspector_spec_nozzle">Nozzle %1$d–%2$d°C</string>
     <string name="inspector_spec_bed">Bed %d°C</string>
     <string name="inspector_sector_grid_title">16-Sector Health &amp; Access Bits (S00–S15)</string>

@@ -172,6 +172,7 @@
     <string name="write_sample_suffix"> · %dg样品</string>
 
     <string name="write_step_done">✓ %1$d/%2$d 已写入</string>
+    <string name="write_step_leaky">⚠ %1$d/%2$d 漏写高危</string>
     <string name="write_step_front">%1$d/%2$d 正面标签</string>
     <string name="write_step_back">%1$d/%2$d 背面标签</string>
     <string name="write_uid_prefix">UID %s</string>
@@ -186,6 +187,7 @@
     <string name="write_finish_early_after_tag1">只贴 1 片，提前完成并释放第 2 片 UID</string>
 
     <string name="write_writing_title">写入中 · 请勿移开标签！</string>
+    <string name="write_erasing_leaky_title">正在擦除漏写 CUID · 请勿移开标签！</string>
     <string name="write_writing_phase_fmt">阶段 %1$s · %2$s</string>
     <string name="write_phase_precheck">扇区预检中，请保持贴合…</string>
     <string name="write_phase_wiping">正在擦除可复写 CUID (%1$d/%2$d)…</string>
@@ -241,9 +243,35 @@
 
     <string name="write_complete_title">整卷写入完成！已绑定 %d 片标签</string>
     <string name="write_complete_tag_row">标签 %1$d · UID %2$s</string>
+    <string name="write_complete_tag_mode_safe">%1$s · %2$s ✓</string>
+    <string name="write_complete_tag_mode_leaky">%1$s · %2$s · 漏写</string>
     <string name="write_selftest_passed">✅ CUID Block-0 防改写自检通过（AMS 安全）</string>
-    <string name="write_selftest_leaky">⚠️ 漏写 CUID 批次：未锁 Block 0，装入 AMS 有砖卡风险</string>
+    <string name="write_selftest_leaky">⚠ 漏写 CUID · Block 0 未锁（切勿装入 AMS）</string>
     <string name="write_selftest_inconclusive">⚠️ Block-0 自检通信波动，建议用读卡器复查</string>
+    <string name="write_leaky_stop_title">高危拦截：第 1 片为漏写 CUID · 已暂停第 2 片</string>
+    <string name="write_leaky_stop_tag_badge">第 1 片 · UID %1$s · %2$s</string>
+    <string name="write_leaky_stop_body">第 1 片写入权限位后，自检发现 Block 0 仍可被改写。装入拓竹 AMS 会触发防拷贝覆写导致标签损坏！已自动暂停第 2 片写入，避免继续浪费同批次漏写标签。</string>
+    <string name="write_leaky_stop_locked_note">第 1 片已写入不可逆的 07 87 8F 模式（无法擦除），切勿装入 AMS！请直接报废此卡并改用 FUID。</string>
+    <string name="write_leaky_stop_wipe_cta">擦除此卡并停止</string>
+    <string name="write_leaky_stop_skip2_cta">停止并放弃第 2 片</string>
+    <string name="write_leaky_stop_override_cta">已知风险，仍继续写第 2 片</string>
+    <string name="write_leaky_wipe_ready_title">请重贴漏写 CUID 完成安全擦除</string>
+    <string name="write_leaky_wipe_ready_uid">目标 UID: %s · 擦除还原为空白卡并自动回收台账 UID</string>
+    <string name="write_leaky_wipe_ready_hint">未写的第 2 片预占（如有）已自动释放；仅允许擦除匹配此 UID 的卡片，请贴稳保持约 1 秒。</string>
+    <string name="write_leaky_wipe_skip_cta">暂不擦除，直接停止</string>
+    <string name="write_leaky_wipe_uid_mismatch_title">标签 UID 不匹配 · 已拦截擦除</string>
+    <string name="write_leaky_wipe_uid_mismatch_body">待擦除的漏写标签为 %1$s，当前贴卡为 %2$s。为防误擦其他卡片已拦截，请贴回刚写入的漏写标签。</string>
+    <string name="write_leaky_wiped_title">已安全擦除漏写 CUID 并停止写入</string>
+    <string name="write_leaky_wiped_body_reclaimed">旧 UID %1$s 已擦除还原为空白卡（新 UID %2$s · FF 07 80），台账中的 UID 也已自动回收归还可用池。建议更换 FUID 或合规 CUID 批次后再写入。</string>
+    <string name="write_leaky_wiped_body_only">旧 UID %1$s 已擦除还原为空白卡（新 UID %2$s · FF 07 80）。建议更换 FUID 或合规 CUID 批次后再写入。</string>
+    <string name="write_complete_leaky_danger_title">高危：检出漏写 CUID · 切勿装入 AMS</string>
+    <string name="write_complete_leaky_danger_body">尽管已写入扇区权限位，自检仍发现 Block 0 可被改写。装入拓竹 AMS 会触发防拷贝校验，直接覆写 Block 0 导致标签损坏！请切勿装入 AMS，改用 FUID 或合规 CUID 批次。</string>
+    <string name="write_complete_leaky_close_cta">我已知晓，不会装入 AMS</string>
+    <string name="write_complete_leaky_wipe_cta">擦除此漏写卡并回收 UID</string>
+    <string name="write_complete_leaky_inspect_hint">提示：可复写 CUID（8F 07 87 / 87 87 87）也可随时前往「读卡」页擦除还原为空白卡并回收台账 UID。</string>
+    <string name="write_complete_leaky_locked_hint">提示：07 87 8F 模式下扇区已锁死无法擦除，请直接报废此漏写标签并更换 FUID。</string>
+    <string name="write_notice_leaky_override_title">高危警告：第 1 片为漏写 CUID</string>
+    <string name="write_notice_leaky_override_body">第 1 片（%s）未通过 Block-0 防改写自检，第 2 片极可能属于同一漏写批次。写完后切勿装入拓竹 AMS！</string>
     <string name="write_stock_dual_left">余 %d 卷双标</string>
     <string name="write_stock_single_left">余 %d 卷单标</string>
     <string name="write_stock_need_reclaim">需先回收空卷</string>
@@ -352,8 +380,12 @@
     <string name="inspector_ledger_status_active">在用</string>
     <string name="inspector_ledger_status_reclaimed">已回收</string>
     <string name="inspector_selftest_passed">✅ Block-0 防改写自检通过（只读 / AMS 安全）</string>
-    <string name="inspector_selftest_leaky">⚠️ 危险：Block-0 可改写（漏写 CUID，装入 AMS 有砖卡风险）</string>
+    <string name="inspector_selftest_leaky">⚠ 漏写 CUID · Block 0 未锁（切勿装入 AMS）</string>
     <string name="inspector_selftest_inconclusive">⚠️ Block-0 自检通信波动，请贴稳重试</string>
+    <string name="inspector_leaky_danger_title">高危：检出漏写 CUID · 切勿装入 AMS</string>
+    <string name="inspector_leaky_danger_body">切勿装入 AMS：Block 0 可被改写，装入 AMS 会被覆写损坏；请擦除或换用 FUID。</string>
+    <string name="inspector_leaky_danger_wipe_cta">立即擦除还原为空白卡</string>
+    <string name="inspector_leaky_danger_locked_note">该标签处于 07 87 8F 永久锁态，无法擦除；请直接报废并换用 FUID。</string>
     <string name="inspector_spec_nozzle">喷嘴 %1$d-%2$d°C</string>
     <string name="inspector_spec_bed">热床 %d°C</string>
     <string name="inspector_sector_grid_title">16 扇区健康度与权限位 (S00–S15)</string>

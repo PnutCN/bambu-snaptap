@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +78,7 @@ import com.bambusnaptap.ui.i18n.NfcStrings
 import com.bambusnaptap.ui.i18n.asString
 import com.bambusnaptap.ui.i18n.bilingualTitle
 import com.bambusnaptap.ui.i18n.isChineseLocale
+import com.bambusnaptap.ui.theme.HarmonyColors
 import com.bambusnaptap.ui.theme.HarmonyTheme
 import com.bambusnaptap.ui.theme.tabular
 
@@ -190,6 +192,7 @@ fun TapWriteSheet(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 val modeTone = when {
+                    state.hasAnyLeakyCuid -> BadgeTone.DANGER
                     state.effectiveTagType == TagTargetType.FUID -> BadgeTone.SAFE
                     state.effectiveAccessMode == AccessBitMode.CUID_FULL_LOCK_07878F -> BadgeTone.DANGER
                     else -> BadgeTone.WARN
@@ -209,6 +212,11 @@ fun TapWriteSheet(
                             NfcStrings.accessModeShortLabelRes(state.effectiveTagType, state.effectiveAccessMode),
                         ),
                         tone = modeTone,
+                        modifier = if (!colors.isDark && modeTone == BadgeTone.DANGER) {
+                            Modifier.background(colors.card, RoundedCornerShape(6.dp))
+                        } else {
+                            Modifier
+                        },
                     )
                     if (state.canSwitchConfigBeforeFirstWrite) {
                         Text(
@@ -254,7 +262,12 @@ fun TapWriteSheet(
             }
 
             // 3. 2-Step Distinct-UID Progress Stepper
-            if (state.plannedTags.isNotEmpty() && state.stage != TapWriteStage.SPOOL_COMPLETE) {
+            if (state.plannedTags.isNotEmpty() && state.stage !in setOf(
+                    TapWriteStage.SPOOL_COMPLETE,
+                    TapWriteStage.LEAKY_CUID_WIPE_READY,
+                    TapWriteStage.LEAKY_CUID_WIPED,
+                )
+            ) {
                 TagStepperRow(
                     plannedTags = state.plannedTags,
                     writtenTags = state.writtenTags,
@@ -348,7 +361,11 @@ fun TapWriteSheet(
                 }
 
                 TapWriteStage.WRITING -> {
-                    WritingProgressPanel(progress = state.progress)
+                    WritingProgressPanel(
+                        progress = state.progress,
+                        isErasingLeakyTag = state.leakyWipeTargetUidHex != null &&
+                            state.progress?.phase == WritePhase.WIPING_CUID,
+                    )
                 }
 
                 TapWriteStage.PENDING_RE_TAP_FINISH -> {
@@ -380,9 +397,40 @@ fun TapWriteSheet(
                     }
                 }
 
+                TapWriteStage.LEAKY_CUID_STOPPED -> {
+                    LeakyCuidStoppedCard(
+                        uidHex = state.lastLeakyTagUidHex ?: state.writtenTags.lastOrNull()?.uidHex.orEmpty(),
+                        accessMode = state.lastLeakyTagAccessMode ?: state.effectiveAccessMode,
+                        canWipe = state.canWipeLastLeakyTag,
+                        onWipeTagAndStop = viewModel::startWipeLeakyTagAndStop,
+                        onStopAndSkipTag2 = viewModel::stopAfterLeakyTag1,
+                        onContinueToTag2 = viewModel::overrideLeakyCuidAndContinueToTag2,
+                    )
+                }
+
+                TapWriteStage.LEAKY_CUID_WIPE_READY -> {
+                    LeakyCuidWipeReadyPanel(
+                        targetUidHex = state.leakyWipeTargetUidHex ?: state.lastLeakyTagUidHex.orEmpty(),
+                        onSkipWipeAndStop = viewModel::skipLeakyWipeAndStop,
+                    )
+                }
+
+                TapWriteStage.LEAKY_CUID_WIPED -> {
+                    LeakyCuidWipedPanel(
+                        oldUidHex = state.lastLeakyTagUidHex ?: state.leakyWipeTargetUidHex.orEmpty(),
+                        newUidHex = state.leakyWipeCompletedNewUidHex.orEmpty(),
+                        uidReclaimed = state.leakyWipeUidReclaimed,
+                        onDone = handleDismissAttempt,
+                    )
+                }
+
                 TapWriteStage.SPOOL_COMPLETE -> {
                     SpoolCompletePanel(
                         writtenTags = state.writtenTags,
+                        hasAnyLeakyCuid = state.hasAnyLeakyCuid,
+                        canWipeSingleLeakyTag = state.hasAnyLeakyCuid &&
+                            state.writtenTags.size == 1 &&
+                            state.canWipeLastLeakyTag,
                         remainingDualSpools = state.capacity?.maxNewDualTagSpools ?: 0,
                         remainingSingleSpools = state.capacity?.maxNewSingleTagSpools ?: 0,
                         onWriteAnotherSameColor = viewModel::writeAnotherSameColorSpool,
@@ -390,6 +438,7 @@ fun TapWriteSheet(
                             viewModel.dismiss()
                             onSnapNextSpool()
                         },
+                        onStartWipeLeakyTag = viewModel::startWipeLeakyTagAndStop,
                         onDone = handleDismissAttempt,
                     )
                 }
@@ -551,21 +600,31 @@ private fun TagStepperRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         plannedTags.forEachIndexed { idx, tag ->
-            val done = writtenTags.any { it.side == tag.side }
+            val written = writtenTags.firstOrNull { it.side == tag.side }
+            val done = written != null
+            val isLeaky = written?.isLeakyCuid == true
             val active = idx == currentIndex && !done
             val borderColor = when {
+                isLeaky -> colors.warning
                 done -> colors.confirm
                 active -> colors.brand
                 else -> colors.divider
             }
             val bgColor = when {
+                isLeaky -> colors.warningTint
                 done -> colors.confirmTint
                 active -> colors.brandTint
                 else -> colors.card
             }
+            val lightOpaqueBackplate = if (isLeaky && !colors.isDark) {
+                Modifier.background(colors.card, RoundedCornerShape(14.dp))
+            } else {
+                Modifier
+            }
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .then(lightOpaqueBackplate)
                     .clip(RoundedCornerShape(14.dp))
                     .border(if (done || active) 1.dp else 0.5.dp, borderColor, RoundedCornerShape(14.dp))
                     .background(bgColor)
@@ -574,13 +633,18 @@ private fun TagStepperRow(
             ) {
                 Text(
                     text = when {
+                        isLeaky -> stringResource(R.string.write_step_leaky, tag.side, totalDisplay)
                         done -> stringResource(R.string.write_step_done, tag.side, totalDisplay)
                         tag.side == 1 -> stringResource(R.string.write_step_front, tag.side, totalDisplay)
                         else -> stringResource(R.string.write_step_back, tag.side, totalDisplay)
                     },
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (done) colors.confirmText else colors.textPrimary,
+                    color = when {
+                        isLeaky -> colors.warningText
+                        done -> colors.confirmText
+                        else -> colors.textPrimary
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -654,7 +718,10 @@ private fun WaitingForTapPanel(
 }
 
 @Composable
-private fun WritingProgressPanel(progress: WriteProgress?) {
+private fun WritingProgressPanel(
+    progress: WriteProgress?,
+    isErasingLeakyTag: Boolean = false,
+) {
     val colors = HarmonyTheme.colors
     val phaseIndex = when (progress?.phase) {
         WritePhase.PRECHECK, WritePhase.WIPING_CUID -> "1/4"
@@ -663,9 +730,17 @@ private fun WritingProgressPanel(progress: WriteProgress?) {
         WritePhase.LOCKING_TRAILERS, WritePhase.VERIFYING_AND_SELF_TEST, WritePhase.COMPLETED -> "4/4"
         else -> "1/4"
     }
+    val accent = if (isErasingLeakyTag) colors.warning else colors.brand
+    val titleColor = if (isErasingLeakyTag) colors.warningText else colors.brand
+    val container = if (isErasingLeakyTag) colors.warningTint else colors.brandTint
     HarmonyCard(
-        containerColor = colors.brandTint,
-        border = BorderStroke(1.dp, colors.brand.copy(alpha = 0.45f)),
+        modifier = if (isErasingLeakyTag && !colors.isDark) {
+            Modifier.background(colors.card, RoundedCornerShape(16.dp))
+        } else {
+            Modifier
+        },
+        containerColor = container,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.55f)),
         contentPadding = PaddingValues(20.dp),
     ) {
         Column(
@@ -674,10 +749,13 @@ private fun WritingProgressPanel(progress: WriteProgress?) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = stringResource(R.string.write_writing_title),
+                text = stringResource(
+                    if (isErasingLeakyTag) R.string.write_erasing_leaky_title
+                    else R.string.write_writing_title,
+                ),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = colors.brand,
+                color = titleColor,
             )
             val fraction = if (progress != null && progress.totalUnits > 0) {
                 (progress.completedUnits.toFloat() / progress.totalUnits.toFloat()).coerceIn(0f, 1f)
@@ -687,7 +765,7 @@ private fun WritingProgressPanel(progress: WriteProgress?) {
             if (fraction != null) {
                 LinearProgressIndicator(
                     progress = { fraction },
-                    color = colors.brand,
+                    color = accent,
                     trackColor = colors.controlFill,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -696,7 +774,7 @@ private fun WritingProgressPanel(progress: WriteProgress?) {
                 )
             } else {
                 LinearProgressIndicator(
-                    color = colors.brand,
+                    color = accent,
                     trackColor = colors.controlFill,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -952,14 +1030,191 @@ private fun ExhaustedPoolCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * WCAG-AA (`>= 4.8:1`) crimson container fill for solid danger buttons with `contentColor = Color.White`:
+ * - Light: `#C52814` (`colors.warningText`) -> 5.69:1 with White
+ * - Dark: `#D13222` -> 5.01:1 with White (and >= 3.49:1 against dark sheet/card surfaces)
+ */
+private fun dangerFilledButtonColor(colors: HarmonyColors): Color =
+    if (colors.isDark) Color(0xFFD13222) else colors.warningText
+
 @Composable
-private fun SpoolCompletePanel(
-    writtenTags: List<WrittenTagRecord>,
-    remainingDualSpools: Int,
-    remainingSingleSpools: Int,
-    onWriteAnotherSameColor: () -> Unit,
-    onSnapNext: () -> Unit,
+private fun LeakyCuidStoppedCard(
+    uidHex: String,
+    accessMode: AccessBitMode,
+    canWipe: Boolean,
+    onWipeTagAndStop: () -> Unit,
+    onStopAndSkipTag2: () -> Unit,
+    onContinueToTag2: () -> Unit,
+) {
+    val colors = HarmonyTheme.colors
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        HarmonyCard(
+            modifier = if (colors.isDark) Modifier else Modifier.background(colors.card, RoundedCornerShape(16.dp)),
+            containerColor = colors.warningTint,
+            border = BorderStroke(1.5.dp, colors.warning),
+            contentPadding = PaddingValues(16.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = colors.warningText,
+                        modifier = Modifier.size(28.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.write_leaky_stop_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.warningText,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+
+                // Opaque card-backed pill avoids double-tinting so text keeps >= 5.69:1 contrast
+                Text(
+                    text = stringResource(R.string.write_leaky_stop_tag_badge, uidHex, accessMode.hexCode),
+                    style = MaterialTheme.typography.labelMedium.tabular(monospace = true),
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.warningText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.card)
+                        .border(0.75.dp, colors.warning.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+
+                Text(
+                    text = stringResource(R.string.write_leaky_stop_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textPrimary,
+                )
+
+                if (!canWipe) {
+                    Text(
+                        text = stringResource(R.string.write_leaky_stop_locked_note),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.warningText,
+                    )
+                }
+            }
+        }
+
+        if (canWipe) {
+            HarmonyPrimaryButton(
+                text = stringResource(R.string.write_leaky_stop_wipe_cta),
+                onClick = onWipeTagAndStop,
+                containerColor = dangerFilledButtonColor(colors),
+                contentColor = Color.White,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            HarmonyOutlineButton(
+                text = stringResource(R.string.write_leaky_stop_skip2_cta),
+                onClick = onStopAndSkipTag2,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            HarmonyPrimaryButton(
+                text = stringResource(R.string.write_leaky_stop_skip2_cta),
+                onClick = onStopAndSkipTag2,
+                containerColor = dangerFilledButtonColor(colors),
+                contentColor = Color.White,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        TextButton(
+            onClick = onContinueToTag2,
+            modifier = Modifier.align(Alignment.CenterHorizontally),
+        ) {
+            Text(
+                text = stringResource(R.string.write_leaky_stop_override_cta),
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.textSecondary,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LeakyCuidWipeReadyPanel(
+    targetUidHex: String,
+    onSkipWipeAndStop: () -> Unit,
+) {
+    val colors = HarmonyTheme.colors
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        HarmonyCard(
+            modifier = if (colors.isDark) Modifier else Modifier.background(colors.card, RoundedCornerShape(16.dp)),
+            containerColor = colors.warningTint,
+            border = BorderStroke(1.5.dp, colors.warning),
+            contentPadding = PaddingValues(vertical = 22.dp, horizontal = 16.dp),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(colors.card)
+                        .border(1.dp, colors.warning.copy(alpha = 0.55f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = SnapTapIcons.NfcWave,
+                        contentDescription = null,
+                        tint = colors.warningText,
+                        modifier = Modifier.size(32.dp),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.write_leaky_wipe_ready_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.warningText,
+                )
+                Text(
+                    text = stringResource(R.string.write_leaky_wipe_ready_uid, targetUidHex),
+                    style = MaterialTheme.typography.bodySmall.tabular(monospace = true),
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = stringResource(R.string.write_leaky_wipe_ready_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary,
+                )
+            }
+        }
+
+        HarmonyOutlineButton(
+            text = stringResource(R.string.write_leaky_wipe_skip_cta),
+            onClick = onSkipWipeAndStop,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun LeakyCuidWipedPanel(
+    oldUidHex: String,
+    newUidHex: String,
+    uidReclaimed: Boolean,
     onDone: () -> Unit,
 ) {
     val colors = HarmonyTheme.colors
@@ -967,22 +1222,121 @@ private fun SpoolCompletePanel(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        HarmonyCard(
+            modifier = if (colors.isDark) Modifier else Modifier.background(colors.card, RoundedCornerShape(16.dp)),
+            containerColor = colors.confirmTint,
+            border = BorderStroke(1.dp, colors.confirm.copy(alpha = 0.6f)),
+            contentPadding = PaddingValues(16.dp),
         ) {
-            Icon(
-                imageVector = Icons.Default.CheckCircle,
-                contentDescription = null,
-                tint = colors.confirm,
-                modifier = Modifier.size(28.dp),
-            )
-            Text(
-                text = stringResource(R.string.write_complete_title, writtenTags.size),
-                style = MaterialTheme.typography.titleMedium,
-                color = colors.confirmText,
-                fontWeight = FontWeight.Bold,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = null,
+                        tint = colors.confirm,
+                        modifier = Modifier.size(26.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.write_leaky_wiped_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.confirmText,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                Text(
+                    text = stringResource(
+                        if (uidReclaimed) R.string.write_leaky_wiped_body_reclaimed
+                        else R.string.write_leaky_wiped_body_only,
+                        oldUidHex,
+                        newUidHex,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textPrimary,
+                )
+            }
+        }
+
+        HarmonyPrimaryButton(
+            text = stringResource(R.string.common_done),
+            onClick = onDone,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SpoolCompletePanel(
+    writtenTags: List<WrittenTagRecord>,
+    hasAnyLeakyCuid: Boolean,
+    canWipeSingleLeakyTag: Boolean,
+    remainingDualSpools: Int,
+    remainingSingleSpools: Int,
+    onWriteAnotherSameColor: () -> Unit,
+    onSnapNext: () -> Unit,
+    onStartWipeLeakyTag: () -> Unit,
+    onDone: () -> Unit,
+) {
+    val colors = HarmonyTheme.colors
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (hasAnyLeakyCuid) {
+            // Unmistakable RED Danger Completion Card — NEVER show green CheckCircle or "写入完成"!
+            HarmonyCard(
+                modifier = if (colors.isDark) Modifier else Modifier.background(colors.card, RoundedCornerShape(16.dp)),
+                containerColor = colors.warningTint,
+                border = BorderStroke(1.5.dp, colors.warning),
+                contentPadding = PaddingValues(16.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = colors.warningText,
+                            modifier = Modifier.size(28.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.write_complete_leaky_danger_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.warningText,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.write_complete_leaky_danger_body),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textPrimary,
+                    )
+                }
+            }
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.CheckCircle,
+                    contentDescription = null,
+                    tint = colors.confirm,
+                    modifier = Modifier.size(28.dp),
+                )
+                Text(
+                    text = stringResource(R.string.write_complete_title, writtenTags.size),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.confirmText,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
         }
 
         // Per-tag summary + Post-Write Block-0 ACL Self-Test Verdict
@@ -1007,8 +1361,13 @@ private fun SpoolCompletePanel(
                             color = colors.textPrimary,
                         )
                         StatusPill(
-                            text = "${tag.tagType.name} · ${tag.accessMode.hexCode} ✓",
-                            tone = BadgeTone.SAFE,
+                            text = stringResource(
+                                if (tag.isLeakyCuid) R.string.write_complete_tag_mode_leaky
+                                else R.string.write_complete_tag_mode_safe,
+                                tag.tagType.name,
+                                tag.accessMode.hexCode,
+                            ),
+                            tone = if (tag.isLeakyCuid) BadgeTone.DANGER else BadgeTone.SAFE,
                         )
                     }
                     when (tag.selfTest) {
@@ -1027,37 +1386,68 @@ private fun SpoolCompletePanel(
             }
         }
 
-        if (writtenTags.size >= 2) {
-            DualTagPlacementGraphic(modifier = Modifier.fillMaxWidth())
-        }
-
-        // Hero Multi-Spool AMS Auto-Refill CTA
-        val stockHint = when {
-            remainingDualSpools > 0 -> stringResource(R.string.write_stock_dual_left, remainingDualSpools)
-            remainingSingleSpools > 0 -> stringResource(R.string.write_stock_single_left, remainingSingleSpools)
-            else -> stringResource(R.string.write_stock_need_reclaim)
-        }
-        HarmonyPrimaryButton(
-            text = stringResource(R.string.write_another_same_color, stockHint),
-            onClick = onWriteAnotherSameColor,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            HarmonySecondaryButton(
-                text = stringResource(R.string.write_snap_next),
-                onClick = onSnapNext,
-                tinted = true,
-                modifier = Modifier.weight(1f),
-            )
-            HarmonyOutlineButton(
-                text = stringResource(R.string.common_done),
+        if (hasAnyLeakyCuid) {
+            // Primary safe acknowledgment CTA (no hero "Write Another Spool" encouragement!)
+            HarmonyPrimaryButton(
+                text = stringResource(R.string.write_complete_leaky_close_cta),
                 onClick = onDone,
-                modifier = Modifier.weight(1f),
+                containerColor = dangerFilledButtonColor(colors),
+                contentColor = Color.White,
+                modifier = Modifier.fillMaxWidth(),
             )
+
+            if (canWipeSingleLeakyTag) {
+                HarmonyOutlineButton(
+                    text = stringResource(R.string.write_complete_leaky_wipe_cta),
+                    onClick = onStartWipeLeakyTag,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            val allPermanentlyLocked = writtenTags.isNotEmpty() &&
+                writtenTags.all { it.accessMode == AccessBitMode.CUID_FULL_LOCK_07878F }
+            Text(
+                text = stringResource(
+                    if (allPermanentlyLocked) R.string.write_complete_leaky_locked_hint
+                    else R.string.write_complete_leaky_inspect_hint,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.textSecondary,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        } else {
+            if (writtenTags.size >= 2) {
+                DualTagPlacementGraphic(modifier = Modifier.fillMaxWidth())
+            }
+
+            // Hero Multi-Spool AMS Auto-Refill CTA
+            val stockHint = when {
+                remainingDualSpools > 0 -> stringResource(R.string.write_stock_dual_left, remainingDualSpools)
+                remainingSingleSpools > 0 -> stringResource(R.string.write_stock_single_left, remainingSingleSpools)
+                else -> stringResource(R.string.write_stock_need_reclaim)
+            }
+            HarmonyPrimaryButton(
+                text = stringResource(R.string.write_another_same_color, stockHint),
+                onClick = onWriteAnotherSameColor,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                HarmonySecondaryButton(
+                    text = stringResource(R.string.write_snap_next),
+                    onClick = onSnapNext,
+                    tinted = true,
+                    modifier = Modifier.weight(1f),
+                )
+                HarmonyOutlineButton(
+                    text = stringResource(R.string.common_done),
+                    onClick = onDone,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
@@ -1071,9 +1461,15 @@ private fun NoticeCard(notice: TapNotice) {
         TapNoticeTone.WARN -> Triple(colors.alertText, colors.alert, colors.alertTint)
         TapNoticeTone.DANGER -> Triple(colors.warningText, colors.warning, colors.warningTint)
     }
+    val baseMod = if (notice.tone == TapNoticeTone.DANGER && !colors.isDark) {
+        Modifier.background(colors.card, RoundedCornerShape(14.dp))
+    } else {
+        Modifier
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .then(baseMod)
             .clip(RoundedCornerShape(14.dp))
             .border(0.5.dp, borderAccent.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
             .background(bg)

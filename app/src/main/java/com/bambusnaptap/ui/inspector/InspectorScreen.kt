@@ -20,6 +20,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -208,8 +211,18 @@ fun InspectorScreen(
             }
         }
 
-        // 3. Decoded Tag Details
+        // 3. Top-Level Leaky-CUID Danger Banner (unmistakable RED alert right above Tag Details / Filament Card)
         val probe = state.probe
+        if (probe != null && state.selfTest == CuidBlock0SelfTestResult.FAILED_LEAKY_CUID_WARNING) {
+            LeakyCuidInspectorBanner(
+                canWipe = viewModel.isWipable(probe.classification),
+                isLocked07878F = probe.classification == TagClassification.BAMBU_LOCKED_07878F,
+                isInspectIdle = state.pendingAction == PendingInspectorAction.INSPECT_ONLY,
+                onWipeToBlank = viewModel::armWipeToBlank,
+            )
+        }
+
+        // 4. Decoded Tag Details
         if (probe != null) {
             val ledgerSummary = state.ledgerMatch?.let { (spool, alloc) ->
                 val statusLabel = stringResource(
@@ -443,8 +456,9 @@ private fun TagProbeDetailCard(
                     )
                 }
 
+                val isLeakyCuid = selfTest == CuidBlock0SelfTestResult.FAILED_LEAKY_CUID_WARNING
                 if (matchedVariant != null && matchedVariantWritable) {
-                    if (canImportGenuineDump) {
+                    if (canImportGenuineDump || isLeakyCuid) {
                         HarmonySecondaryButton(
                             text = stringResource(R.string.inspector_clone_cta),
                             onClick = onCloneVariant,
@@ -476,6 +490,67 @@ private fun TagProbeDetailCard(
                 } else if (probe.classification == TagClassification.BAMBU_LOCKED_07878F) {
                     StatusPill(text = stringResource(R.string.inspector_locked_07_note), tone = BadgeTone.DANGER)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LeakyCuidInspectorBanner(
+    canWipe: Boolean,
+    isLocked07878F: Boolean,
+    isInspectIdle: Boolean,
+    onWipeToBlank: () -> Unit,
+) {
+    val colors = HarmonyTheme.colors
+    // Light: opaque white card backplate under warningTint yields exact #FCE8E5 (4.83:1 with warningText);
+    // Filled danger button uses #C52814 (light, 5.69:1) / #D13222 (dark, 5.01:1) with Color.White text.
+    val dangerButtonBg = if (colors.isDark) Color(0xFFD13222) else colors.warningText
+    HarmonyCard(
+        modifier = if (colors.isDark) Modifier else Modifier.background(colors.card, RoundedCornerShape(16.dp)),
+        containerColor = colors.warningTint,
+        border = BorderStroke(1.5.dp, colors.warning),
+        contentPadding = PaddingValues(16.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = colors.warningText,
+                    modifier = Modifier.size(28.dp),
+                )
+                Text(
+                    text = stringResource(R.string.inspector_leaky_danger_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.warningText,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Text(
+                text = stringResource(R.string.inspector_leaky_danger_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textPrimary,
+            )
+            if (canWipe && isInspectIdle) {
+                HarmonyPrimaryButton(
+                    text = stringResource(R.string.inspector_leaky_danger_wipe_cta),
+                    onClick = onWipeToBlank,
+                    containerColor = dangerButtonBg,
+                    contentColor = Color.White,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else if (isLocked07878F) {
+                Text(
+                    text = stringResource(R.string.inspector_leaky_danger_locked_note),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.warningText,
+                )
             }
         }
     }

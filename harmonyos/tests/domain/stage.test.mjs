@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { tag, nfcController } from './stage-kits.mjs'
+import EntryAbility, { setTagInfoListener } from '../../entry/src/main/ets/entryability/EntryAbility.ets'
+
+const config = name => JSON.parse(readFileSync(new URL('../../' + name, import.meta.url)))
+
+test('Stage product targets API 12 and requests only NFC tag and in-use camera access', () => {
+  const app = config('AppScope/app.json5').app
+  assert.equal(app.bundleName, 'com.spoolsnaptap.harmony')
+  assert.equal(app.vendor, 'spoolsnaptap')
+  assert.equal(app.versionCode, 1000000)
+  assert.equal(app.versionName, '1.0.0')
+  assert.equal(app.label, '$string:app_name')
+  for (const locale of ['base', 'zh_CN', 'en_US']) {
+    const { string } = config('AppScope/resources/' + locale + '/element/string.json')
+    assert.equal(string.find(s => s.name === 'app_name').value, 'Spool SnapTap')
+  }
+  assert.equal(config('build-profile.json5').app.products[0].compatibleSdkVersion, '5.0.0(12)')
+  const manifest = config('entry/src/main/module.json5').module
+  assert.deepEqual(manifest.requestPermissions, [
+    { name: 'ohos.permission.NFC_TAG' },
+    { name: 'ohos.permission.CAMERA', reason: '$string:reason_camera',
+      usedScene: { abilities: ['EntryAbility'], when: 'inuse' } }
+  ])
+})
+
+test('Reader registers once per foreground, drops stale events and detaches on destruction', t => {
+  const ability = new EntryAbility()
+  const registrations = []
+  const removals = []
+  const storage = new Map()
+  const received = []
+  globalThis.AppStorage = { setOrCreate: (key, info) => storage.set(key, info) }
+  t.after(() => { delete globalThis.AppStorage })
+  t.mock.method(tag, 'on', (...args) => registrations.push(args))
+  t.mock.method(tag, 'off', (...args) => removals.push(args))
+  t.mock.method(nfcController, 'isNfcOpen', () => false, { times: 1 })
+  ability.onCreate({})
+  setTagInfoListener(info => received.push(info))
+  ability.onForeground()
+  assert.equal(registrations.length, 0)
+  ability.onForeground()
+  ability.onForeground()
+  const element = { bundleName: 'com.spoolsnaptap.harmony', moduleName: 'entry', abilityName: 'EntryAbility' }
+  assert.equal(registrations.length, 1)
+  assert.deepEqual(registrations[0].slice(0, 3), ['readerMode', element, [tag.NFC_A, tag.NFC_V]])
+  const dispatch = registrations[0][3]
+  const info = { uid: [1, 2, 3, 4] }
+  dispatch({ code: 1 }, info)
+  assert.equal(received.length, 0)
+  dispatch(null, info)
+  assert.equal(storage.get('latestTagInfo'), info)
+  ability.onBackground()
+  ability.onForeground()
+  dispatch(null, { uid: [9] })
+  assert.deepEqual(received, [info])
+  assert.equal(storage.get('latestTagInfo'), info)
+  registrations[1][3](null, info)
+  ability.onWindowStageDestroy()
+  ability.onBackground()
+  registrations[1][3](null, info)
+  assert.deepEqual(received, [info, info])
+  assert.deepEqual(removals, [['readerMode', element], ['readerMode', element]])
+})

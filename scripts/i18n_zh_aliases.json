@@ -1,5 +1,5 @@
 {
-  "_license": "Apache-2.0 (clean-room Chinese filament color & alias dictionary for Bambu SnapTap)",
+  "_license": "GPL-3.0 (clean-room Chinese filament color & alias dictionary for Bambu SnapTap)",
   "colors": {
     "Absolute Black": { "zh": "曜石黑", "aliases": ["纯黑", "极黑", "哑黑", "黑"] },
     "Alpine Green Sparkle": { "zh": "高山绿闪粉", "aliases": ["墨绿闪粉", "深绿闪粉", "星空绿"] },

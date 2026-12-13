@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Bambu SnapTap Contributors
-# Licensed under the Apache License, Version 2.0 (the "License");
-# you may not use this file except in compliance with the License.
-# You may obtain a copy of the License at http://www.apache.org/licenses/LICENSE-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Licensed under the GNU General Public License v3.0 (see LICENSE).
 """
 Build-time Official Bambu Catalog + RFID Dump Library fetcher & Data48 packer for Bambu SnapTap.
 
@@ -1196,7 +1195,7 @@ def pack_library(
         f"{stats.output_dumps} unique Data48 dumps\n"
         f"{official_section}\n"
         "Per GPLv3/AGPLv3 Section 5 (Aggregate), these passive datasets are packaged\n"
-        "alongside the Apache-2.0 Bambu SnapTap application and are NOT linked as\n"
+        "alongside the GPL-3.0 Bambu SnapTap application and are NOT linked as\n"
         "program code. You may inspect, replace, or rebuild them from upstream using:\n\n"
         "  python3 scripts/sync_rfid_library.py\n\n"
         "Full GPLv3 license text is bundled in LICENSE-RFID-LIBRARY-GPLv3.txt.\n"

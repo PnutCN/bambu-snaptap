@@ -505,7 +505,7 @@
     <string name="settings_catalog_stats">Official catalog: %1$d swatches · %2$d bundled dumps (%3$d factory pairs)</string>
     <string name="settings_catalog_stats_with_import">Official catalog: %1$d swatches · %2$d bundled + %3$d local dumps (%4$d factory pairs)</string>
     <string name="settings_catalog_commit">Upstream: %1$s · Built: %2$s</string>
-    <string name="settings_license_summary">App source is Apache-2.0. Offline assets/rfid/ combines Bambu-Lab-RFID-Library (GPLv3) and BambuStudio color codes (AGPLv3 build-time data).</string>
+    <string name="settings_license_summary">App source is GPL-3.0. Offline assets/rfid/ combines Bambu-Lab-RFID-Library (GPLv3) and BambuStudio color codes (AGPLv3 build-time data).</string>
     <string name="settings_btn_upstream_notice">Data Notice</string>
     <string name="settings_btn_gpl_license">GPLv3 License</string>
     <string name="settings_dialog_notice_title">Upstream Data Notice</string>

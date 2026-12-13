@@ -505,7 +505,7 @@
     <string name="settings_catalog_stats">官方色卡库：%1$d 种色卡 · %2$d 份内置 Dump（含 %3$d 对原厂配对）</string>
     <string name="settings_catalog_stats_with_import">官方色卡库：%1$d 种色卡 · %2$d 份内置 + %3$d 份本机导入（含 %4$d 对原厂配对）</string>
     <string name="settings_catalog_commit">上游提交: %1$s · 构建时间: %2$s</string>
-    <string name="settings_license_summary">应用源码采用 Apache-2.0 许可；内置 assets/rfid/ 离线数据融合 Bambu-Lab-RFID-Library（GPLv3）与 BambuStudio 官方色卡表（AGPLv3 构建期数据）。</string>
+    <string name="settings_license_summary">应用源码采用 GPL-3.0 开源许可；内置 assets/rfid/ 离线数据融合 Bambu-Lab-RFID-Library（GPLv3）与 BambuStudio 官方色卡表（AGPLv3 构建期数据）。</string>
     <string name="settings_btn_upstream_notice">数据源声明</string>
     <string name="settings_btn_gpl_license">GPLv3 许可</string>
     <string name="settings_dialog_notice_title">上游数据源说明</string>

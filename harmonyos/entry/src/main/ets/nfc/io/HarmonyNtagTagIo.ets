@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { tag } from '@kit.ConnectivityKit'
+import type { BusinessError } from '@kit.BasicServicesKit'
+import { check, inRange, join } from '../Bytes'
+import { HarmonySession, failure } from './HarmonySession'
+import type { NtagTagIo } from './NtagTagIo'
+import { fromCapabilityContainer, fromVersion, NtagChipType } from './NtagTagIo'
+
+export class HarmonyNtagTagIo extends HarmonySession implements NtagTagIo {
+  private ultra?: tag.MifareUltralightTag
+  private info: tag.TagInfo
+  constructor(info: tag.TagInfo) {
+    super(
+      info,
+      info.technology.includes(tag.MIFARE_ULTRALIGHT) ? tag.getMifareUltralight(info) : tag.getNfcA(info)
+    )
+    this.info = info
+    if (info.technology.includes(tag.MIFARE_ULTRALIGHT)) this.ultra = this.session as tag.MifareUltralightTag
+    else check((this.session as tag.NfcATag).getSak() === 0, 'Expected Type 2 NFC-A')
+  }
+  async detectChipType(): Promise<NtagChipType> {
+    const cc = fromCapabilityContainer(await this.readMultiplePages(3))
+    if (cc !== NtagChipType.UNKNOWN) return cc
+    if (!this.ultra) return fromVersion(await this.exchange(new Uint8Array([96])))
+    if (!this.info.technology.includes(tag.NFC_A)) return NtagChipType.UNKNOWN
+    await this.close()
+    const a = tag.getNfcA(this.info)
+    try {
+      a.connect()
+      return fromVersion(new Uint8Array(await a.transmit([96])))
+    } catch (e) {
+      throw failure(e as BusinessError)
+    } finally {
+      try {
+        a.resetConnection()
+      } finally {
+        await this.connect()
+      }
+    }
+  }
+  async readMultiplePages(page: number): Promise<Uint8Array> {
+    check(inRange(page, 0, 255), 'Invalid page')
+    if (!this.ultra) return this.exchange(new Uint8Array([48, page]))
+    try {
+      return new Uint8Array(await this.ultra.readMultiplePages(page))
+    } catch (e) {
+      throw failure(e as BusinessError)
+    }
+  }
+  async writeSinglePage(page: number, data: Uint8Array): Promise<void> {
+    check(inRange(page, 4, 225) && data.length === 4, 'Invalid NTAG write')
+    if (!this.ultra) {
+      const ack = await this.exchange(join([new Uint8Array([162, page]), data]))
+      check(ack.length === 1 && ack[0] === 10, 'NTAG write rejected')
+      return
+    }
+    try {
+      await this.ultra.writeSinglePage(page, Array.from(data))
+    } catch (e) {
+      throw failure(e as BusinessError)
+    }
+  }
+}

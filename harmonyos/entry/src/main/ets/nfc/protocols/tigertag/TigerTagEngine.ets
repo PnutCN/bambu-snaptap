@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { rgba } from '../../Bytes'
+import { PageTagIo } from '../../io/NtagTagIo'
+import type { NtagTagIo } from '../../io/NtagTagIo'
+import type { FilamentWriteProfile } from '../../MultiProtocolModels'
+import { baseMaterial, finishCode, fit } from '../Profile'
+import { TigerTagCodec as Codec } from './TigerTagCodec'
+import type { TigerTagData } from './TigerTagCodec'
+
+export class TigerTagEngine {
+  static async probeAndRead(io: NtagTagIo): Promise<TigerTagData> {
+    try {
+      const p = await PageTagIo.open(io)
+      return Codec.decode(await p.readUser(144))
+    } finally {
+      await io.close()
+    }
+  }
+  static async writeTag(io: NtagTagIo, d: TigerTagData): Promise<void> {
+    try {
+      const p = await PageTagIo.open(io)
+      await p.writeVerified(Codec.encode(d))
+    } finally {
+      await io.close()
+    }
+  }
+  static fromFilamentVariant(
+    v: FilamentWriteProfile,
+    weight: number = v.defaultWeightG,
+    brandId: number = 35123
+  ): TigerTagData {
+    const base = baseMaterial(v.material)
+    const labels: string[] = [v.material, v.material.replace(/ /g, '-'), base]
+    let id = 65535
+    for (const label of labels) {
+      Codec.materials.forEach((m: string, k: number) => {
+        if (m.toUpperCase() === label.toUpperCase()) id = k
+      })
+      if (id !== 65535) break
+    }
+    const colors = v.colorHexes
+    const aspect = finishCode(
+      v.material,
+      [247, 92, 67, 64, 91, 238, 132, 123, 226, 232, 0, 64],
+      rgba(v.primaryRgbaHex).endsWith('00') ? 21 : 104
+    )
+    const data: TigerTagData = {
+      materialId: id,
+      brandId: brandId,
+      primaryRgbaHex: rgba(v.primaryRgbaHex),
+      measure: weight,
+      aspect1: aspect,
+      aspect2: colors.length >= 3 ? 24 : colors.length === 2 ? 252 : 0,
+      diameterMm: v.diameterMm,
+      minHotendC: v.nozzleTempMinC,
+      maxHotendC: v.nozzleTempMaxC,
+      minBedC: v.bedTempC,
+      maxBedC: v.bedTempC,
+      message: fit(v.nameEn, 28),
+      secondRgbHex: rgba(colors[1] ?? '000000').slice(0, 6),
+      thirdRgbHex: rgba(colors[2] ?? '000000').slice(0, 6)
+    }
+    return data
+  }
+}

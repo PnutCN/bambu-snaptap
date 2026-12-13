@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { preferences } from '@kit.ArkData'
 import { HarmonyDesignTokens as D, sheetOptions } from '../theme/HarmonyDesignTokens'
-import { AppSettings, cloneSettings, defaults, FilamentVariant, HardwareState, MatchCandidate, PrinterEcosystem as Eco,
-  SpoolRecord, UiServices } from '../components/UiModels'
+import { BreakpointKeys, pageHorizontalMargin, useSideRailTabs } from '../theme/BreakpointSystem'
+import { AppSettings, cloneSettings, defaults, FilamentVariant, HardwareState, PrinterEcosystem as Eco,
+  SpoolRecord, UiServices, VariantCapacity } from '../components/UiModels'
 import { protocol } from '../components/Ecosystems'
 import { OcrStatus } from '../vision/CoreVisionOcrService'
-import { SnapTab } from '../components/SnapTab'
+import { SnapFrozenPayload, SnapTab } from '../components/SnapTab'
 import { CatalogTab } from '../components/CatalogTab'
 import { InspectorTab } from '../components/InspectorTab'
 import { LedgerTab } from '../components/LedgerTab'
@@ -13,6 +14,7 @@ import { EcosystemPickerSheet } from '../components/EcosystemPickerSheet'
 import { CandidateSheet } from '../components/CandidateSheet'
 import { TapWriteSheet } from '../components/TapWriteSheet'
 import { NfcHardwareGuardBanner } from '../components/NfcHardwareGuardBanner'
+import { CircularIconBtn } from '../components/Shared'
 import { SettingsPage } from './SettingsPage'
 
 enum SpoolPanelKind { Ecosystems, Matches, Spool }
@@ -20,6 +22,11 @@ enum SpoolPanelKind { Ecosystems, Matches, Spool }
 @Entry
 @Component
 struct Index {
+  @StorageProp(BreakpointKeys.WIDTH_BP) bp: string = 'sm'
+  @StorageProp(BreakpointKeys.WIN_WIDTH_VP) winWidthVp: number = 390
+  @StorageProp(BreakpointKeys.SAFE_TOP_VP) safeTopVp: number = 36
+  @StorageProp(BreakpointKeys.SAFE_BOTTOM_VP) safeBottomVp: number = 16
+
   @State private settings: AppSettings = defaults()
   @State private catalog: FilamentVariant[] = []
   @State private records: SpoolRecord[] = []
@@ -31,9 +38,12 @@ struct Index {
   @State private panel: SpoolPanelKind = SpoolPanelKind.Ecosystems
   @State private loadFailed: boolean = false
   @State private storageError: boolean = false
+  @State private capacities: Map<string, VariantCapacity> = new Map<string, VariantCapacity>()
+
   private selection?: FilamentVariant
-  private candidates: MatchCandidate[] = []
-  private recognition: OcrStatus = OcrStatus.Empty
+  private frozenPayload: SnapFrozenPayload = {
+    candidates: [], status: OcrStatus.Empty, primaryHex: '', secondaryHex: '', ocrText: '', ocrOnly: false, pills: []
+  }
   private store?: preferences.Preferences
   private manualRecords: SpoolRecord[] = []
   private tabs: TabsController = new TabsController()
@@ -58,11 +68,13 @@ struct Index {
     } catch {
       this.storageError = true
     }
+    this.syncStatusBar()
     this.refresh()
   }
 
   onPageShow(): void {
     this.foreground = true
+    this.syncStatusBar()
     this.checkHardware()
   }
 
@@ -79,9 +91,23 @@ struct Index {
     }
     if (this.configuring) {
       this.configuring = false
+      this.syncStatusBar()
       return true
     }
     return false
+  }
+
+  private syncStatusBar(): void {
+    // Dark status bar text on structured pages (Catalog/Inspector/Ledger/Settings); light icons on immersive dark Snap tab
+    UiServices.setStatusBarDarkContent?.(this.configuring || this.tab !== 0)
+  }
+
+  private variantMap(): Map<string, FilamentVariant> {
+    const map = new Map<string, FilamentVariant>()
+    for (const v of this.catalog) {
+      map.set(v.id, v)
+    }
+    return map
   }
 
   private checkHardware(): void {
@@ -92,6 +118,10 @@ struct Index {
     try {
       const scanned = await UiServices.actions?.ledger() ?? []
       this.records = this.manualRecords.concat(scanned)
+      const cap = await UiServices.actions?.capacities?.()
+      if (cap) {
+        this.capacities = cap
+      }
     } catch {
       this.storageError = true
     }
@@ -129,6 +159,28 @@ struct Index {
     }
   }
 
+  private async updateRecordNote(record: SpoolRecord, note: string): Promise<void> {
+    const clean = note.trim().length > 0 ? note.trim() : null
+    try {
+      if (record.spoolId.startsWith('manual-') && this.store) {
+        const next = this.manualRecords.map((r: SpoolRecord) => {
+          if (r.spoolId !== record.spoolId) return r
+          const updated = JSON.parse(JSON.stringify(r)) as SpoolRecord
+          updated.note = clean
+          return updated
+        })
+        this.store.putSync('manual', next.map((r: SpoolRecord) => JSON.stringify(r)))
+        await this.store.flush()
+        this.manualRecords = next
+      } else {
+        await UiServices.actions?.updateNote?.(record.spoolId, clean)
+      }
+      await this.refresh()
+    } catch {
+      this.storageError = true
+    }
+  }
+
   private async addRecord(weight: number, remaining: number): Promise<boolean> {
     const item = this.selection
     if (!item || !this.store) {
@@ -158,6 +210,7 @@ struct Index {
     this.showPanel = false
     this.tab = index
     this.tabs.changeIndex(index)
+    this.syncStatusBar()
   }
 
   private choose(): void {
@@ -171,99 +224,254 @@ struct Index {
     this.showPanel = true
   }
 
+  private currentPageTitle(): Resource {
+    if (this.tab === 1) return $r('app.string.page_title_catalog')
+    if (this.tab === 2) return $r('app.string.page_title_inspector')
+    if (this.tab === 3) return $r('app.string.page_title_ledger')
+    return $r('app.string.entry_ability_label')
+  }
+
+  private isImmersiveTab(): boolean {
+    return this.tab === 0
+  }
+
   @Builder
   sheet() {
     if (this.panel === SpoolPanelKind.Ecosystems) {
-      EcosystemPickerSheet({ active: this.settings.selectedEcosystemId, close: () => this.showPanel = false,
+      EcosystemPickerSheet({
+        active: this.settings.selectedEcosystemId,
+        close: () => { this.showPanel = false },
         select: (eco: Eco) => {
           this.settings = cloneSettings(this.settings, { selectedEcosystemId: eco })
           this.saveSettings()
           this.showPanel = false
-        } })
+        }
+      })
     } else if (this.panel === SpoolPanelKind.Matches) {
-      CandidateSheet({ items: this.candidates, status: this.recognition, pick: (v: FilamentVariant) => this.pick(v),
-        manual: () => this.switchTab(1), close: () => this.showPanel = false })
+      CandidateSheet({
+        payload: this.frozenPayload,
+        ecosystem: this.settings.selectedEcosystemId,
+        catalogCount: this.catalog.length,
+        capacities: this.capacities,
+        variantsById: this.variantMap(),
+        pick: (v: FilamentVariant) => this.pick(v),
+        manual: () => this.switchTab(1),
+        close: () => { this.showPanel = false }
+      })
     } else if (this.selection) {
-      TapWriteSheet({ variant: this.selection, settings: this.settings, close: () => this.showPanel = false,
-        refresh: () => this.refresh(), save: (g: number, left: number) => this.addRecord(g, left) })
+      TapWriteSheet({
+        variant: this.selection,
+        settings: this.settings,
+        onUpdateSettings: (next: AppSettings) => {
+          this.settings = next
+          this.saveSettings()
+        },
+        chooseEcosystem: () => this.choose(),
+        close: () => { this.showPanel = false },
+        refresh: () => this.refresh(),
+        save: (g: number, left: number) => this.addRecord(g, left)
+      })
     }
   }
 
   @Builder
-  bar() {
-    Row({ space: 8 }) {
-      Text($r('app.string.entry_ability_label')).fontSize(D.title).fontWeight(FontWeight.Bold).fontColor(D.ink)
-        .layoutWeight(1).maxLines(1).minFontSize(14).maxFontSize(20)
-      Button(protocol(this.settings.selectedEcosystemId).badge).height(D.touch).constraintSize({ minWidth: D.touch })
-        .borderRadius(D.pill).backgroundColor(D.tint).fontColor(D.accent).fontSize(D.caption).onClick(() => this.choose())
-      Button({ type: ButtonType.Circle }) {
-        Image($r('app.media.settings')).fillColor(D.ink).width(24).height(24)
-      }.width(D.touch).height(D.touch).backgroundColor(D.card).accessibilityText($r('app.string.settings'))
-        .onClick(() => this.configuring = true)
-    }.width('100%').height(D.header).padding({ left: D.inset, right: D.inset })
+  structuredHeaderBar() {
+    Row({ space: 10 }) {
+      Text(this.currentPageTitle())
+        .fontSize(this.bp === 'xs' ? 18 : D.pageTitle)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(D.ink)
+        .layoutWeight(1)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+      Row({ space: 4 }) {
+        Text(protocol(this.settings.selectedEcosystemId).badge)
+          .fontSize(12)
+          .fontWeight(600)
+          .fontColor(D.brandText)
+          .maxLines(1)
+        Image($r('app.media.chevron_down')).width(14).height(14).fillColor(D.brandText)
+      }
+      .height(36)
+      .padding({ left: 12, right: 10 })
+      .backgroundColor(D.brandTint)
+      .borderRadius(D.pill)
+      .responseRegion({ x: 0, y: -6, width: '100%', height: 48 })
+      .onClick(() => this.choose())
+
+      CircularIconBtn({
+        icon: $r('app.media.settings'),
+        iconColor: D.ink,
+        bgColor: D.card,
+        ringColor: D.divider,
+        label: $r('app.string.settings'),
+        btnSize: 40,
+        iconSize: 20,
+        action: () => {
+          this.configuring = true
+          this.syncStatusBar()
+        }
+      })
+    }
+    .width('100%')
+    .padding({
+      left: pageHorizontalMargin(this.bp, this.winWidthVp),
+      right: pageHorizontalMargin(this.bp, this.winWidthVp),
+      top: Math.max(12, this.safeTopVp + 6),
+      bottom: 8
+    })
   }
 
   @Builder
   tabLabel(index: number, icon: Resource, label: Resource) {
-    Column({ space: 4 }) {
-      Image(icon).width(24).height(24).fillColor(index === this.tab ? D.accent : D.muted)
-      Text(label).fontSize(12).fontColor(index === this.tab ? D.accent : D.muted).maxLines(1)
-    }.width('100%').height(D.header).justifyContent(FlexAlign.Center)
+    Column({ space: 3 }) {
+      Image(icon)
+        .width(22)
+        .height(22)
+        .fillColor(index === this.tab
+          ? (this.isImmersiveTab() ? D.cameraBrand : D.brandText)
+          : (this.isImmersiveTab() ? '#99FFFFFF' : D.muted))
+      Text(label)
+        .fontSize(11)
+        .fontWeight(index === this.tab ? 600 : FontWeight.Regular)
+        .fontColor(index === this.tab
+          ? (this.isImmersiveTab() ? D.cameraBrand : D.brandText)
+          : (this.isImmersiveTab() ? '#99FFFFFF' : D.muted))
+        .maxLines(1)
+    }
+    .width('100%')
+    .height(useSideRailTabs(this.bp) ? 68 : (this.bp === 'xs' ? 48 : 56))
+    .justifyContent(FlexAlign.Center)
+    .alignItems(HorizontalAlign.Center)
+    .padding({ bottom: useSideRailTabs(this.bp) ? 0 : Math.min(12, Math.floor(this.safeBottomVp / 3)) })
   }
 
   @Builder
-  home() {
-    Column() {
-      this.bar()
-      NfcHardwareGuardBanner({ hardware: this.hardware, active: this.settings.selectedEcosystemId, choose: () => this.choose() })
-      if (this.loadFailed && this.tab < 2) {
-        Text($r('app.string.catalog_missing')).fontColor(D.accent).width('100%').padding(D.inset)
-          .constraintSize({ minHeight: D.touch })
-      }
-      if (this.storageError) {
-        Text($r('app.string.storage_error')).fontColor(D.ink).padding(D.gap)
-      }
-      Tabs({ barPosition: BarPosition.End, controller: this.tabs, index: this.tab }) {
-        TabContent() {
-          SnapTab({ active: this.foreground && this.tab === 0 && !this.showPanel,
-            manual: () => this.switchTab(1), matches: (items: MatchCandidate[], status: OcrStatus) => {
-              this.candidates = items
-              this.recognition = status
-              this.panel = SpoolPanelKind.Matches
-              this.showPanel = true
-            } })
-        }.tabBar(this.tabLabel(0, $r('app.media.snap'), $r('app.string.tab_snap')))
-        TabContent() {
-          CatalogTab({ catalog: $catalog, pick: (v: FilamentVariant) => this.pick(v) })
-        }.tabBar(this.tabLabel(1, $r('app.media.catalog'), $r('app.string.tab_catalog')))
-        TabContent() {
-          InspectorTab({ settings: $settings, ecosystem: this.settings.selectedEcosystemId,
-            active: this.foreground && this.tab === 2 && !this.showPanel,
-            choose: () => this.choose(), refresh: () => this.refresh() })
-        }.tabBar(this.tabLabel(2, $r('app.media.inspect'), $r('app.string.tab_inspector')))
-        TabContent() {
-          LedgerTab({ records: $records, empty: (r: SpoolRecord) => this.markEmpty(r) })
-        }.tabBar(this.tabLabel(3, $r('app.media.ledger'), $r('app.string.tab_ledger')))
-      }.layoutWeight(1).width('100%').barHeight(D.header).barBackgroundColor(D.card).scrollable(false)
-        .onChange((index: number) => {
-          this.tab = index
-          this.checkHardware()
-          if (index === 3) {
-            this.refresh()
+  tabBody() {
+    Tabs({
+      barPosition: useSideRailTabs(this.bp) ? BarPosition.Start : BarPosition.End,
+      controller: this.tabs,
+      index: this.tab
+    }) {
+      TabContent() {
+        SnapTab({
+          active: this.foreground && this.tab === 0 && !this.showPanel && !this.configuring,
+          ecosystem: this.settings.selectedEcosystemId,
+          hardware: this.hardware,
+          manual: () => this.switchTab(1),
+          chooseEcosystem: () => this.choose(),
+          openSettings: () => {
+            this.configuring = true
+            this.syncStatusBar()
+          },
+          quickWrite: (v: FilamentVariant) => this.pick(v),
+          matches: (payload: SnapFrozenPayload) => {
+            this.frozenPayload = payload
+            this.panel = SpoolPanelKind.Matches
+            this.showPanel = true
           }
         })
-    }.height('100%').width('100%')
+      }.tabBar(this.tabLabel(0, $r('app.media.snap'), $r('app.string.tab_snap')))
+
+      TabContent() {
+        Column() {
+          this.structuredHeaderBar()
+          NfcHardwareGuardBanner({ hardware: this.hardware, active: this.settings.selectedEcosystemId, choose: () => this.choose() })
+          if (this.loadFailed) {
+            Text($r('app.string.catalog_missing'))
+              .fontColor(D.dangerText)
+              .fontSize(13)
+              .width('100%')
+              .padding({ left: 16, right: 16, bottom: 8 })
+          }
+          CatalogTab({
+            catalog: $catalog,
+            ecosystem: this.settings.selectedEcosystemId,
+            capacities: this.capacities,
+            pick: (v: FilamentVariant) => this.pick(v)
+          }).layoutWeight(1)
+        }.width('100%').height('100%').backgroundColor(D.canvas)
+      }.tabBar(this.tabLabel(1, $r('app.media.catalog'), $r('app.string.tab_catalog')))
+
+      TabContent() {
+        Column() {
+          this.structuredHeaderBar()
+          NfcHardwareGuardBanner({ hardware: this.hardware, active: this.settings.selectedEcosystemId, choose: () => this.choose() })
+          InspectorTab({
+            settings: $settings,
+            ecosystem: this.settings.selectedEcosystemId,
+            catalog: this.catalog,
+            active: this.foreground && this.tab === 2 && !this.showPanel && !this.configuring,
+            choose: () => this.choose(),
+            refresh: () => this.refresh(),
+            cloneVariant: (v: FilamentVariant) => this.pick(v)
+          }).layoutWeight(1)
+        }.width('100%').height('100%').backgroundColor(D.canvas)
+      }.tabBar(this.tabLabel(2, $r('app.media.inspect'), $r('app.string.tab_inspector')))
+
+      TabContent() {
+        Column() {
+          this.structuredHeaderBar()
+          if (this.storageError) {
+            Text($r('app.string.storage_error'))
+              .fontColor(D.dangerText)
+              .fontSize(13)
+              .padding({ left: 16, right: 16, bottom: 6 })
+          }
+          LedgerTab({
+            records: $records,
+            catalog: this.catalog,
+            empty: (r: SpoolRecord) => this.markEmpty(r),
+            editNote: (r: SpoolRecord, note: string) => this.updateRecordNote(r, note),
+            writeAgain: (v: FilamentVariant, r: SpoolRecord) => {
+              if (r.protocolId !== this.settings.selectedEcosystemId) {
+                this.settings = cloneSettings(this.settings, { selectedEcosystemId: r.protocolId })
+                this.saveSettings()
+              }
+              this.pick(v)
+            }
+          }).layoutWeight(1)
+        }.width('100%').height('100%').backgroundColor(D.canvas)
+      }.tabBar(this.tabLabel(3, $r('app.media.ledger'), $r('app.string.tab_ledger')))
+    }
+    .vertical(useSideRailTabs(this.bp))
+    .barWidth(useSideRailTabs(this.bp) ? 84 : '100%')
+    .barHeight(useSideRailTabs(this.bp) ? '100%' : ((this.bp === 'xs' ? 48 : 56) + Math.min(24, this.safeBottomVp)))
+    .barBackgroundColor(this.isImmersiveTab() ? D.cameraTabBarBg : D.card)
+    .scrollable(false)
+    .layoutWeight(1)
+    .width('100%')
+    .height('100%')
+    .onChange((index: number) => {
+      this.tab = index
+      this.syncStatusBar()
+      this.checkHardware()
+      if (index === 3 || index === 1) {
+        this.refresh()
+      }
+    })
   }
 
   build() {
     Navigation() {
       if (this.configuring) {
-        SettingsPage({ settings: $settings, back: () => this.configuring = false,
-          save: () => this.saveSettings(), choose: () => this.choose() })
+        SettingsPage({
+          settings: $settings,
+          back: () => {
+            this.configuring = false
+            this.syncStatusBar()
+          },
+          save: () => this.saveSettings(),
+          choose: () => this.choose()
+        })
       } else {
-        this.home()
+        this.tabBody()
       }
-    }.mode(NavigationMode.Stack).hideTitleBar(true).backgroundColor(D.canvas)
-      .bindSheet($$this.showPanel, this.sheet(), sheetOptions())
+    }
+    .mode(NavigationMode.Stack)
+    .hideTitleBar(true)
+    .backgroundColor(this.isImmersiveTab() && !this.configuring ? '#000000' : D.canvas)
+    .bindSheet($$this.showPanel, this.sheet(), sheetOptions(this.bp))
   }
 }

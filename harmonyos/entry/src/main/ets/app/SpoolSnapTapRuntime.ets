@@ -11,14 +11,14 @@ import { parseCatalogJson } from '../domain/CatalogModels'
 import type { CatalogDocument, FilamentVariant, LabColor } from '../domain/CatalogModels'
 import { DumpStore } from '../domain/DumpStore'
 import { FilamentMatcher } from '../domain/FilamentMatcher'
-import type { MatchCandidate } from '../domain/FilamentMatcher'
+import type { MatchCandidate, MatchResult, SnapQuery } from '../domain/FilamentMatcher'
 import { HarmonyPreferencesSettingsStore } from '../domain/SettingsModels'
 import type { AppSettings as StoredSettings, SettingsStore } from '../domain/SettingsModels'
 import { HarmonyRdbSpoolLedger } from '../domain/SpoolLedgerModels'
 import type { WriteProgress, SpoolLedgerRepository, SpoolRecord as StoredSpool, SpoolWithAllocations,
   TagAllocation } from '../domain/SpoolLedgerModels'
 import { UidAllocator } from '../domain/UidAllocator'
-import type { ReadyPlan } from '../domain/UidAllocator'
+import type { ReadyPlan, VariantCapacity } from '../domain/UidAllocator'
 import { equal, hex } from '../nfc/Bytes'
 import { PrinterEcosystem as Eco, ecosystemFromId, ecosystemMetadata } from '../nfc/PrinterEcosystem'
 import { MultiProtocolWriteOutcome, UnifiedDecodedTag as Decoded } from '../nfc/MultiProtocolModels'
@@ -175,6 +175,8 @@ export class SpoolSnapTapRuntime implements SpoolActions {
     UiServices.actions = this
     UiServices.match = (sample: LabColor, text: string): MatchCandidate[] =>
       this.matcher.match(this.document.variants, { primaryLab: sample, ocrText: text, topK: 6 }).candidates
+    UiServices.matchQuery = (query: SnapQuery): MatchResult =>
+      this.matcher.match(this.document.variants, query)
   }
 
   unbind(): void {
@@ -182,6 +184,7 @@ export class SpoolSnapTapRuntime implements SpoolActions {
     if (UiServices.actions === this) {
       UiServices.actions = undefined
       UiServices.match = undefined
+      UiServices.matchQuery = undefined
     }
   }
 
@@ -294,11 +297,28 @@ export class SpoolSnapTapRuntime implements SpoolActions {
       knownCuid = row?.spool.tagType === 'CUID' || (await this.journal?.get('wipe-' + d.uidHex, false)) === true
       cuid = (row?.spool.tagType ?? this.cached.tagType) === 'CUID'
     }
+    let matchedVariantId: string | undefined = undefined
+    const rawMatId = d.extraFields.get('materialId')
+    const rawVarId = d.extraFields.get('variantId')
+    if (rawMatId || rawVarId) {
+      const hit = this.document.variants.find((v: FilamentVariant) =>
+        (rawVarId && v.variantIds.includes(rawVarId)) ||
+        (rawMatId && v.materialIds.includes(rawMatId) &&
+          (d.colorHexes.length === 0 || v.primaryRgbaHex.slice(0, 6).toUpperCase() === d.colorHexes[0].replace('#', '').slice(0, 6).toUpperCase())))
+      if (hit) matchedVariantId = hit.id
+    }
+    const modeLabel = d.amsAccessMode === Mode.BAMBU_ORIGINAL_878787 ? '878787' :
+      d.amsAccessMode === Mode.CUID_REUSABLE_8F0787 ? '8F0787' :
+        d.amsAccessMode === Mode.FACTORY_BLANK_FF0780 ? 'FF0780' :
+          d.amsAccessMode === Mode.CUID_FULL_LOCK_07878F ? '07878F' : undefined
     return {
       ecosystem: d.ecosystem, uidHex: d.uidHex, techLabel: d.techLabel, materialType: d.materialType,
       detailedType: d.detailedType, colorHexes: d.colorHexes, minHotendC: d.minHotendC,
       maxHotendC: d.maxHotendC, bedTempC: d.bedTempC, spoolWeightG: d.spoolWeightG,
-      remainingWeightG: d.remainingWeightG, isReadOnlyStockSignature: d.isReadOnlyStockSignature,
+      remainingWeightG: d.remainingWeightG, filamentLengthM: d.filamentLengthM, serialOrTrayId: d.serialOrTrayId,
+      materialId: rawMatId, variantId: rawVarId, productionDate: d.extraFields.get('productionDate'),
+      amsAccessMode: modeLabel, sectorModes: d.sectorModes, matchedVariantId: matchedVariantId,
+      isReadOnlyStockSignature: d.isReadOnlyStockSignature,
       signatureStatus: d.signatureStatus,
       canWipeCuid: cuid && (d.partialWipe === true || (knownCuid && d.factoryKeys === true) ||
         d.amsAccessMode === Mode.CUID_REUSABLE_8F0787 || d.amsAccessMode === Mode.BAMBU_ORIGINAL_878787),
@@ -320,6 +340,14 @@ export class SpoolSnapTapRuntime implements SpoolActions {
   async markEmpty(id: string): Promise<boolean> {
     if (this.busy || this.active?.spoolId === id || this.outstanding?.record.spoolId === id) return false
     return this.allocator.markSpoolEmptyAndReclaim(id)
+  }
+
+  async updateNote(id: string, note: string | null): Promise<boolean> {
+    return this.repository.updateNote(id, note)
+  }
+
+  async capacities(): Promise<Map<string, VariantCapacity>> {
+    return this.allocator.computeAllCapacities(this.document.variants)
   }
 
   async inspect(ecosystem: Eco): Promise<UnifiedDecodedTag | undefined> {
@@ -584,6 +612,7 @@ export class SpoolSnapTapRuntime implements SpoolActions {
         spoolId: s.spoolId, protocolId: ecosystemFromId(s.protocolId), variantId: s.variantId,
         status: s.status, accessMode: s.accessMode, createdAt: s.createdAt, emptiedAt: s.emptiedAt, note: s.note,
         category: v?.category ?? '', material: v?.material ?? s.variantId, colorHex: v?.primaryRgbaHex ?? '808080FF',
+        writtenUids: verified.map((t: TagAllocation) => t.uidHex),
         pendingUids: pending.map((t: TagAllocation) => t.state + ' …' + t.uidHex.slice(-4)).join(', '),
         spoolWeightG: (verified[0] ?? row.allocations[0]).weightG, remainingWeightG: s.remainingWeightG, tagCount: verified.length
       }

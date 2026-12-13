@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { PrinterEcosystem as Eco } from './UiModels'
 import { chipLabel, Protocol, protocols } from './Ecosystems'
-import { badge, detail, SheetPanel } from './Shared'
+import { detail, sectionHeader, SheetPanel, statusPill, StatusTone } from './Shared'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
 
 @Component
@@ -12,28 +12,54 @@ export struct EcosystemPickerSheet {
 
   @Builder
   group(open: boolean) {
-    Column({ space: D.gap }) {
-      detail(open ? $r('app.string.open_standards') : $r('app.string.printer_ecosystems'))
-      ForEach(protocols.filter((p: Protocol) => p.open === open), (p: Protocol) => {
-        Row({ space: 8 }) {
-          Column({ space: 6 }) {
-            Text(p.name).fontSize(D.body).fontWeight(FontWeight.Medium)
-              .fontColor(this.active === p.id ? D.accent : D.ink)
-            Row({ space: 8 }) {
-              badge(chipLabel(p.chip))
-              if (p.id === Eco.AMS_COMPATIBLE) {
-                badge($r('app.string.default_protocol'))
+    Column({ space: 6 }) {
+      sectionHeader(open ? $r('app.string.open_standards') : $r('app.string.printer_ecosystems'))
+      Column() {
+        ForEach(protocols.filter((p: Protocol) => p.open === open), (p: Protocol, idx: number) => {
+          Column() {
+            if (idx > 0) {
+              Divider().color(D.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+            }
+            Row({ space: 10 }) {
+              Column({ space: 5 }) {
+                Row({ space: 6 }) {
+                  Text(p.name)
+                    .fontSize(D.cardTitle)
+                    .fontWeight(this.active === p.id ? 600 : FontWeight.Medium)
+                    .fontColor(this.active === p.id ? D.brandText : D.ink)
+                  statusPill(chipLabel(p.chip), StatusTone.Neutral)
+                  if (p.id === Eco.AMS_COMPATIBLE) {
+                    Text($r('app.string.default_protocol'))
+                      .fontSize(11)
+                      .fontWeight(600)
+                      .fontColor(this.active === p.id ? D.brandOn : D.brandText)
+                      .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+                      .backgroundColor(this.active === p.id ? D.brand : D.brandTint)
+                      .borderRadius(D.badgeRadius)
+                  }
+                }.alignItems(VerticalAlign.Center)
+                detail(p.note)
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+
+              if (this.active === p.id) {
+                Image($r('app.media.check')).width(20).height(20).fillColor(D.brand)
               }
             }
-            detail(p.note)
-          }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-          if (this.active === p.id) {
-            Text('✓').fontColor(D.accent).fontSize(22).accessibilityText($r('app.string.selected'))
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+            .constraintSize({ minHeight: 56 })
+            .backgroundColor(this.active === p.id ? D.brandTint : Color.Transparent)
+            .accessibilityGroup(true)
+            .onClick(() => this.select(p.id))
           }
-        }.width('100%').padding(D.inset).constraintSize({ minHeight: D.touch })
-          .accessibilityGroup(true).onClick(() => this.select(p.id))
-      }, (p: Protocol) => p.id)
-    }.width('100%').backgroundColor(D.card).borderRadius(D.groupRadius)
+        }, (p: Protocol) => p.id)
+      }
+      .width('100%')
+      .backgroundColor(D.card)
+      .borderRadius(D.groupRadius)
+      .clip(true)
+      .border({ width: 0.5, color: D.divider })
+    }.width('100%')
   }
 
   build() {

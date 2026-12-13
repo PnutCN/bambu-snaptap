@@ -39,6 +39,13 @@ class AmsWriteEngineAdapter implements ProtocolAdapter {
     r.factoryKeys = factory[0]
     r.amsAccessMode = modes[0]
     r.amsLocked = modes.includes(undefined) || modes.includes(Mode.CUID_FULL_LOCK_07878F)
+    r.sectorModes = modes.map((m: Mode | undefined): string => {
+      if (m === Mode.BAMBU_ORIGINAL_878787) return '878787'
+      if (m === Mode.CUID_REUSABLE_8F0787) return '8F0787'
+      if (m === Mode.FACTORY_BLANK_FF0780) return 'FF0780'
+      if (m === Mode.CUID_FULL_LOCK_07878F) return '07878F'
+      return 'LOCKED'
+    })
     const d = BambuTagParser.decode(raw)
     r.rawData48 = raw
     r.brandName = 'Bambu Lab'

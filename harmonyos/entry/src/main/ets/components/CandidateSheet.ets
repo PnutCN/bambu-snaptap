@@ -1,29 +1,135 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { FilamentVariant, MatchCandidate } from './UiModels'
+import { FilamentVariant, MatchCandidate, PrinterEcosystem as Eco, UiServices, VariantCapacity } from './UiModels'
 import { OcrStatus } from '../vision/CoreVisionOcrService'
-import { detail, SheetPanel, SwatchRow } from './Shared'
+import { materials } from './Ecosystems'
+import { CatalogVariantCard, detail, Filters, SheetPanel, statusPill, StatusTone } from './Shared'
+import { SnapFrozenPayload } from './SnapTab'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
 
 @Component
 export struct CandidateSheet {
-  items: MatchCandidate[] = []
-  status: OcrStatus = OcrStatus.Empty
+  @Prop payload: SnapFrozenPayload = {
+    candidates: [], status: OcrStatus.Empty, primaryHex: '', secondaryHex: '', ocrText: '', ocrOnly: false, pills: []
+  }
+  @Prop ecosystem: Eco = Eco.AMS_COMPATIBLE
+  @Prop catalogCount: number = 0
+  capacities: Map<string, VariantCapacity> = new Map<string, VariantCapacity>()
+  variantsById: Map<string, FilamentVariant> = new Map<string, FilamentVariant>()
   pick: (variant: FilamentVariant) => void = () => {}
   close: () => void = () => {}
   manual: () => void = () => {}
 
+  @State private materialOverride: string = ''
+  @State private displayed: MatchCandidate[] = []
+
+  aboutToAppear(): void {
+    this.displayed = this.payload.candidates
+  }
+
+  private selectMaterial(mat: string): void {
+    this.materialOverride = mat
+    if (!mat) {
+      this.displayed = this.payload.candidates
+      return
+    }
+    if (UiServices.matchQuery) {
+      this.displayed = UiServices.matchQuery({
+        primaryLab: this.payload.primaryLab ?? null,
+        secondaryLab: this.payload.secondaryLab ?? null,
+        ocrText: this.payload.ocrText,
+        ignoreColor: this.payload.ocrOnly,
+        materialOverride: mat,
+        topK: 6
+      }).candidates
+    } else {
+      this.displayed = this.payload.candidates.filter((c: MatchCandidate) => c.variant.category === mat)
+    }
+  }
+
+  private subtitleRes(): Resource {
+    if (this.payload.status === OcrStatus.Unsupported) return $r('app.string.ocr_unsupported')
+    if (this.payload.ocrOnly) return $r('app.string.candidate_subtitle_ocr_only')
+    if (this.payload.status === OcrStatus.Text || this.payload.pills.length > 0) return $r('app.string.ocr_match')
+    return $r('app.string.ocr_empty')
+  }
+
   build() {
-    SheetPanel({ title: $r('app.string.candidates'), close: this.close }) {
-      detail(this.status === OcrStatus.Unsupported ? $r('app.string.ocr_unsupported') :
-        (this.status === OcrStatus.Empty ? $r('app.string.ocr_empty') : $r('app.string.ocr_match')))
-      if (this.items.length === 0) {
-        detail($r('app.string.catalog_missing'))
+    SheetPanel({
+      title: $r('app.string.candidates'),
+      subtitle: this.subtitleRes(),
+      samplePrimaryHex: this.payload.primaryHex,
+      sampleSecondaryHex: this.payload.secondaryHex,
+      close: this.close
+    }) {
+      if (this.payload.pills.length > 0) {
+        Scroll() {
+          Row({ space: 6 }) {
+            ForEach(this.payload.pills, (pill: string) => {
+              statusPill(pill, StatusTone.Info)
+            }, (pill: string) => pill)
+          }
+        }
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .width('100%')
       }
-      ForEach(this.items, (item: MatchCandidate) => {
-        SwatchRow({ variant: item.variant, metric: item.deltaE === null ? '' : 'ΔE ' + item.deltaE.toFixed(1), pick: () => this.pick(item.variant) })
-      }, (item: MatchCandidate) => item.variant.id)
-      Button($r('app.string.manual_search')).height(D.touch).width('100%')
-        .fontColor(D.accent).backgroundColor(D.tint).onClick(this.manual)
+
+      Filters({
+        options: materials,
+        selected: this.materialOverride,
+        choose: (m: string) => this.selectMaterial(m)
+      })
+
+      Divider().color(D.divider).strokeWidth(0.5)
+
+      if (this.displayed.length === 0) {
+        Column({ space: 10 }) {
+          detail($r('app.string.no_results'))
+          if (this.materialOverride) {
+            Button($r('app.string.clear_filters'))
+              .height(40)
+              .fontSize(13)
+              .fontWeight(600)
+              .fontColor(D.brandText)
+              .backgroundColor(D.brandTint)
+              .borderRadius(D.pill)
+              .onClick(() => this.selectMaterial(''))
+          }
+        }
+        .width('100%')
+        .padding(20)
+        .backgroundColor(D.card)
+        .borderRadius(D.cardRadius)
+        .alignItems(HorizontalAlign.Center)
+      } else {
+        Column({ space: 10 }) {
+          ForEach(this.displayed, (item: MatchCandidate, index: number) => {
+            CatalogVariantCard({
+              variant: item.variant,
+              ecosystem: this.ecosystem,
+              capacity: this.capacities.get(item.variant.id),
+              closestWritable: item.variant.closestWritableVariantId
+                ? this.variantsById.get(item.variant.closestWritableVariantId) : undefined,
+              highlightTop: index === 0,
+              matchBadge: item.scorePercent + '% · ' + item.reasonBadge +
+                (item.deltaE !== null ? ' · ΔE ' + item.deltaE!.toFixed(1) : ''),
+              matchStrong: item.scorePercent >= 80,
+              pick: this.pick
+            })
+          }, (item: MatchCandidate) => item.variant.id + '-' + this.materialOverride)
+        }.width('100%')
+      }
+
+      Button($r('app.string.candidate_search_all', this.catalogCount))
+        .height(D.touch)
+        .width('100%')
+        .fontSize(14)
+        .fontWeight(600)
+        .fontColor(D.ink)
+        .backgroundColor(D.card)
+        .borderRadius(D.pill)
+        .border({ width: 0.5, color: D.divider })
+        .onClick(this.manual)
     }
   }
 }

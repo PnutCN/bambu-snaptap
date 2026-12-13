@@ -117,7 +117,21 @@ export class UidAllocator {
   }
 
   async computeCapacity(variant: FilamentVariant, preferredWeightG: number = 1000): Promise<VariantCapacity> {
-    const pool = new Pool(variant, await this.ledger.listSpools(), preferredWeightG)
+    const rows = await this.ledger.listSpools()
+    return this.capacityFromRows(variant, rows, preferredWeightG)
+  }
+
+  async computeAllCapacities(variants: FilamentVariant[]): Promise<Map<string, VariantCapacity>> {
+    const rows = await this.ledger.listSpools()
+    const result = new Map<string, VariantCapacity>()
+    for (const v of variants) {
+      result.set(v.id, this.capacityFromRows(v, rows, v.defaultWeightG))
+    }
+    return result
+  }
+
+  private capacityFromRows(variant: FilamentVariant, rows: SpoolWithAllocations[], preferredWeightG: number): VariantCapacity {
+    const pool = new Pool(variant, rows, preferredWeightG)
     const pairs = Array.from(pool.groups.values()).filter((group: DumpEntry[]) => group.length >= 2).length
     const singles = pool.groups.size - pairs
     return {

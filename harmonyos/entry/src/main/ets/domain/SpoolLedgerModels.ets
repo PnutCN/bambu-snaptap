@@ -46,6 +46,7 @@ export interface SpoolLedgerRepository {
   cancelUnwrittenSpool(spoolId: string): Promise<boolean>
   markSpoolEmptyAndReclaim(spoolId: string, nowMs?: number): Promise<boolean>
   reclaimWipedCuidUid(uidHex: string, nowMs?: number): Promise<boolean>
+  updateNote(spoolId: string, note: string | null): Promise<boolean>
 }
 
 // Catalog tray IDs are nonzero. A physical (non-AMS) tag has no catalog tray.
@@ -227,6 +228,16 @@ abstract class LedgerBase implements SpoolLedgerRepository {
 
   reclaimWipedCuidUid(uidHex: string, nowMs: number = Date.now()): Promise<boolean> {
     return this.reclaim(null, uidHex.trim().toUpperCase(), nowMs)
+  }
+
+  updateNote(spoolId: string, note: string | null): Promise<boolean> {
+    const clean = note !== null && note.trim().length > 0 ? note.trim() : null
+    return this.edit((rows: SpoolWithAllocations[]) => {
+      const row = rows.find((r: SpoolWithAllocations) => r.spool.spoolId === spoolId)
+      if (!row) return null
+      row.spool.note = clean
+      return row
+    })
   }
 }
 

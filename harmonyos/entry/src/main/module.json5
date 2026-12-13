@@ -15,6 +15,7 @@
         "icon": "$media:app_icon",
         "startWindowIcon": "$media:app_icon",
         "startWindowBackground": "$color:canvas",
+        "orientation": "auto_rotation_unspecified",
         "exported": true,
         "skills": [
           { "entities": ["entity.system.home"], "actions": ["ohos.want.action.home"] }

@@ -1,67 +1,425 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { LengthMetrics } from '@kit.ArkUI'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { SpoolRecord } from './UiModels'
-import { materials, Protocol, protocol, protocols } from './Ecosystems'
-import { badge, detail, dots, Filters } from './Shared'
+import { BreakpointKeys, cardListLanes, pageHorizontalMargin, useInlineToolbar } from '../theme/BreakpointSystem'
+import { FilamentVariant, PrinterEcosystem as Eco, SpoolRecord } from './UiModels'
+import { protocol } from './Ecosystems'
+import { bilingualTitle, CircularIconBtn, detail, Filters, formatSpoolTime, SegmentedToggle, statusPill, StatusTone } from './Shared'
+import { FilamentSwatch } from './SwatchView'
 
 @Component
 export struct LedgerTab {
-  empty: (record: SpoolRecord) => void = () => {}
   @Link records: SpoolRecord[]
-  @State private ecosystem: string = ''
-  @State private material: string = ''
-  private badges: string[] = [''].concat(protocols.map((p: Protocol) => p.badge))
+  catalog: FilamentVariant[] = []
+  empty: (record: SpoolRecord) => void = () => {}
+  editNote: (record: SpoolRecord, note: string) => void = () => {}
+  writeAgain: (variant: FilamentVariant, record: SpoolRecord) => void = () => {}
+
+  @StorageProp(BreakpointKeys.WIDTH_BP) bp: string = 'sm'
+  @StorageProp(BreakpointKeys.WIN_WIDTH_VP) winWidthVp: number = 390
+
+  @State private statusTab: number = 0
+  @State private searchQuery: string = ''
+  @State private ecosystemFilter: string = ''
+  @State private editingRecord?: SpoolRecord = undefined
+  @State private noteDraft: string = ''
+
+  private variantFor(record: SpoolRecord): FilamentVariant | undefined {
+    return this.catalog.find((v: FilamentVariant) => v.id === record.variantId)
+  }
+
+  private activeSpoolCount(): number {
+    let n = 0
+    for (const r of this.records) {
+      if (r.status === 'ACTIVE') n++
+    }
+    return n
+  }
+
+  private activeTagCount(): number {
+    let n = 0
+    for (const r of this.records) {
+      if (r.status === 'ACTIVE') n += r.tagCount
+    }
+    return n
+  }
+
+  private emptySpoolCount(): number {
+    let n = 0
+    for (const r of this.records) {
+      if (r.status !== 'ACTIVE') n++
+    }
+    return n
+  }
+
+  private distinctBadges(): string[] {
+    const badges: string[] = []
+    for (const r of this.records) {
+      const b = protocol(r.protocolId).badge
+      if (!badges.includes(b)) badges.push(b)
+    }
+    return badges.length > 1 ? [''].concat(badges) : []
+  }
 
   private filtered(): SpoolRecord[] {
-    return this.records.filter((r: SpoolRecord) =>
-      (!this.ecosystem || protocol(r.protocolId).badge === this.ecosystem) &&
-      (!this.material || r.category === this.material))
+    const wantActive = this.statusTab === 0
+    const q = this.searchQuery.trim().toLowerCase()
+    return this.records.filter((r: SpoolRecord) => {
+      if ((r.status === 'ACTIVE') !== wantActive) return false
+      if (this.ecosystemFilter && protocol(r.protocolId).badge !== this.ecosystemFilter) return false
+      if (!q) return true
+      const v = this.variantFor(r)
+      const haystack = [
+        r.material, r.variantId, r.note ?? '', protocol(r.protocolId).badge,
+        v?.nameZh ?? '', v?.nameEn ?? '', v?.filamentCode ?? '',
+        (r.writtenUids ?? []).join(' ')
+      ].join(' ').toLowerCase()
+      return haystack.includes(q)
+    })
+  }
+
+  @Builder
+  metricCol(value: string, label: Resource, highlight: boolean) {
+    Column({ space: 2 }) {
+      Text(value)
+        .fontSize(22)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(highlight ? D.brandText : D.ink)
+        .fontFeature(D.tabularFeature)
+        .maxLines(1)
+      Text(label)
+        .fontSize(12)
+        .fontColor(D.muted)
+        .maxLines(1)
+    }.layoutWeight(1).alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
+  kpiSummaryCard() {
+    Row() {
+      this.metricCol(this.activeSpoolCount().toString(), $r('app.string.ledger_metric_active'), true)
+      Divider().vertical(true).height(28).color(D.divider).strokeWidth(0.5)
+      this.metricCol(this.activeTagCount().toString(), $r('app.string.ledger_metric_tags'), false)
+      Divider().vertical(true).height(28).color(D.divider).strokeWidth(0.5)
+      this.metricCol(this.emptySpoolCount().toString(), $r('app.string.ledger_metric_reclaimed'), false)
+    }
+    .width('100%')
+    .padding({ top: 14, bottom: 14, left: 8, right: 8 })
+    .backgroundColor(D.card)
+    .borderRadius(D.cardRadius)
+    .border({ width: 0.5, color: D.divider })
+  }
+
+  @Builder
+  noteEditorCard() {
+    if (this.editingRecord) {
+      Column({ space: 10 }) {
+        Row() {
+          Text($r('app.string.ledger_note_title'))
+            .fontSize(15)
+            .fontWeight(600)
+            .fontColor(D.ink)
+            .layoutWeight(1)
+          CircularIconBtn({
+            icon: $r('app.media.close'),
+            iconColor: D.muted,
+            bgColor: D.cardElevated,
+            btnSize: 32,
+            iconSize: 16,
+            action: () => {
+              this.editingRecord = undefined
+            }
+          })
+        }.width('100%')
+
+        TextInput({ text: this.noteDraft, placeholder: $r('app.string.ledger_note_placeholder') })
+          .height(44)
+          .backgroundColor(D.cardElevated)
+          .borderRadius(12)
+          .onChange((val: string) => {
+            this.noteDraft = val
+          })
+
+        Row({ space: 10 }) {
+          Button($r('app.string.cancel'))
+            .layoutWeight(1)
+            .height(40)
+            .fontSize(14)
+            .fontColor(D.muted)
+            .backgroundColor(D.cardElevated)
+            .borderRadius(D.pill)
+            .onClick(() => {
+              this.editingRecord = undefined
+            })
+          Button($r('app.string.save'))
+            .layoutWeight(1)
+            .height(40)
+            .fontSize(14)
+            .fontWeight(600)
+            .fontColor(D.brandOn)
+            .backgroundColor(D.brand)
+            .borderRadius(D.pill)
+            .onClick(() => {
+              if (this.editingRecord) {
+                this.editNote(this.editingRecord, this.noteDraft)
+              }
+              this.editingRecord = undefined
+            })
+        }.width('100%')
+      }
+      .width('100%')
+      .padding(14)
+      .backgroundColor(D.card)
+      .borderRadius(D.cardRadius)
+      .border({ width: 1, color: D.brand })
+    }
+  }
+
+  @Builder
+  spoolCard(record: SpoolRecord) {
+    Column({ space: 10 }) {
+      Row({ space: 12 }) {
+        FilamentSwatch({
+          colorsHex: this.variantFor(record)?.colorHexes ?? [record.colorHex],
+          colorType: this.variantFor(record)?.colorType ?? 'solid',
+          finish: this.variantFor(record)?.finish ?? 'basic',
+          alphaValue: this.variantFor(record)?.alpha ?? 255,
+          boxSize: 44,
+          cornerRadius: 8
+        })
+
+        Column({ space: 3 }) {
+          Text(this.variantFor(record) ? bilingualTitle(this.variantFor(record)!) : record.material)
+            .fontSize(D.cardTitle)
+            .fontWeight(600)
+            .fontColor(D.ink)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+
+          Row({ space: 6 }) {
+            Text(formatSpoolTime(record.createdAt) + (record.accessMode ? ' · ' + record.accessMode : ''))
+              .fontSize(12)
+              .fontColor(D.muted)
+              .fontFeature(D.tabularFeature)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            statusPill(protocol(record.protocolId).badge, StatusTone.Info)
+          }.width('100%').alignItems(VerticalAlign.Center)
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+
+        CircularIconBtn({
+          icon: $r('app.media.edit'),
+          iconColor: D.muted,
+          bgColor: D.cardElevated,
+          label: $r('app.string.ledger_note_title'),
+          btnSize: 36,
+          iconSize: 16,
+          action: () => {
+            this.editingRecord = record
+            this.noteDraft = record.note ?? ''
+          }
+        })
+      }.width('100%').alignItems(VerticalAlign.Center)
+
+      if (record.note) {
+        Text($r('app.string.ledger_card_note', record.note))
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(D.brandText)
+          .width('100%')
+      }
+
+      if (record.pendingUids) {
+        Row({ space: 6 }) {
+          Image($r('app.media.warning')).width(15).height(15).fillColor(D.danger)
+          Text($r('app.string.pending_tag', record.pendingUids))
+            .fontSize(12)
+            .fontColor(D.dangerText)
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+        .backgroundColor(D.dangerTint)
+        .borderRadius(8)
+      }
+
+      // UID pills & material / weight metadata
+      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
+        statusPill(record.material, StatusTone.Neutral)
+        if (record.writtenUids && record.writtenUids.length > 0) {
+          ForEach(record.writtenUids, (uid: string, idx: number) => {
+            statusPill($r('app.string.ledger_uid_pill', idx + 1, uid), StatusTone.Info, true)
+          }, (uid: string, idx: number) => idx + '-' + uid)
+        } else if (record.tagCount > 0) {
+          statusPill($r('app.string.tag_count', record.tagCount), StatusTone.Info)
+        } else {
+          statusPill($r('app.string.ledger_manual_pill'), StatusTone.Neutral)
+        }
+        statusPill(
+          record.protocolId === Eco.OPEN_PRINT_TAG && record.remainingWeightG !== undefined
+            ? $r('app.string.remaining', record.remainingWeightG)
+            : $r('app.string.weight', record.spoolWeightG),
+          StatusTone.Neutral
+        )
+      }.width('100%')
+
+      if (record.protocolId === Eco.OPEN_PRINT_TAG && record.remainingWeightG !== undefined && record.spoolWeightG > 0) {
+        Progress({ value: record.remainingWeightG, total: record.spoolWeightG, type: ProgressType.Linear })
+          .width('100%')
+          .color(D.brand)
+      }
+
+      // Side-by-side actions: Mark Empty + Write Again
+      if (record.status === 'ACTIVE' || this.variantFor(record)) {
+        Row({ space: 10 }) {
+          if (record.status === 'ACTIVE' && !record.pendingUids) {
+            Button($r('app.string.mark_empty_short'))
+              .layoutWeight(1)
+              .height(40)
+              .fontSize(13)
+              .fontWeight(600)
+              .fontColor(D.ink)
+              .backgroundColor(D.cardElevated)
+              .borderRadius(D.pill)
+              .border({ width: 0.5, color: D.divider })
+              .onClick(() => {
+                AlertDialog.show({
+                  title: $r('app.string.mark_empty'),
+                  message: $r('app.string.confirm_empty'),
+                  primaryButton: { value: $r('app.string.cancel'), action: () => {} },
+                  secondaryButton: { value: $r('app.string.confirm'), fontColor: D.brandText, action: () => this.empty(record) }
+                })
+              })
+          }
+          if (this.variantFor(record)) {
+            Button($r('app.string.write_again'))
+              .layoutWeight(1)
+              .height(40)
+              .fontSize(13)
+              .fontWeight(600)
+              .fontColor(D.brandText)
+              .backgroundColor(D.brandTint)
+              .borderRadius(D.pill)
+              .onClick(() => {
+                const v = this.variantFor(record)
+                if (v) this.writeAgain(v, record)
+              })
+          }
+        }.width('100%')
+      }
+    }
+    .width('100%')
+    .padding(14)
+    .backgroundColor(D.card)
+    .borderRadius(D.cardRadius)
+    .border({ width: 0.5, color: D.divider })
   }
 
   build() {
-    Column({ space: D.gap }) {
-      Filters({ options: this.badges, selected: this.ecosystem, choose: (key: string) => this.ecosystem = key })
-      Filters({ options: materials, selected: this.material, choose: (key: string) => this.material = key })
-      if (!this.filtered().length) {
-        detail(this.records.length ? $r('app.string.no_results') : $r('app.string.empty_ledger'))
-      }
-      List({ space: D.gap }) {
-        ForEach(this.filtered(), (record: SpoolRecord) => {
-          ListItem() {
-            Column({ space: 8 }) {
-              Row({ space: 8 }) {
-                dots([record.colorHex])
-                Text(record.material).layoutWeight(1).fontColor(D.ink).fontWeight(FontWeight.Medium)
-                badge(protocol(record.protocolId).badge)
-              }.width('100%')
-              detail(record.variantId)
-              badge(record.status === 'ACTIVE' ? $r('app.string.active_spool') : $r('app.string.empty_spool'))
-              if (record.pendingUids) {
-                Text($r('app.string.pending_tag', record.pendingUids)).fontColor(D.danger).fontSize(D.caption)
-              } else if (record.status === 'ACTIVE') {
-                Button($r('app.string.mark_empty')).height(D.touch).backgroundColor(D.tint).fontColor(D.accent)
-                  .onClick(() => {
-                    AlertDialog.show({
-                      title: $r('app.string.mark_empty'), message: $r('app.string.confirm_empty'),
-                      primaryButton: { value: $r('app.string.cancel'), action: () => {} },
-                      secondaryButton: { value: $r('app.string.confirm'), action: () => this.empty(record) }
-                    })
-                  })
+    Column({ space: 10 }) {
+      this.kpiSummaryCard()
+
+      if (useInlineToolbar(this.bp)) {
+        Row({ space: 12 }) {
+          Column() {
+            SegmentedToggle({
+              leftLabel: $r('app.string.ledger_filter_active', this.activeSpoolCount()),
+              rightLabel: $r('app.string.ledger_filter_empty', this.emptySpoolCount()),
+              selectedIndex: this.statusTab,
+              onSelect: (idx: number) => {
+                this.statusTab = idx
               }
-              Row() {
-                Text($r('app.string.tag_count', record.tagCount)).fontColor(D.muted).fontSize(D.caption)
-                Blank()
-                Text(record.remainingWeightG === undefined ? $r('app.string.weight', record.spoolWeightG) :
-                  $r('app.string.remaining', record.remainingWeightG)).fontColor(D.ink).fontSize(D.caption)
-              }.width('100%')
-              if (record.remainingWeightG !== undefined && record.spoolWeightG > 0) {
-                Progress({ value: record.remainingWeightG, total: record.spoolWeightG, type: ProgressType.Linear })
-                  .width('100%').color(D.safe)
-              }
-            }.width('100%').backgroundColor(D.card).borderRadius(D.cardRadius).padding(D.inset)
+            })
+          }.layoutWeight(45)
+          Column() {
+            Search({ value: this.searchQuery, placeholder: $r('app.string.ledger_search_placeholder') })
+              .height(44)
+              .backgroundColor(D.card)
+              .borderRadius(D.pill)
+              .border({ width: 0.5, color: D.divider })
+              .onChange((s: string) => {
+                this.searchQuery = s
+              })
+          }.layoutWeight(55)
+        }.width('100%').alignItems(VerticalAlign.Center)
+      } else {
+        SegmentedToggle({
+          leftLabel: $r('app.string.ledger_filter_active', this.activeSpoolCount()),
+          rightLabel: $r('app.string.ledger_filter_empty', this.emptySpoolCount()),
+          selectedIndex: this.statusTab,
+          onSelect: (idx: number) => {
+            this.statusTab = idx
           }
-        }, (r: SpoolRecord) => r.spoolId + '-' + r.status + '-' + r.pendingUids + '-' + r.remainingWeightG + '-' + r.tagCount)
-      }.width('100%').layoutWeight(1)
-    }.width('100%').height('100%').padding(D.inset)
+        })
+
+        Search({ value: this.searchQuery, placeholder: $r('app.string.ledger_search_placeholder') })
+          .height(44)
+          .backgroundColor(D.card)
+          .borderRadius(D.pill)
+          .border({ width: 0.5, color: D.divider })
+          .onChange((s: string) => {
+            this.searchQuery = s
+          })
+      }
+
+      if (this.distinctBadges().length > 0) {
+        Filters({
+          options: this.distinctBadges(),
+          selected: this.ecosystemFilter,
+          choose: (b: string) => {
+            this.ecosystemFilter = this.ecosystemFilter === b ? '' : b
+          }
+        })
+      }
+
+      this.noteEditorCard()
+
+      if (this.filtered().length === 0) {
+        Column({ space: 10 }) {
+          detail(this.searchQuery ? $r('app.string.no_results') :
+            (this.statusTab === 0 ? $r('app.string.empty_ledger') : $r('app.string.ledger_empty_reclaimed')))
+          if (this.searchQuery || this.ecosystemFilter) {
+            Button($r('app.string.clear_filters'))
+              .height(40)
+              .padding({ left: 20, right: 20 })
+              .fontSize(13)
+              .fontWeight(600)
+              .fontColor(D.brandText)
+              .backgroundColor(D.brandTint)
+              .borderRadius(D.pill)
+              .onClick(() => {
+                this.searchQuery = ''
+                this.ecosystemFilter = ''
+              })
+          }
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+      } else {
+        List({ space: D.gap }) {
+          ForEach(this.filtered(), (record: SpoolRecord) => {
+            ListItem() {
+              this.spoolCard(record)
+            }
+          }, (r: SpoolRecord) => r.spoolId + '-' + r.status + '-' + (r.note ?? '') + '-' + (r.pendingUids ?? '') + '-' + r.tagCount)
+        }
+        .lanes(cardListLanes(this.bp, this.winWidthVp), D.gap)
+        .width('100%')
+        .layoutWeight(1)
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
+        .padding({ bottom: 16 })
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .padding({
+      left: pageHorizontalMargin(this.bp, this.winWidthVp),
+      right: pageHorizontalMargin(this.bp, this.winWidthVp),
+      top: 6
+    })
   }
 }

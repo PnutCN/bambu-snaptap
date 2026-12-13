@@ -1,26 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { LengthMetrics } from '@kit.ArkUI'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { AppSettings, defaults, mediaLabel, FilamentVariant, PrinterEcosystem as Eco, UiServices, WriteStatus } from './UiModels'
+import { AppSettings, cloneSettings, defaults, mediaLabel, MODES, FilamentVariant, PrinterEcosystem as Eco,
+  UiServices, WriteStatus } from './UiModels'
 import { playConfirmation, SliderFeedback } from './WriteFeedback'
 import { protocol } from './Ecosystems'
-import { badge, detail, dots, localizedName, SheetPanel } from './Shared'
+import { bilingualTitle, detail, localizedName, SegmentedToggle, SheetPanel, statusPill, StatusTone } from './Shared'
 
 @Component
 export struct TapWriteSheet {
   @Require @Prop variant: FilamentVariant
-  settings: AppSettings = defaults()
+  @Prop settings: AppSettings = defaults()
+  onUpdateSettings: (next: AppSettings) => void = () => {}
+  chooseEcosystem: () => void = () => {}
   close: () => void = () => {}
   refresh: () => void = () => {}
   save: (weight: number, remaining: number) => Promise<boolean> = async () => false
-  @State private count: number = 1
+
+  @State private count: number = 2
   @State private weight: number = 1000
   @State private remaining: number = 1000
   @State private completed: number = 0
+  @State private writtenUids: string[] = []
   @State private busy: boolean = false
   @State private stopped: boolean = false
   @State private overwriteUid: string = ''
   @State private resuming: boolean = false
   @State private saving: boolean = false
+  @State private showQuickMode: boolean = false
+  @State private pulse: boolean = false
   @State private notice: Resource = $r('app.string.write_prompt')
   private firstUid?: string
   private disposed: boolean = false
@@ -28,11 +36,22 @@ export struct TapWriteSheet {
   aboutToAppear(): void {
     this.weight = this.variant.defaultWeightG
     this.remaining = this.weight
+    const eco = this.settings.selectedEcosystemId
+    this.count = (eco === Eco.AMS_COMPATIBLE || eco === Eco.CREALITY_CFS) ? 2 : 1
   }
 
   aboutToDisappear(): void {
     this.disposed = true
     UiServices.actions?.cancel()
+  }
+
+  private subtitleText(): string {
+    const parts: string[] = [this.variant.material]
+    if (this.variant.filamentCode) parts.push('#' + this.variant.filamentCode)
+    if (this.variant.nozzleTempMinC > 0 && this.variant.nozzleTempMaxC > 0) {
+      parts.push(this.variant.nozzleTempMinC + '-' + this.variant.nozzleTempMaxC + '°C')
+    }
+    return parts.join(' · ')
   }
 
   private confirmOverwrite(): void {
@@ -57,6 +76,7 @@ export struct TapWriteSheet {
       return
     }
     this.busy = true
+    this.showQuickMode = false
     this.notice = $r('app.string.hold_tag')
     try {
       const result = await port.write({
@@ -83,6 +103,7 @@ export struct TapWriteSheet {
       } else if (result.status === WriteStatus.Success && result.uidHex && result.uidHex !== this.firstUid) {
         this.resuming = false
         this.completed++
+        this.writtenUids = this.writtenUids.concat([result.uidHex])
         if (this.settings.soundEnabled) playConfirmation().catch(() => {})
         this.firstUid = result.uidHex
         this.notice = this.completed === this.count ? $r('app.string.verified') : $r('app.string.second_tag')
@@ -106,83 +127,402 @@ export struct TapWriteSheet {
     return !this.stopped && !this.busy && !this.resuming && !this.overwriteUid && !this.saving && this.completed === 0
   }
 
-  @Builder
-  weights() {
-    if (this.settings.selectedEcosystemId === Eco.QIDI_BOX || this.settings.selectedEcosystemId === Eco.OPEN_SPOOL) {
-      detail($r('app.string.ledger_weight_only'))
-    }
-    Text($r('app.string.weight', this.weight)).fontColor(D.ink)
-    Slider({ min: 50, max: 5000, step: 10, value: this.weight }).height(D.touch)
-      .attributeModifier(new SliderFeedback(this.settings.hapticsEnabled))
-      .enabled(this.editable()).onChange((value: number) => {
-        this.remaining = this.remaining === this.weight ? value : Math.min(value, this.remaining)
-        this.weight = value
-      })
-    if (this.settings.selectedEcosystemId === Eco.OPEN_PRINT_TAG) {
-      Text($r('app.string.remaining', this.remaining)).fontColor(D.ink)
-      Slider({ min: 0, max: this.weight, step: 1, value: this.remaining }).height(D.touch)
-        .attributeModifier(new SliderFeedback(this.settings.hapticsEnabled))
-        .enabled(this.editable()).onChange((value: number) => this.remaining = value)
-    }
+  private modeTone(): StatusTone {
+    if (this.settings.tagType === 'FUID') return StatusTone.Safe
+    return this.settings.cuidAccessMode === 'ORIGINAL_878787' ? StatusTone.Warning : StatusTone.Info
   }
 
   @Builder
-  sides() {
-    Row({ space: D.gap }) {
-      ForEach([1, 2], (n: number) => {
-        Button(n === 1 ? $r('app.string.one_tag') : $r('app.string.two_tags'))
-          .height(D.touch).layoutWeight(1).backgroundColor(n === this.count ? D.blue : D.tint)
-          .fontColor(n === this.count ? Color.White : D.accent).enabled(this.editable())
-          .onClick(() => this.count = n)
-      }, (n: number) => n.toString())
-    }.width('100%')
+  stepperCard(sideIndex: number) {
+    Column({ space: 6 }) {
+      Row({ space: 6 }) {
+        Text($r('app.string.write_side_label', sideIndex + 1))
+          .fontSize(12)
+          .fontWeight(600)
+          .fontColor(this.completed > sideIndex ? D.safeText : (this.completed === sideIndex ? D.brandText : D.muted))
+          .layoutWeight(1)
+        if (this.completed > sideIndex) {
+          Image($r('app.media.check')).width(14).height(14).fillColor(D.safe)
+        } else if (this.completed === sideIndex && this.busy) {
+          LoadingProgress().width(14).height(14).color(D.brand)
+        }
+      }.width('100%')
+
+      if (this.writtenUids.length > sideIndex) {
+        Text(this.writtenUids[sideIndex])
+          .fontSize(13)
+          .fontWeight(FontWeight.Bold)
+          .fontFamily('monospace')
+          .fontFeature(D.tabularFeature)
+          .fontColor(D.ink)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      } else {
+        Text(this.completed === sideIndex ? $r('app.string.write_step_ready') : $r('app.string.write_step_waiting'))
+          .fontSize(12)
+          .fontColor(this.completed === sideIndex ? D.ink : D.tertiary)
+          .maxLines(1)
+      }
+    }
+    .layoutWeight(1)
+    .padding(12)
+    .borderRadius(12)
+    .backgroundColor(this.completed > sideIndex ? D.safeTint :
+      (this.completed === sideIndex ? D.brandTint : D.cardElevated))
+    .border({
+      width: this.completed === sideIndex ? 1 : 0.5,
+      color: this.completed === sideIndex ? D.brand : D.divider
+    })
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  weightsCard() {
+    Column({ space: 8 }) {
+      if (this.settings.selectedEcosystemId === Eco.QIDI_BOX || this.settings.selectedEcosystemId === Eco.OPEN_SPOOL) {
+        detail($r('app.string.ledger_weight_only'))
+      }
+      Row() {
+        Text($r('app.string.weight', this.weight))
+          .fontSize(14)
+          .fontWeight(600)
+          .fontColor(D.ink)
+          .fontFeature(D.tabularFeature)
+        Blank()
+        Text('50–5000 g').fontSize(12).fontColor(D.muted).fontFeature(D.tabularFeature)
+      }.width('100%')
+      Slider({ min: 50, max: 5000, step: 10, value: this.weight })
+        .height(40)
+        .selectedColor(D.brand)
+        .trackColor(D.neutralTint)
+        .attributeModifier(new SliderFeedback(this.settings.hapticsEnabled))
+        .enabled(this.editable())
+        .onChange((value: number) => {
+          this.remaining = this.remaining === this.weight ? value : Math.min(value, this.remaining)
+          this.weight = value
+        })
+
+      if (this.settings.selectedEcosystemId === Eco.OPEN_PRINT_TAG) {
+        Divider().color(D.divider).strokeWidth(0.5)
+        Row() {
+          Text($r('app.string.remaining', this.remaining))
+            .fontSize(14)
+            .fontWeight(600)
+            .fontColor(D.brandText)
+            .fontFeature(D.tabularFeature)
+          Blank()
+          Text(Math.round((this.remaining / Math.max(1, this.weight)) * 100) + '%')
+            .fontSize(12)
+            .fontColor(D.muted)
+            .fontFeature(D.tabularFeature)
+        }.width('100%')
+        Slider({ min: 0, max: this.weight, step: 1, value: this.remaining })
+          .height(40)
+          .selectedColor(D.brand)
+          .trackColor(D.neutralTint)
+          .attributeModifier(new SliderFeedback(this.settings.hapticsEnabled))
+          .enabled(this.editable())
+          .onChange((value: number) => {
+            this.remaining = value
+          })
+      }
+    }
+    .width('100%')
+    .padding(14)
+    .backgroundColor(D.card)
+    .borderRadius(D.cardRadius)
+    .border({ width: 0.5, color: D.divider })
   }
 
   build() {
-    SheetPanel({ title: $r('app.string.manage_spool'), close: this.close }) {
-      Column({ space: D.gap }) {
-        badge(protocol(this.settings.selectedEcosystemId).name)
-        dots(this.variant.colorHexes)
-        Text(this.variant.material + ' · ' + localizedName(this.variant)).fontColor(D.ink).fontSize(D.body)
-        detail(protocol(this.settings.selectedEcosystemId).note)
-        if (this.settings.selectedEcosystemId === Eco.AMS_COMPATIBLE) {
-          badge(mediaLabel(this.settings))
-          if (this.variant.isWritable) {
-            this.sides()
-            detail($r('app.string.ams_warning'))
-          } else {
-            detail($r('app.string.catalog_only'))
+    SheetPanel({
+      title: bilingualTitle(this.variant),
+      subtitle: this.subtitleText(),
+      swatchHexes: this.variant.colorHexes,
+      swatchColorType: this.variant.colorType,
+      swatchFinish: this.variant.finish,
+      swatchAlpha: this.variant.alpha,
+      closeEnabled: !this.busy,
+      close: this.close
+    }) {
+      // 1. Ecosystem & AMS medium quick chips
+      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
+        Row({ space: 4 }) {
+          statusPill(protocol(this.settings.selectedEcosystemId).name, StatusTone.Info)
+          if (this.editable()) {
+            Text($r('app.string.quick_switch'))
+              .fontSize(12)
+              .fontWeight(600)
+              .fontColor(D.brandText)
           }
-        } else if (this.settings.selectedEcosystemId !== Eco.SNAPMAKER_U1) {
-          if (this.settings.selectedEcosystemId === Eco.CREALITY_CFS) {
-            this.sides()
-          }
-          this.weights()
         }
-      }.width('100%').alignItems(HorizontalAlign.Start).padding(D.inset).borderRadius(D.cardRadius).backgroundColor(D.card)
-      Button($r('app.string.add_ledger')).width('100%').height(D.touch).backgroundColor(D.blue)
-        .enabled(this.editable()).onClick(async () => {
-          this.saving = true
-          if (await this.save(this.weight, this.remaining)) {
-            this.close()
+        .onClick(() => {
+          if (this.editable()) {
+            this.chooseEcosystem()
           }
-          this.saving = false
         })
+
+        if (this.settings.selectedEcosystemId === Eco.AMS_COMPATIBLE) {
+          Row({ space: 4 }) {
+            statusPill(mediaLabel(this.settings), this.modeTone(), true)
+            if (this.editable()) {
+              Text(this.showQuickMode ? $r('app.string.close') : $r('app.string.quick_switch'))
+                .fontSize(12)
+                .fontWeight(600)
+                .fontColor(D.brandText)
+            }
+          }
+          .onClick(() => {
+            if (this.editable()) {
+              this.showQuickMode = !this.showQuickMode
+            }
+          })
+        }
+      }.width('100%')
+
+      // Inline quick AMS medium picker
+      if (this.showQuickMode && this.editable() && this.settings.selectedEcosystemId === Eco.AMS_COMPATIBLE) {
+        Column({ space: 4 }) {
+          ForEach(MODES, (mode: string) => {
+            Row({ space: 8 }) {
+              Text(mode)
+                .fontSize(14)
+                .fontWeight(mediaLabel(this.settings) === mode ? 600 : FontWeight.Regular)
+                .fontColor(D.ink)
+                .fontFamily('monospace')
+                .layoutWeight(1)
+              if (mediaLabel(this.settings) === mode) {
+                Image($r('app.media.check')).width(18).height(18).fillColor(D.brand)
+              }
+            }
+            .width('100%')
+            .height(44)
+            .padding({ left: 12, right: 12 })
+            .borderRadius(10)
+            .backgroundColor(mediaLabel(this.settings) === mode ? D.brandTint : Color.Transparent)
+            .onClick(() => {
+              const next = cloneSettings(this.settings, {
+                tagType: mode === MODES[0] ? 'FUID' : 'CUID',
+                cuidAccessMode: mode === MODES[2] ? 'ORIGINAL_878787' : 'REUSABLE_8F0787'
+              })
+              this.onUpdateSettings(next)
+              this.showQuickMode = false
+            })
+          }, (mode: string) => mode)
+        }
+        .width('100%')
+        .padding(8)
+        .backgroundColor(D.card)
+        .borderRadius(D.cardRadius)
+        .border({ width: 0.5, color: D.divider })
+      }
+
+      // 2. Dual / Single tag segmented pill toggle (AMS & Creality CFS)
+      if ((this.settings.selectedEcosystemId === Eco.AMS_COMPATIBLE && this.variant.isWritable) ||
+        this.settings.selectedEcosystemId === Eco.CREALITY_CFS) {
+        SegmentedToggle({
+          leftLabel: $r('app.string.two_tags'),
+          rightLabel: $r('app.string.one_tag'),
+          selectedIndex: this.count === 2 ? 0 : 1,
+          enabledControl: this.editable(),
+          onSelect: (idx: number) => {
+            this.count = idx === 0 ? 2 : 1
+          }
+        })
+      }
+
+      // 3. Paired 2-column progress stepper
+      if (this.settings.selectedEcosystemId !== Eco.SNAPMAKER_U1 &&
+        (this.settings.selectedEcosystemId !== Eco.AMS_COMPATIBLE || this.variant.isWritable)) {
+        if (this.count === 2) {
+          Row({ space: 10 }) {
+            this.stepperCard(0)
+            this.stepperCard(1)
+          }.width('100%')
+        } else {
+          Row() {
+            this.stepperCard(0)
+          }.width('100%')
+        }
+      }
+
+      // 4. Protocol-specific cards (weights or catalog-only / read-only notice)
+      if (this.settings.selectedEcosystemId === Eco.SNAPMAKER_U1) {
+        Column({ space: 8 }) {
+          statusPill($r('app.string.signature'), StatusTone.Warning)
+          detail(protocol(Eco.SNAPMAKER_U1).note)
+        }
+        .width('100%')
+        .padding(14)
+        .backgroundColor(D.warningTint)
+        .borderRadius(D.cardRadius)
+        .border({ width: 0.5, color: D.warning })
+        .alignItems(HorizontalAlign.Start)
+      } else if (this.settings.selectedEcosystemId === Eco.AMS_COMPATIBLE && !this.variant.isWritable) {
+        Column({ space: 6 }) {
+          statusPill($r('app.string.capacity_catalog_only'), StatusTone.Neutral)
+          detail($r('app.string.catalog_only'))
+        }
+        .width('100%')
+        .padding(14)
+        .backgroundColor(D.card)
+        .borderRadius(D.cardRadius)
+        .border({ width: 0.5, color: D.divider })
+        .alignItems(HorizontalAlign.Start)
+      } else if (this.settings.selectedEcosystemId !== Eco.AMS_COMPATIBLE) {
+        this.weightsCard()
+      }
+
+      // 5. Centered NFC Radar Card & Status Banner
       if (this.settings.selectedEcosystemId !== Eco.SNAPMAKER_U1 &&
         (this.settings.selectedEcosystemId !== Eco.AMS_COMPATIBLE || this.variant.isWritable)) {
         if (this.stopped) {
-          Text(this.notice).fontColor(D.danger).fontWeight(FontWeight.Bold)
+          Column({ space: 8 }) {
+            Row({ space: 8 }) {
+              Image($r('app.media.warning')).width(20).height(20).fillColor(D.danger)
+              Text($r('app.string.write_safety_stop'))
+                .fontSize(15)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(D.dangerText)
+            }
+            Text(this.notice).fontSize(13).fontColor(D.ink).lineHeight(19)
+          }
+          .width('100%')
+          .padding(14)
+          .backgroundColor(D.dangerTint)
+          .borderRadius(D.cardRadius)
+          .border({ width: 1, color: D.danger })
+          .alignItems(HorizontalAlign.Start)
         } else if (this.overwriteUid) {
-          Text(this.notice).fontColor(D.danger)
-          Button($r('app.string.overwrite')).height(D.touch).width('100%').backgroundColor(D.danger)
-            .enabled(!this.busy).onClick(() => this.confirmOverwrite())
+          Column({ space: 10 }) {
+            Row({ space: 8 }) {
+              Image($r('app.media.warning')).width(20).height(20).fillColor(D.danger)
+              Text($r('app.string.overwrite_guard_title'))
+                .fontSize(15)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(D.dangerText)
+            }
+            Text(this.notice).fontSize(13).fontColor(D.ink).lineHeight(19)
+            Button($r('app.string.overwrite'))
+              .height(D.touch)
+              .width('100%')
+              .fontSize(15)
+              .fontWeight(600)
+              .fontColor('#FFFFFF')
+              .backgroundColor(D.danger)
+              .borderRadius(D.pill)
+              .enabled(!this.busy)
+              .onClick(() => this.confirmOverwrite())
+          }
+          .width('100%')
+          .padding(14)
+          .backgroundColor(D.dangerTint)
+          .borderRadius(D.cardRadius)
+          .border({ width: 1, color: D.danger })
+          .alignItems(HorizontalAlign.Start)
         } else {
-          Button(this.settings.selectedEcosystemId === Eco.AMS_COMPATIBLE || this.count > 1 ?
-            $r('app.string.migrate', Math.min(this.completed + 1, this.count), this.count) : $r('app.string.sync_tag'))
-            .width('100%').height(D.touch).backgroundColor(D.tint).fontColor(D.accent)
-            .enabled(!this.saving && !this.busy && this.completed < this.count).onClick(() => this.migrate())
-          detail(this.notice)
+          Column({ space: 12 }) {
+            Stack() {
+              Circle()
+                .width(88)
+                .height(88)
+                .fill(this.completed === this.count ? D.safeTint : D.brandTint)
+                .scale({ x: this.busy && this.pulse ? 1.05 : 0.82, y: this.busy && this.pulse ? 1.05 : 0.82 })
+                .opacity(this.busy && this.pulse ? 0.45 : 1)
+                .animation({ duration: 1100, iterations: -1, playMode: PlayMode.Alternate, curve: Curve.EaseInOut })
+                .onAppear(() => {
+                  this.pulse = true
+                })
+              if (this.completed === this.count) {
+                Image($r('app.media.check')).width(34).height(34).fillColor(D.safe)
+              } else if (this.busy) {
+                LoadingProgress().width(34).height(34).color(D.brand)
+              } else {
+                Image($r('app.media.inspect')).width(34).height(34).fillColor(D.brandText)
+              }
+            }.width(92).height(92)
+
+            Text(this.completed === this.count ? $r('app.string.verified') :
+              (this.busy ? $r('app.string.hold_tag') : $r('app.string.write_ready_headline', localizedName(this.variant))))
+              .fontSize(15)
+              .fontWeight(600)
+              .fontColor(D.ink)
+              .textAlign(TextAlign.Center)
+
+            Text(this.notice)
+              .fontSize(13)
+              .fontColor(D.muted)
+              .textAlign(TextAlign.Center)
+              .lineHeight(19)
+
+            if (this.settings.selectedEcosystemId === Eco.AMS_COMPATIBLE) {
+              Text($r('app.string.ams_warning'))
+                .fontSize(12)
+                .fontColor(D.tertiary)
+                .textAlign(TextAlign.Center)
+                .lineHeight(18)
+            }
+
+            if (this.completed < this.count) {
+              Button(this.busy ? $r('app.string.cancel') :
+                (this.settings.selectedEcosystemId === Eco.AMS_COMPATIBLE || this.count > 1 ?
+                  $r('app.string.migrate', Math.min(this.completed + 1, this.count), this.count) : $r('app.string.sync_tag')))
+                .width('100%')
+                .height(D.touch)
+                .fontSize(15)
+                .fontWeight(600)
+                .fontColor(this.busy ? D.ink : D.brandOn)
+                .backgroundColor(this.busy ? D.cardElevated : D.brand)
+                .borderRadius(D.pill)
+                .enabled(!this.saving)
+                .onClick(() => {
+                  if (this.busy) {
+                    UiServices.actions?.cancel()
+                  } else {
+                    this.migrate()
+                  }
+                })
+            } else {
+              Button($r('app.string.done_close'))
+                .width('100%')
+                .height(D.touch)
+                .fontSize(15)
+                .fontWeight(600)
+                .fontColor(D.brandOn)
+                .backgroundColor(D.brand)
+                .borderRadius(D.pill)
+                .onClick(this.close)
+            }
+          }
+          .width('100%')
+          .padding(18)
+          .backgroundColor(D.card)
+          .borderRadius(D.cardRadius)
+          .border({ width: 0.5, color: D.divider })
+          .alignItems(HorizontalAlign.Center)
         }
+      }
+
+      // 6. Secondary CTA: Add to Local Ledger only (always clearly available!)
+      if (this.completed === 0) {
+        Button($r('app.string.add_ledger'))
+          .width('100%')
+          .height(D.touch)
+          .fontSize(14)
+          .fontWeight(600)
+          .fontColor(this.settings.selectedEcosystemId === Eco.SNAPMAKER_U1 ||
+            (this.settings.selectedEcosystemId === Eco.AMS_COMPATIBLE && !this.variant.isWritable) ? D.brandOn : D.brandText)
+          .backgroundColor(this.settings.selectedEcosystemId === Eco.SNAPMAKER_U1 ||
+            (this.settings.selectedEcosystemId === Eco.AMS_COMPATIBLE && !this.variant.isWritable) ? D.brand : D.brandTint)
+          .borderRadius(D.pill)
+          .enabled(this.editable())
+          .onClick(async () => {
+            this.saving = true
+            if (await this.save(this.weight, this.remaining)) {
+              this.close()
+            }
+            this.saving = false
+          })
       }
     }
   }

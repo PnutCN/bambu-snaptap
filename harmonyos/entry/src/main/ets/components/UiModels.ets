@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { PrinterEcosystem } from '../nfc/PrinterEcosystem'
 import type { FilamentVariant, LabColor } from '../domain/CatalogModels'
-import type { MatchCandidate } from '../domain/FilamentMatcher'
+import type { MatchCandidate, MatchResult, SnapQuery } from '../domain/FilamentMatcher'
 import type { AppSettings as DomainSettings } from '../domain/SettingsModels'
+import type { VariantCapacity } from '../domain/UidAllocator'
 
 export { PrinterEcosystem, TagChipFamily } from '../nfc/PrinterEcosystem'
 export type { FilamentVariant, LabColor } from '../domain/CatalogModels'
-export type { MatchCandidate } from '../domain/FilamentMatcher'
+export type { MatchCandidate, MatchResult, SnapQuery } from '../domain/FilamentMatcher'
+export type { VariantCapacity } from '../domain/UidAllocator'
 
 export interface SpoolRecord {
   spoolId: string
@@ -18,6 +20,7 @@ export interface SpoolRecord {
   emptiedAt: number | null
   note: string | null
   pendingUids?: string
+  writtenUids?: string[]
   category: string
   material: string
   colorHex: string
@@ -70,6 +73,14 @@ export interface UnifiedDecodedTag {
   bedTempC?: number
   spoolWeightG?: number
   remainingWeightG?: number
+  filamentLengthM?: number
+  serialOrTrayId?: string
+  materialId?: string
+  variantId?: string
+  productionDate?: string
+  amsAccessMode?: string
+  sectorModes?: string[]
+  matchedVariantId?: string
   signatureStatus?: string
   isReadOnlyStockSignature: boolean
   canWipeCuid?: boolean
@@ -120,6 +131,8 @@ export interface SpoolActions {
   readerError(): string
   listBackups(): Promise<string[]>
   markEmpty(id: string): Promise<boolean>
+  updateNote?(id: string, note: string | null): Promise<boolean>
+  capacities?(): Promise<Map<string, VariantCapacity>>
   inspect(ecosystem: PrinterEcosystem): Promise<UnifiedDecodedTag | undefined>
   write(request: WriteRequest): Promise<MultiProtocolWriteOutcome>
   manage(action: TagAction, tag: UnifiedDecodedTag, settings: AppSettings): Promise<MultiProtocolWriteOutcome>
@@ -129,6 +142,8 @@ export interface SpoolActions {
 
 export class UiServices {
   static hardwareChanged?: () => void
+  static setStatusBarDarkContent?: (darkContent: boolean) => void
   static actions?: SpoolActions
   static match?: (sample: LabColor, text: string) => MatchCandidate[]
+  static matchQuery?: (query: SnapQuery) => MatchResult
 }

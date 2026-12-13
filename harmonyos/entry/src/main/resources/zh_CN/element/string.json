@@ -1,135 +1,804 @@
 {
   "string": [
-    { "name": "overwrite", "value": "确认覆盖并复贴" },
-    { "name": "confirm_overwrite", "value": "标签尾号 %s 的原有内容可能丢失。请先备份，确认后在 60 秒内复贴原卡。" },
-    { "name": "nonblank", "value": "标签已有数据，尚未写入。可关闭此页，在“检查”中先备份。" },
-    { "name": "leaky_cuid", "value": "危险！标签已写入，但 UID 未锁定。禁止装入 AMS。关闭此页，在“检查”中复扫原卡并擦除 CUID，停用该卡。" },
-    { "name": "self_test_failed", "value": "标签已写入，但保护自检未完成。禁止装入 AMS。请在“检查”中复扫并擦除原卡，重新写入并确认自检通过。" },
-    { "name": "written_ledger_failed", "value": "标签已更改，但台账未保存。请勿重写。请检查存储空间，重启应用后核对台账和原卡。" },
-    { "name": "reader_timeout", "value": "等待超时，请检查 NFC 后重试。" },
-    { "name": "ledger_weight_only", "value": "重量仅保存在本机台账。" },
-    { "name": "signature_status", "value": "签名校验结果 %s" },
-    { "name": "view_backups", "value": "查看与复制本机备份" },
-    { "name": "copy_backup", "value": "长按备份文本即可选择并复制。包含完整标签标识，请妥善保管。" },
-    { "name": "no_backups", "value": "暂无本机备份。" },
-    { "name": "active_spool", "value": "使用中 · ACTIVE" },
-    { "name": "empty_spool", "value": "已用完 · EMPTY" },
-    { "name": "mark_empty", "value": "标记用完并回收" },
-    { "name": "confirm_empty", "value": "请先移除并停用此料盘上的所有标签。确认后，已分配的 UID 可再次使用。" },
-    { "name": "pending_tag", "value": "待核对 %s。请勿装入 AMS，请在“检查”中复扫原卡。" },
-    { "name": "contact", "value": "发布者联系渠道（请勿公开标签数据）" },
-    { "name": "entry_ability_label", "value": "耗材拍碰" },
-    { "name": "tab_snap", "value": "拍一拍" },
-    { "name": "tab_catalog", "value": "色卡" },
-    { "name": "tab_inspector", "value": "检查" },
-    { "name": "tab_ledger", "value": "台账" },
-    { "name": "settings", "value": "设置" },
-    { "name": "back", "value": "返回" },
-    { "name": "close", "value": "关闭" },
-    { "name": "cancel", "value": "取消" },
-    { "name": "confirm", "value": "确认" },
-    { "name": "all", "value": "全部" },
-    { "name": "selected", "value": "已选择" },
-    { "name": "reason_camera", "value": "相机用于识别 3D 打印耗材标签和采集线材颜色。图像只在本机处理。" },
-    { "name": "reason_nfc_tag", "value": "NFC 用于检查 3D 打印料盘标签，按你的选择在本地备份资料或同步到可复用料盘。" },
-    { "name": "snap_title", "value": "离线配色" },
-    { "name": "snap_hint", "value": "将圆环对准线材，让标签文字入镜" },
-    { "name": "camera_denied", "value": "未授予相机权限。可在系统设置中打开权限，或手动查询色卡。" },
-    { "name": "camera_unavailable", "value": "此设备暂时无法取景。请重试或使用离线色卡。" },
-    { "name": "enable_camera", "value": "开启相机" },
-    { "name": "shutter", "value": "拍照并匹配耗材" },
-    { "name": "manual_search", "value": "手动查找色卡" },
-    { "name": "candidates", "value": "相近耗材" },
-    { "name": "ocr_empty", "value": "未识别到文字，按 CIELAB ΔE2000 色差排序。数值越小，颜色越接近。" },
-    { "name": "ocr_match", "value": "结合本机识别的标签文字和颜色排序。ΔE2000 越小，颜色越接近。" },
-    { "name": "ocr_unsupported", "value": "此设备暂不支持离线文字识别，已按 ΔE2000 色差匹配。" },
-    { "name": "catalog_missing", "value": "未能加载离线色卡，轻触重试。" },
-    { "name": "catalog_search", "value": "搜索材料、色名或编号" },
-    { "name": "no_results", "value": "没有匹配项，请调整筛选条件。" },
-    { "name": "catalog_only", "value": "仅有色卡资料，可加入台账，暂无可迁移的 AMS 资料。" },
-    { "name": "ecosystem", "value": "打印机生态" },
-    { "name": "printer_ecosystems", "value": "打印机生态" },
-    { "name": "open_standards", "value": "开放标准" },
-    { "name": "default_protocol", "value": "默认" },
-    { "name": "no_classic", "value": "此手机不支持 MIFARE Classic。仍可使用 NTAG21x 和 ISO 15693，轻触切换生态。" },
-    { "name": "no_hardware", "value": "未检测到 NFC 硬件，仍可拍照、查色卡和管理台账。" },
-    { "name": "nfc_off", "value": "请在系统设置中开启 NFC 后再检查标签。" },
-    { "name": "nfc_unavailable", "value": "标签服务不可用。可继续使用离线色卡和台账。" },
-    { "name": "inspect", "value": "检查标签" },
-    { "name": "inspect_hint", "value": "选择料盘生态，点按检查后将耗材标签贴近手机背面。" },
-    { "name": "hold_tag", "value": "请贴近一枚料盘标签并保持不动。" },
-    { "name": "inspected", "value": "已读取本机标签资料" },
-    { "name": "backup", "value": "备份至本机" },
-    { "name": "signature", "value": "原厂固件只读" },
-    { "name": "wipe", "value": "擦除可复写 CUID" },
-    { "name": "restore", "value": "恢复 CUID 访问权限" },
-    { "name": "confirm_recovery", "value": "即将更改尾号为 %s 的标签，擦除操作会删除料盘资料。请确认已备份且有权操作，随后重新贴上同一枚标签。" },
-    { "name": "saving", "value": "正在保存到本机…" },
-    { "name": "retap", "value": "请重新贴上同一枚标签。" },
-    { "name": "hotend", "value": "喷嘴 %1$d–%2$d °C" },
-    { "name": "bed", "value": "热床 %d °C" },
-    { "name": "weight", "value": "净重 %d g" },
-    { "name": "remaining", "value": "剩余 %d g" },
-    { "name": "tag_count", "value": "标签 %d 枚" },
-    { "name": "manage_spool", "value": "管理料盘" },
-    { "name": "empty_ledger", "value": "从离线色卡选择耗材，添加第一个料盘。" },
-    { "name": "add_ledger", "value": "加入本地台账" },
-    { "name": "one_tag", "value": "单标签" },
-    { "name": "two_tags", "value": "双标签" },
-    { "name": "write_prompt", "value": "仅同步到你拥有的兼容空白耗材标签。请先备份原有资料。" },
-    { "name": "ams_warning", "value": "请核对介质。FUID 可能只能写入一次，双标签应分别贴在料盘两侧。" },
-    { "name": "migrate", "value": "迁移资料（%1$d/%2$d）" },
-    { "name": "second_tag", "value": "第一枚已验证。请移开并换用第二枚空白标签。" },
-    { "name": "sync_tag", "value": "同步到料盘标签" },
-    { "name": "verified", "value": "操作已确认" },
-    { "name": "wrong_chip", "value": "标签与当前生态不匹配，请检查芯片类型。" },
-    { "name": "operation_failed", "value": "未能确认操作结果，请重新检查。" },
-    { "name": "storage_error", "value": "本地存储异常，请检查设备可用空间。" },
-    { "name": "media_access", "value": "AMS 标签介质与访问位" },
-    { "name": "haptics", "value": "重量滑块触感反馈" },
-    { "name": "sound", "value": "写入成功提示音" },
-    { "name": "privacy", "value": "隐私政策与离线保证" },
-    { "name": "offline", "value": "完全离线" },
-    { "name": "privacy_body", "value": "耗材拍碰（Spool SnapTap）不申请互联网权限，不上传云端，不使用账号、广告、统计或跟踪服务。相机图像、CoreVisionKit 文字识别、CIELAB ΔE2000 配色和 NFC 标签处理全部在本机完成。" },
-    { "name": "retention", "value": "取景图像和识别文字仅供当次配色。设置、台账、标签标识及你选择的备份保存在本机，可清除应用数据删除。可在系统设置中撤销相机权限或关闭 NFC，仍可使用离线色卡和台账。" },
-    { "name": "license", "value": "GPL-3.0 开源许可与上游声明" },
-    { "name": "license_body", "value": "耗材拍碰（Spool SnapTap）依据 GNU GPL-3.0 发布，允许按许可证使用、修改和再分发，不提供担保。长按复制源码地址。" },
-    { "name": "upstream", "value": "离线标签资料来自 queengooborg/Bambu-Lab-RFID-Library（GPL-3.0），色卡来自 bambulab/BambuStudio 的 filaments_color_codes.json（AGPL-3.0）。各项目保留相应权利。" },
-    { "name": "finish_basic", "value": "基础" },
-    { "name": "finish_support", "value": "支撑" },
-    { "name": "finish_matte", "value": "哑光" },
-    { "name": "finish_silk", "value": "丝绸" },
-    { "name": "finish_metal", "value": "金属" },
-    { "name": "finish_sparkle", "value": "闪粉" },
-    { "name": "finish_galaxy", "value": "星空" },
-    { "name": "finish_marble", "value": "大理石" },
-    { "name": "finish_wood", "value": "木纹" },
-    { "name": "finish_glow", "value": "夜光" },
-    { "name": "finish_translucent", "value": "半透明" },
-    { "name": "finish_cf", "value": "碳纤维" },
-    { "name": "finish_gf", "value": "玻纤" },
-    { "name": "finish_aero", "value": "发泡" },
-    { "name": "finish_tough", "value": "增韧" },
-    { "name": "finish_flexible", "value": "柔性" },
-    { "name": "protocol_ams", "value": "AMS 兼容" },
-    { "name": "note_ams", "value": "迁移到一枚或两枚 FUID / CUID 标签" },
-    { "name": "protocol_cfs", "value": "Creality CFS" },
-    { "name": "note_cfs", "value": "为可复用料盘写入耗材资料" },
-    { "name": "protocol_ace", "value": "Anycubic ACE" },
-    { "name": "note_ace", "value": "同步材料和颜色到 NTAG 标签" },
-    { "name": "protocol_qidi", "value": "QIDI Box" },
-    { "name": "note_qidi", "value": "将耗材资料写入兼容的 1K 标签" },
-    { "name": "protocol_elegoo", "value": "ELEGOO" },
-    { "name": "note_elegoo", "value": "同步料盘颜色和材料" },
-    { "name": "protocol_u1", "value": "Snapmaker U1" },
-    { "name": "note_u1", "value": "原厂固件校验签名，仅供读取和本地备份。" },
-    { "name": "protocol_opt", "value": "OpenPrintTag" },
-    { "name": "note_opt", "value": "同步净重和剩余重量" },
-    { "name": "protocol_ot3d", "value": "OpenTag3D" },
-    { "name": "note_ot3d", "value": "将开放格式耗材资料写入标签" },
-    { "name": "protocol_spool", "value": "OpenSpool" },
-    { "name": "note_spool", "value": "同步开放格式料盘记录" },
-    { "name": "protocol_tiger", "value": "TigerTag" },
-    { "name": "note_tiger", "value": "保存材料、颜色和重量" }
+    {
+      "name": "overwrite",
+      "value": "确认覆盖并复贴"
+    },
+    {
+      "name": "confirm_overwrite",
+      "value": "标签尾号 %s 的原有内容可能丢失。请先备份，确认后在 60 秒内复贴原卡。"
+    },
+    {
+      "name": "nonblank",
+      "value": "标签已有数据，尚未写入。可关闭此页，在“检查”中先备份。"
+    },
+    {
+      "name": "leaky_cuid",
+      "value": "危险！标签已写入，但 UID 未锁定。禁止装入 AMS。关闭此页，在“检查”中复扫原卡并擦除 CUID，停用该卡。"
+    },
+    {
+      "name": "self_test_failed",
+      "value": "标签已写入，但保护自检未完成。禁止装入 AMS。请在“检查”中复扫并擦除原卡，重新写入并确认自检通过。"
+    },
+    {
+      "name": "written_ledger_failed",
+      "value": "标签已更改，但台账未保存。请勿重写。请检查存储空间，重启应用后核对台账和原卡。"
+    },
+    {
+      "name": "reader_timeout",
+      "value": "等待超时，请检查 NFC 后重试。"
+    },
+    {
+      "name": "ledger_weight_only",
+      "value": "重量仅保存在本机台账。"
+    },
+    {
+      "name": "signature_status",
+      "value": "签名校验结果 %s"
+    },
+    {
+      "name": "view_backups",
+      "value": "查看与复制本机备份"
+    },
+    {
+      "name": "copy_backup",
+      "value": "长按备份文本即可选择并复制。包含完整标签标识，请妥善保管。"
+    },
+    {
+      "name": "no_backups",
+      "value": "暂无本机备份。"
+    },
+    {
+      "name": "active_spool",
+      "value": "使用中 · ACTIVE"
+    },
+    {
+      "name": "empty_spool",
+      "value": "已用完 · EMPTY"
+    },
+    {
+      "name": "mark_empty",
+      "value": "标记用完并回收"
+    },
+    {
+      "name": "confirm_empty",
+      "value": "请先移除并停用此料盘上的所有标签。确认后，已分配的 UID 可再次使用。"
+    },
+    {
+      "name": "pending_tag",
+      "value": "待核对 %s。请勿装入 AMS，请在“检查”中复扫原卡。"
+    },
+    {
+      "name": "contact",
+      "value": "发布者联系渠道（请勿公开标签数据）"
+    },
+    {
+      "name": "entry_ability_label",
+      "value": "耗材拍碰"
+    },
+    {
+      "name": "tab_snap",
+      "value": "拍一拍"
+    },
+    {
+      "name": "tab_catalog",
+      "value": "色卡"
+    },
+    {
+      "name": "tab_inspector",
+      "value": "检查"
+    },
+    {
+      "name": "tab_ledger",
+      "value": "台账"
+    },
+    {
+      "name": "settings",
+      "value": "设置"
+    },
+    {
+      "name": "back",
+      "value": "返回"
+    },
+    {
+      "name": "close",
+      "value": "关闭"
+    },
+    {
+      "name": "cancel",
+      "value": "取消"
+    },
+    {
+      "name": "confirm",
+      "value": "确认"
+    },
+    {
+      "name": "all",
+      "value": "全部"
+    },
+    {
+      "name": "selected",
+      "value": "已选择"
+    },
+    {
+      "name": "reason_camera",
+      "value": "相机用于识别 3D 打印耗材标签和采集线材颜色。图像只在本机处理。"
+    },
+    {
+      "name": "reason_nfc_tag",
+      "value": "NFC 用于检查 3D 打印料盘标签，按你的选择在本地备份资料或同步到可复用料盘。"
+    },
+    {
+      "name": "snap_title",
+      "value": "离线配色"
+    },
+    {
+      "name": "snap_hint",
+      "value": "将圆环对准线材，让标签文字入镜"
+    },
+    {
+      "name": "camera_denied",
+      "value": "未授予相机权限。可在系统设置中打开权限，或手动查询色卡。"
+    },
+    {
+      "name": "camera_unavailable",
+      "value": "此设备暂时无法取景。请重试或使用离线色卡。"
+    },
+    {
+      "name": "enable_camera",
+      "value": "开启相机"
+    },
+    {
+      "name": "shutter",
+      "value": "拍照并匹配耗材"
+    },
+    {
+      "name": "manual_search",
+      "value": "手动查找色卡"
+    },
+    {
+      "name": "candidates",
+      "value": "相近耗材"
+    },
+    {
+      "name": "ocr_empty",
+      "value": "未识别到文字，按 CIELAB ΔE2000 色差排序。数值越小，颜色越接近。"
+    },
+    {
+      "name": "ocr_match",
+      "value": "结合本机识别的标签文字和颜色排序。ΔE2000 越小，颜色越接近。"
+    },
+    {
+      "name": "ocr_unsupported",
+      "value": "此设备暂不支持离线文字识别，已按 ΔE2000 色差匹配。"
+    },
+    {
+      "name": "catalog_missing",
+      "value": "未能加载离线色卡，轻触重试。"
+    },
+    {
+      "name": "catalog_search",
+      "value": "搜索材料、色名或编号"
+    },
+    {
+      "name": "no_results",
+      "value": "没有匹配项，请调整筛选条件。"
+    },
+    {
+      "name": "catalog_only",
+      "value": "仅有色卡资料，可加入台账，暂无可迁移的 AMS 资料。"
+    },
+    {
+      "name": "ecosystem",
+      "value": "打印机生态"
+    },
+    {
+      "name": "printer_ecosystems",
+      "value": "打印机生态"
+    },
+    {
+      "name": "open_standards",
+      "value": "开放标准"
+    },
+    {
+      "name": "default_protocol",
+      "value": "默认"
+    },
+    {
+      "name": "no_classic",
+      "value": "此手机不支持 MIFARE Classic。仍可使用 NTAG21x 和 ISO 15693，轻触切换生态。"
+    },
+    {
+      "name": "no_hardware",
+      "value": "未检测到 NFC 硬件，仍可拍照、查色卡和管理台账。"
+    },
+    {
+      "name": "nfc_off",
+      "value": "请在系统设置中开启 NFC 后再检查标签。"
+    },
+    {
+      "name": "nfc_unavailable",
+      "value": "标签服务不可用。可继续使用离线色卡和台账。"
+    },
+    {
+      "name": "inspect",
+      "value": "检查标签"
+    },
+    {
+      "name": "inspect_hint",
+      "value": "选择料盘生态，点按检查后将耗材标签贴近手机背面。"
+    },
+    {
+      "name": "hold_tag",
+      "value": "请贴近一枚料盘标签并保持不动。"
+    },
+    {
+      "name": "inspected",
+      "value": "已读取本机标签资料"
+    },
+    {
+      "name": "backup",
+      "value": "备份至本机"
+    },
+    {
+      "name": "signature",
+      "value": "原厂固件只读"
+    },
+    {
+      "name": "wipe",
+      "value": "擦除可复写 CUID"
+    },
+    {
+      "name": "restore",
+      "value": "恢复 CUID 访问权限"
+    },
+    {
+      "name": "confirm_recovery",
+      "value": "即将更改尾号为 %s 的标签，擦除操作会删除料盘资料。请确认已备份且有权操作，随后重新贴上同一枚标签。"
+    },
+    {
+      "name": "saving",
+      "value": "正在保存到本机…"
+    },
+    {
+      "name": "retap",
+      "value": "请重新贴上同一枚标签。"
+    },
+    {
+      "name": "hotend",
+      "value": "喷嘴 %1$d–%2$d °C"
+    },
+    {
+      "name": "bed",
+      "value": "热床 %d °C"
+    },
+    {
+      "name": "weight",
+      "value": "净重 %d g"
+    },
+    {
+      "name": "remaining",
+      "value": "剩余 %d g"
+    },
+    {
+      "name": "tag_count",
+      "value": "标签 %d 枚"
+    },
+    {
+      "name": "manage_spool",
+      "value": "管理料盘"
+    },
+    {
+      "name": "empty_ledger",
+      "value": "从离线色卡选择耗材，添加第一个料盘。"
+    },
+    {
+      "name": "add_ledger",
+      "value": "加入本地台账"
+    },
+    {
+      "name": "one_tag",
+      "value": "单标签"
+    },
+    {
+      "name": "two_tags",
+      "value": "双标签"
+    },
+    {
+      "name": "write_prompt",
+      "value": "仅同步到你拥有的兼容空白耗材标签。请先备份原有资料。"
+    },
+    {
+      "name": "ams_warning",
+      "value": "请核对介质。FUID 可能只能写入一次，双标签应分别贴在料盘两侧。"
+    },
+    {
+      "name": "migrate",
+      "value": "迁移资料（%1$d/%2$d）"
+    },
+    {
+      "name": "second_tag",
+      "value": "第一枚已验证。请移开并换用第二枚空白标签。"
+    },
+    {
+      "name": "sync_tag",
+      "value": "同步到料盘标签"
+    },
+    {
+      "name": "verified",
+      "value": "操作已确认"
+    },
+    {
+      "name": "wrong_chip",
+      "value": "标签与当前生态不匹配，请检查芯片类型。"
+    },
+    {
+      "name": "operation_failed",
+      "value": "未能确认操作结果，请重新检查。"
+    },
+    {
+      "name": "storage_error",
+      "value": "本地存储异常，请检查设备可用空间。"
+    },
+    {
+      "name": "media_access",
+      "value": "AMS 标签介质与访问位"
+    },
+    {
+      "name": "haptics",
+      "value": "重量滑块触感反馈"
+    },
+    {
+      "name": "sound",
+      "value": "写入成功提示音"
+    },
+    {
+      "name": "privacy",
+      "value": "隐私政策与离线保证"
+    },
+    {
+      "name": "offline",
+      "value": "完全离线"
+    },
+    {
+      "name": "privacy_body",
+      "value": "耗材拍碰（Spool SnapTap）不申请互联网权限，不上传云端，不使用账号、广告、统计或跟踪服务。相机图像、CoreVisionKit 文字识别、CIELAB ΔE2000 配色和 NFC 标签处理全部在本机完成。"
+    },
+    {
+      "name": "retention",
+      "value": "取景图像和识别文字仅供当次配色。设置、台账、标签标识及你选择的备份保存在本机，可清除应用数据删除。可在系统设置中撤销相机权限或关闭 NFC，仍可使用离线色卡和台账。"
+    },
+    {
+      "name": "license",
+      "value": "GPL-3.0 开源许可与上游声明"
+    },
+    {
+      "name": "license_body",
+      "value": "耗材拍碰（Spool SnapTap）依据 GNU GPL-3.0 发布，允许按许可证使用、修改和再分发，不提供担保。长按复制源码地址。"
+    },
+    {
+      "name": "upstream",
+      "value": "离线标签资料来自 queengooborg/Bambu-Lab-RFID-Library（GPL-3.0），色卡来自 bambulab/BambuStudio 的 filaments_color_codes.json（AGPL-3.0）。各项目保留相应权利。"
+    },
+    {
+      "name": "finish_basic",
+      "value": "基础"
+    },
+    {
+      "name": "finish_support",
+      "value": "支撑"
+    },
+    {
+      "name": "finish_matte",
+      "value": "哑光"
+    },
+    {
+      "name": "finish_silk",
+      "value": "丝绸"
+    },
+    {
+      "name": "finish_metal",
+      "value": "金属"
+    },
+    {
+      "name": "finish_sparkle",
+      "value": "闪粉"
+    },
+    {
+      "name": "finish_galaxy",
+      "value": "星空"
+    },
+    {
+      "name": "finish_marble",
+      "value": "大理石"
+    },
+    {
+      "name": "finish_wood",
+      "value": "木纹"
+    },
+    {
+      "name": "finish_glow",
+      "value": "夜光"
+    },
+    {
+      "name": "finish_translucent",
+      "value": "半透明"
+    },
+    {
+      "name": "finish_cf",
+      "value": "碳纤维"
+    },
+    {
+      "name": "finish_gf",
+      "value": "玻纤"
+    },
+    {
+      "name": "finish_aero",
+      "value": "发泡"
+    },
+    {
+      "name": "finish_tough",
+      "value": "增韧"
+    },
+    {
+      "name": "finish_flexible",
+      "value": "柔性"
+    },
+    {
+      "name": "protocol_ams",
+      "value": "AMS 兼容"
+    },
+    {
+      "name": "note_ams",
+      "value": "迁移到一枚或两枚 FUID / CUID 标签"
+    },
+    {
+      "name": "protocol_cfs",
+      "value": "Creality CFS"
+    },
+    {
+      "name": "note_cfs",
+      "value": "为可复用料盘写入耗材资料"
+    },
+    {
+      "name": "protocol_ace",
+      "value": "Anycubic ACE"
+    },
+    {
+      "name": "note_ace",
+      "value": "同步材料和颜色到 NTAG 标签"
+    },
+    {
+      "name": "protocol_qidi",
+      "value": "QIDI Box"
+    },
+    {
+      "name": "note_qidi",
+      "value": "将耗材资料写入兼容的 1K 标签"
+    },
+    {
+      "name": "protocol_elegoo",
+      "value": "ELEGOO"
+    },
+    {
+      "name": "note_elegoo",
+      "value": "同步料盘颜色和材料"
+    },
+    {
+      "name": "protocol_u1",
+      "value": "Snapmaker U1"
+    },
+    {
+      "name": "note_u1",
+      "value": "原厂固件校验签名，仅供读取和本地备份。"
+    },
+    {
+      "name": "protocol_opt",
+      "value": "OpenPrintTag"
+    },
+    {
+      "name": "note_opt",
+      "value": "同步净重和剩余重量"
+    },
+    {
+      "name": "protocol_ot3d",
+      "value": "OpenTag3D"
+    },
+    {
+      "name": "note_ot3d",
+      "value": "将开放格式耗材资料写入标签"
+    },
+    {
+      "name": "protocol_spool",
+      "value": "OpenSpool"
+    },
+    {
+      "name": "note_spool",
+      "value": "同步开放格式料盘记录"
+    },
+    {
+      "name": "protocol_tiger",
+      "value": "TigerTag"
+    },
+    {
+      "name": "note_tiger",
+      "value": "保存材料、颜色和重量"
+    },
+    {
+      "name": "action_ledger",
+      "value": "入账"
+    },
+    {
+      "name": "action_view",
+      "value": "查看"
+    },
+    {
+      "name": "action_write",
+      "value": "写卡"
+    },
+    {
+      "name": "candidate_search_all",
+      "value": "在全部 %d 款离线色卡中搜索"
+    },
+    {
+      "name": "candidate_subtitle_ocr_only",
+      "value": "已开启仅用文字匹配，忽略取景颜色。"
+    },
+    {
+      "name": "capacity_catalog_only",
+      "value": "仅色卡"
+    },
+    {
+      "name": "capacity_dual",
+      "value": "可写 %d 卷(双标)"
+    },
+    {
+      "name": "capacity_dumps",
+      "value": "%d 卡库可用"
+    },
+    {
+      "name": "capacity_full",
+      "value": "当前暂满"
+    },
+    {
+      "name": "capacity_single",
+      "value": "可写 %d 卷(单标)"
+    },
+    {
+      "name": "catalog_filter_all",
+      "value": "全部色卡 (%d)"
+    },
+    {
+      "name": "catalog_filter_writable",
+      "value": "当前可写 (%d)"
+    },
+    {
+      "name": "clear_filters",
+      "value": "清空筛选条件"
+    },
+    {
+      "name": "done_close",
+      "value": "完成"
+    },
+    {
+      "name": "expand_action",
+      "value": "展开"
+    },
+    {
+      "name": "inspector_section_details",
+      "value": "标签解码详情"
+    },
+    {
+      "name": "inspector_sector_grid",
+      "value": "16 扇区访问位矩阵 (S00–S15)"
+    },
+    {
+      "name": "inspector_wait_title",
+      "value": "贴近标签即可读取"
+    },
+    {
+      "name": "inspector_write_same",
+      "value": "按此耗材再写一卷"
+    },
+    {
+      "name": "ledger_card_note",
+      "value": "备注：%s"
+    },
+    {
+      "name": "ledger_empty_reclaimed",
+      "value": "暂无已回收空卷记录。"
+    },
+    {
+      "name": "ledger_filter_active",
+      "value": "在用料卷 (%d)"
+    },
+    {
+      "name": "ledger_filter_empty",
+      "value": "已回收 (%d)"
+    },
+    {
+      "name": "ledger_manual_pill",
+      "value": "本地台账"
+    },
+    {
+      "name": "ledger_metric_active",
+      "value": "在用料卷"
+    },
+    {
+      "name": "ledger_metric_reclaimed",
+      "value": "已回收空卷"
+    },
+    {
+      "name": "ledger_metric_tags",
+      "value": "占用标签"
+    },
+    {
+      "name": "ledger_note_placeholder",
+      "value": "输入耗材来源、批次或机位备注"
+    },
+    {
+      "name": "ledger_note_title",
+      "value": "编辑料卷备注"
+    },
+    {
+      "name": "ledger_search_placeholder",
+      "value": "搜色名 / 材质 / UID / 备注"
+    },
+    {
+      "name": "ledger_uid_pill",
+      "value": "面%1$d · %2$s"
+    },
+    {
+      "name": "mark_empty_short",
+      "value": "标记用完"
+    },
+    {
+      "name": "mode_desc_cuid_87",
+      "value": "按原厂访问位写入，可配合专用工具擦除"
+    },
+    {
+      "name": "mode_desc_cuid_8f",
+      "value": "可重复擦写且兼容 AMS，推荐 CUID 卡片"
+    },
+    {
+      "name": "mode_desc_fuid",
+      "value": "推荐：一次性锁 UID，最贴近原厂料盘标签"
+    },
+    {
+      "name": "overwrite_guard_title",
+      "value": "检测到非空白标签"
+    },
+    {
+      "name": "page_title_catalog",
+      "value": "耗材色卡"
+    },
+    {
+      "name": "page_title_inspector",
+      "value": "标签检查"
+    },
+    {
+      "name": "page_title_ledger",
+      "value": "耗材台账"
+    },
+    {
+      "name": "quick_switch",
+      "value": "切换"
+    },
+    {
+      "name": "save",
+      "value": "保存"
+    },
+    {
+      "name": "settings_section_about",
+      "value": "离线合规与开源"
+    },
+    {
+      "name": "settings_section_feedback",
+      "value": "交互反馈"
+    },
+    {
+      "name": "snap_browse_catalog",
+      "value": "色卡库"
+    },
+    {
+      "name": "snap_color_locked",
+      "value": "已稳色 %s"
+    },
+    {
+      "name": "snap_reset",
+      "value": "重扫"
+    },
+    {
+      "name": "snap_second_color_add",
+      "value": "+ 第二色"
+    },
+    {
+      "name": "snap_second_color_set",
+      "value": "已采副色"
+    },
+    {
+      "name": "snap_shutter_short",
+      "value": "一拍"
+    },
+    {
+      "name": "snap_text_only_active",
+      "value": "仅用文字匹配中"
+    },
+    {
+      "name": "snap_text_only_off",
+      "value": "仅用文字"
+    },
+    {
+      "name": "snap_text_only_on",
+      "value": "文字模式"
+    },
+    {
+      "name": "snap_torch_off",
+      "value": "补光"
+    },
+    {
+      "name": "snap_torch_on",
+      "value": "补光开"
+    },
+    {
+      "name": "swatch_tag_clear",
+      "value": "透明"
+    },
+    {
+      "name": "swatch_tag_dual",
+      "value": "双色"
+    },
+    {
+      "name": "swatch_tag_gradient",
+      "value": "渐变"
+    },
+    {
+      "name": "swatch_tag_multi",
+      "value": "多色"
+    },
+    {
+      "name": "use_closest_writable",
+      "value": "选用同材质最接近色：%s"
+    },
+    {
+      "name": "write_again",
+      "value": "再写一卷"
+    },
+    {
+      "name": "write_ready_headline",
+      "value": "准备写入 %s"
+    },
+    {
+      "name": "write_safety_stop",
+      "value": "安全熔断 · 已停止写入"
+    },
+    {
+      "name": "write_side_label",
+      "value": "第 %d 面标签"
+    },
+    {
+      "name": "write_step_ready",
+      "value": "待贴卡写入"
+    },
+    {
+      "name": "write_step_waiting",
+      "value": "等待上一面完成"
+    },
+    {
+      "name": "snap_cockpit_title",
+      "value": "离线双引擎识色"
+    },
+    {
+      "name": "snap_cockpit_tip_ocr",
+      "value": "• CoreVisionKit 本机 OCR 自动提取材质与色名胶囊"
+    },
+    {
+      "name": "snap_cockpit_tip_color",
+      "value": "• CIELAB ΔE2000 感知色差，支持双色丝绸与补光稳色"
+    },
+    {
+      "name": "snap_cockpit_tip_offline",
+      "value": "• 100% 离线单机运行，零网络权限，兼容 10 大生态"
+    }
   ]
 }

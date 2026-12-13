@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { util } from '@kit.ArkTS'
 import { HarmonyDesignTokens as D, sheetOptions } from '../theme/HarmonyDesignTokens'
+import { BreakpointKeys, contentMaxWidth, pageHorizontalMargin } from '../theme/BreakpointSystem'
 import { AppSettings, cloneSettings, mediaLabel, MODES } from '../components/UiModels'
 import { sliderHapticsAvailable } from '../components/WriteFeedback'
-import { protocol } from '../components/Ecosystems'
-import { badge, detail, SheetPanel } from '../components/Shared'
+import { chipLabel, protocol } from '../components/Ecosystems'
+import { CircularIconBtn, detail, sectionHeader, SheetPanel, statusPill, StatusTone } from '../components/Shared'
 
 @Component
 struct PrivacyLicenseSheet {
@@ -22,7 +23,6 @@ struct PrivacyLicenseSheet {
         this.fullText = util.TextDecoder.create('utf-8').decodeToString(notice).replace(/Bambu SnapTap/g, 'Spool SnapTap') + '\n' +
           util.TextDecoder.create('utf-8').decodeToString(gpl) + '\n' + util.TextDecoder.create('utf-8').decodeToString(agpl)
       } catch {
-        // Source and attribution below stay available even if the asset pack is missing.
         this.fullText = 'https://www.gnu.org/licenses/gpl-3.0.html'
       }
     }
@@ -31,19 +31,31 @@ struct PrivacyLicenseSheet {
   build() {
     SheetPanel({ title: this.license ? $r('app.string.license') : $r('app.string.privacy'), close: this.close }) {
       if (this.license) {
-        badge('GPL-3.0 · AGPL-3.0')
+        statusPill('GPL-3.0 · AGPL-3.0', StatusTone.Brand)
         detail($r('app.string.license_body'))
-        Text('https://github.com/PnutCN/bambu-snaptap').fontColor(D.accent).copyOption(CopyOptions.LocalDevice)
+        Text('https://github.com/PnutCN/bambu-snaptap')
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(D.brandText)
+          .copyOption(CopyOptions.LocalDevice)
         detail($r('app.string.upstream'))
-        Text(this.fullText).fontColor(D.muted).fontSize(D.caption).copyOption(CopyOptions.LocalDevice)
+        Text(this.fullText)
+          .fontColor(D.muted)
+          .fontSize(12)
+          .fontFamily('monospace')
+          .copyOption(CopyOptions.LocalDevice)
       } else {
-        badge($r('app.string.offline'))
+        statusPill($r('app.string.offline'), StatusTone.Safe)
         detail($r('app.string.privacy_body'))
         detail($r('app.string.reason_camera'))
         detail($r('app.string.reason_nfc_tag'))
         detail($r('app.string.retention'))
         detail($r('app.string.contact'))
-        Text('https://github.com/PnutCN/bambu-snaptap/issues').fontColor(D.accent).copyOption(CopyOptions.LocalDevice)
+        Text('https://github.com/PnutCN/bambu-snaptap/issues')
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(D.brandText)
+          .copyOption(CopyOptions.LocalDevice)
       }
     }
   }
@@ -56,94 +68,240 @@ export struct SettingsPage {
   save: () => void = () => {}
   back: () => void = () => {}
   choose: () => void = () => {}
+
+  @StorageProp(BreakpointKeys.WIDTH_BP) bp: string = 'sm'
+  @StorageProp(BreakpointKeys.WIN_WIDTH_VP) winWidthVp: number = 390
+  @StorageProp(BreakpointKeys.SAFE_TOP_VP) safeTopVp: number = 36
+  @StorageProp(BreakpointKeys.SAFE_BOTTOM_VP) safeBottomVp: number = 16
+
   @State private showNotice: boolean = false
   @State private license: boolean = false
 
+  private modeDesc(index: number): Resource {
+    if (index === 0) return $r('app.string.mode_desc_fuid')
+    if (index === 1) return $r('app.string.mode_desc_cuid_8f')
+    return $r('app.string.mode_desc_cuid_87')
+  }
+
   @Builder
   notice() {
-    PrivacyLicenseSheet({ license: this.license, close: () => this.showNotice = false })
+    PrivacyLicenseSheet({ license: this.license, close: () => { this.showNotice = false } })
   }
 
   @Builder
-  link(label: Resource, action: () => void) {
-    Row({ space: D.gap }) {
-      Text(label).fontSize(D.body).fontColor(D.ink).layoutWeight(1)
-      Text('›').fontSize(D.title).fontColor(D.muted)
-    }.width('100%').constraintSize({ minHeight: D.header }).padding(D.gap).accessibilityGroup(true).onClick(action)
+  linkRow(label: Resource, trailingText: ResourceStr, action: () => void) {
+    Row({ space: 10 }) {
+      Text(label).fontSize(D.body).fontColor(D.ink).fontWeight(FontWeight.Medium).layoutWeight(1)
+      if (trailingText !== '') {
+        Text(trailingText).fontSize(13).fontColor(D.muted)
+      }
+      Image($r('app.media.chevron_right')).width(16).height(16).fillColor(D.tertiary)
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 52 })
+    .padding({ left: 16, right: 14, top: 10, bottom: 10 })
+    .accessibilityGroup(true)
+    .onClick(action)
   }
 
   @Builder
-  toggle(label: Resource, enabled: boolean, change: (value: boolean) => void) {
-    Row() {
-      Text(label).fontColor(D.ink).fontSize(D.body).layoutWeight(1)
-      Toggle({ type: ToggleType.Switch, isOn: enabled }).width(48).height(28).responseRegion({ x: 0, y: -14, width: 48, height: 56 })
-        .selectedColor(D.blue).accessibilityText(label).onChange(change)
-    }.width('100%').padding({ left: D.inset, right: D.inset }).constraintSize({ minHeight: D.header })
+  toggleRow(label: Resource, enabled: boolean, change: (value: boolean) => void) {
+    Row({ space: 12 }) {
+      Text(label).fontColor(D.ink).fontSize(D.body).fontWeight(FontWeight.Medium).layoutWeight(1)
+      Toggle({ type: ToggleType.Switch, isOn: enabled })
+        .width(48)
+        .height(28)
+        .responseRegion({ x: 0, y: -14, width: 48, height: 56 })
+        .selectedColor(D.brand)
+        .accessibilityText(label)
+        .onChange(change)
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16 })
+    .constraintSize({ minHeight: 54 })
   }
 
   build() {
     Column() {
-      Row({ space: D.gap }) {
-        Button('‹').width(D.touch).height(D.touch).fontSize(28).fontColor(D.ink).backgroundColor(D.card)
-          .accessibilityText($r('app.string.back')).onClick(this.back)
-        Text($r('app.string.settings')).fontSize(D.title).fontWeight(FontWeight.Bold).fontColor(D.ink)
-      }.height(D.header).width('100%').padding({ left: D.inset })
-      List({ space: D.gap }) {
-        ListItem() {
-          Column() {
-            this.link($r('app.string.ecosystem'), this.choose)
-            badge(protocol(this.settings.selectedEcosystemId).name)
-          }.alignItems(HorizontalAlign.Start).padding({ left: 8, bottom: 12 })
-            .backgroundColor(D.card).borderRadius(D.groupRadius)
-        }
-        ListItem() {
-          Column({ space: 4 }) {
-            detail($r('app.string.media_access'))
-            ForEach(MODES, (mode: string) => {
-              Row() {
-                Text(mode).fontColor(D.ink).layoutWeight(1).fontSize(D.body)
-                if (mediaLabel(this.settings) === mode) {
-                  Text('✓').fontColor(D.accent).accessibilityText($r('app.string.selected'))
+      // Top navigation bar with safe area
+      Row({ space: 12 }) {
+        CircularIconBtn({
+          icon: $r('app.media.back'),
+          iconColor: D.ink,
+          bgColor: D.card,
+          ringColor: D.divider,
+          label: $r('app.string.back'),
+          btnSize: 40,
+          iconSize: 20,
+          action: this.back
+        })
+        Text($r('app.string.settings'))
+          .fontSize(D.pageTitle)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(D.ink)
+          .layoutWeight(1)
+      }
+      .width('100%')
+      .padding({
+        left: pageHorizontalMargin(this.bp, this.winWidthVp),
+        right: pageHorizontalMargin(this.bp, this.winWidthVp),
+        top: Math.max(12, this.safeTopVp + 6),
+        bottom: 10
+      })
+
+      Scroll() {
+        Column({ space: 14 }) {
+          // 1. Printer Ecosystem
+          Column({ space: 6 }) {
+            sectionHeader($r('app.string.ecosystem'))
+            Column() {
+              Row({ space: 10 }) {
+                Column({ space: 6 }) {
+                  Text(protocol(this.settings.selectedEcosystemId).name)
+                    .fontSize(D.cardTitle)
+                    .fontWeight(600)
+                    .fontColor(D.ink)
+                  Row({ space: 6 }) {
+                    statusPill(protocol(this.settings.selectedEcosystemId).badge, StatusTone.Brand)
+                    statusPill(chipLabel(protocol(this.settings.selectedEcosystemId).chip), StatusTone.Neutral)
+                  }
+                }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+                Image($r('app.media.chevron_right')).width(18).height(18).fillColor(D.tertiary)
+              }
+              .width('100%')
+              .padding(16)
+              .accessibilityGroup(true)
+              .onClick(this.choose)
+            }
+            .width('100%')
+            .backgroundColor(D.card)
+            .borderRadius(D.groupRadius)
+            .border({ width: 0.5, color: D.divider })
+          }.width('100%')
+
+          // 2. AMS Media & Access Bits
+          Column({ space: 6 }) {
+            sectionHeader($r('app.string.media_access'))
+            Column() {
+              ForEach(MODES, (mode: string, idx: number) => {
+                Column() {
+                  if (idx > 0) {
+                    Divider().color(D.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+                  }
+                  Row({ space: 10 }) {
+                    Column({ space: 3 }) {
+                      Text(mode)
+                        .fontColor(mediaLabel(this.settings) === mode ? D.brandText : D.ink)
+                        .fontSize(D.body)
+                        .fontWeight(mediaLabel(this.settings) === mode ? 600 : FontWeight.Medium)
+                        .fontFamily('monospace')
+                      Text(this.modeDesc(idx))
+                        .fontColor(D.muted)
+                        .fontSize(12)
+                    }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+
+                    if (mediaLabel(this.settings) === mode) {
+                      Image($r('app.media.check')).width(20).height(20).fillColor(D.brand)
+                    }
+                  }
+                  .width('100%')
+                  .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+                  .constraintSize({ minHeight: 56 })
+                  .accessibilityGroup(true)
+                  .onClick(() => {
+                    this.settings = cloneSettings(this.settings, {
+                      tagType: mode === MODES[0] ? 'FUID' : 'CUID',
+                      cuidAccessMode: mode === MODES[2] ? 'ORIGINAL_878787' : 'REUSABLE_8F0787'
+                    })
+                    this.save()
+                  })
                 }
-              }.width('100%').constraintSize({ minHeight: D.touch }).accessibilityGroup(true).onClick(() => {
-                this.settings = cloneSettings(this.settings, {
-                  tagType: mode === MODES[0] ? 'FUID' : 'CUID',
-                  cuidAccessMode: mode === MODES[2] ? 'ORIGINAL_878787' : 'REUSABLE_8F0787'
+              }, (mode: string) => mode)
+
+              Divider().color(D.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+              Row() {
+                detail($r('app.string.ams_warning'))
+              }.padding({ left: 16, right: 16, top: 10, bottom: 12 })
+            }
+            .width('100%')
+            .backgroundColor(D.card)
+            .borderRadius(D.groupRadius)
+            .border({ width: 0.5, color: D.divider })
+          }.width('100%')
+
+          // 3. Feedback Preferences
+          Column({ space: 6 }) {
+            sectionHeader($r('app.string.settings_section_feedback'))
+            Column() {
+              if (sliderHapticsAvailable()) {
+                this.toggleRow($r('app.string.haptics'), this.settings.hapticsEnabled, (value: boolean) => {
+                  this.settings = cloneSettings(this.settings, { hapticsEnabled: value })
+                  this.save()
                 })
-                this.save()
-              })
-            }, (mode: string) => mode)
-            detail($r('app.string.ams_warning'))
-          }.padding(D.inset).backgroundColor(D.card).borderRadius(D.groupRadius)
-        }
-        ListItem() {
-          Column() {
-            if (sliderHapticsAvailable()) {
-              this.toggle($r('app.string.haptics'), this.settings.hapticsEnabled, (value: boolean) => {
-                this.settings = cloneSettings(this.settings, { hapticsEnabled: value })
+                Divider().color(D.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+              }
+              this.toggleRow($r('app.string.sound'), this.settings.soundEnabled, (value: boolean) => {
+                this.settings = cloneSettings(this.settings, { soundEnabled: value })
                 this.save()
               })
             }
-            this.toggle($r('app.string.sound'), this.settings.soundEnabled, (value: boolean) => {
-              this.settings = cloneSettings(this.settings, { soundEnabled: value })
-              this.save()
-            })
-          }.backgroundColor(D.card).borderRadius(D.groupRadius)
+            .width('100%')
+            .backgroundColor(D.card)
+            .borderRadius(D.groupRadius)
+            .border({ width: 0.5, color: D.divider })
+          }.width('100%')
+
+          // 4. Privacy & Open Source License
+          Column({ space: 6 }) {
+            sectionHeader($r('app.string.settings_section_about'))
+            Column() {
+              this.linkRow($r('app.string.privacy'), $r('app.string.offline'), () => {
+                this.license = false
+                this.showNotice = true
+              })
+              Divider().color(D.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+              this.linkRow($r('app.string.license'), 'GPL-3.0', () => {
+                this.license = true
+                this.showNotice = true
+              })
+            }
+            .width('100%')
+            .backgroundColor(D.card)
+            .borderRadius(D.groupRadius)
+            .border({ width: 0.5, color: D.divider })
+          }.width('100%')
+
+          // Footer brand & version pill
+          Column({ space: 4 }) {
+            Text($r('app.string.entry_ability_label'))
+              .fontSize(13)
+              .fontWeight(600)
+              .fontColor(D.muted)
+            Text('v1.0.0 · 100% Offline · HarmonyOS NEXT')
+              .fontSize(11)
+              .fontColor(D.tertiary)
+          }
+          .width('100%')
+          .alignItems(HorizontalAlign.Center)
+          .padding({ top: 10, bottom: Math.max(24, this.safeBottomVp + 16) })
         }
-        ListItem() {
-          Column() {
-            this.link($r('app.string.privacy'), () => {
-              this.license = false
-              this.showNotice = true
-            })
-            this.link($r('app.string.license'), () => {
-              this.license = true
-              this.showNotice = true
-            })
-          }.backgroundColor(D.card).borderRadius(D.groupRadius)
-        }
-      }.width('100%').layoutWeight(1).padding(D.inset)
-    }.width('100%').height('100%').backgroundColor(D.canvas)
-      .bindSheet($$this.showNotice, this.notice(), sheetOptions())
+        .width('100%')
+        .constraintSize({ maxWidth: contentMaxWidth(this.bp) })
+        .padding({
+          left: pageHorizontalMargin(this.bp, this.winWidthVp),
+          right: pageHorizontalMargin(this.bp, this.winWidthVp),
+          top: 4
+        })
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .align(Alignment.Top)
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(D.canvas)
+    .bindSheet($$this.showNotice, this.notice(), sheetOptions(this.bp))
   }
 }

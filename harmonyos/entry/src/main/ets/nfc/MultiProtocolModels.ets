@@ -50,6 +50,7 @@ export class UnifiedDecodedTag {
   isReadOnlyStockSignature: boolean = false
   amsAccessMode?: AccessBitMode
   amsLocked?: boolean
+  sectorModes?: string[]
   partialWipe?: boolean
   factoryKeys?: boolean
   signatureStatus?: string

@@ -135,6 +135,34 @@ export class CameraPreview {
     this.input = undefined
     this.surface = ''
   }
+
+  hasFlash(): boolean {
+    try {
+      return this.session ? this.session.hasFlash() : false
+    } catch {
+      return false
+    }
+  }
+
+  setTorch(enabled: boolean): boolean {
+    try {
+      if (!this.session || !this.session.hasFlash()) {
+        return false
+      }
+      this.session.setFlashMode(enabled ? camera.FlashMode.FLASH_MODE_ALWAYS_OPEN : camera.FlashMode.FLASH_MODE_CLOSE)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  focusCenter(): void {
+    try {
+      this.session?.setFocusPoint({ x: 0.5, y: 0.5 })
+    } catch {
+      // Ignore on virtual or fixed-focus cameras.
+    }
+  }
 }
 
 export async function centerRgb(map: image.PixelMap): Promise<RgbColor> {

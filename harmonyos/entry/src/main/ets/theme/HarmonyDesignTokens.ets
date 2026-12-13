@@ -1,33 +1,96 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { useCenterSheet } from './BreakpointSystem'
+
 export class HarmonyDesignTokens {
+  // Core surfaces
   static readonly canvas: Resource = $r('app.color.canvas')
   static readonly card: Resource = $r('app.color.card')
-  static readonly ink: Resource = $r('app.color.ink')
-  static readonly muted: Resource = $r('app.color.muted')
+  static readonly cardElevated: Resource = $r('app.color.card_elevated')
+  static readonly divider: Resource = $r('app.color.divider')
+  static readonly neutralTint: Resource = $r('app.color.neutral_tint')
+
+  // Brand Filament Jade Green (matches Android HarmonyTheme 1:1)
+  static readonly brand: Resource = $r('app.color.brand')
+  static readonly brandText: Resource = $r('app.color.brand_text')
+  static readonly brandTint: Resource = $r('app.color.brand_tint')
+  static readonly brandOn: Resource = $r('app.color.brand_on')
+
+  // Backward-compatible aliases
   static readonly blue: Resource = $r('app.color.brand')
   static readonly accent: Resource = $r('app.color.accent_text')
   static readonly tint: Resource = $r('app.color.tint')
-  static readonly danger: Resource = $r('app.color.danger')
+
+  // Semantic accents
+  static readonly info: Resource = $r('app.color.info')
+  static readonly infoText: Resource = $r('app.color.info_text')
+  static readonly infoTint: Resource = $r('app.color.info_tint')
   static readonly safe: Resource = $r('app.color.safe')
+  static readonly safeText: Resource = $r('app.color.safe_text')
+  static readonly safeTint: Resource = $r('app.color.safe_tint')
   static readonly warning: Resource = $r('app.color.warning')
+  static readonly warningText: Resource = $r('app.color.warning_text')
+  static readonly warningTint: Resource = $r('app.color.warning_tint')
+  static readonly danger: Resource = $r('app.color.danger')
+  static readonly dangerText: Resource = $r('app.color.danger_text')
+  static readonly dangerTint: Resource = $r('app.color.danger_tint')
+
+  // Typography colors
+  static readonly ink: Resource = $r('app.color.ink')
+  static readonly muted: Resource = $r('app.color.muted')
+  static readonly tertiary: Resource = $r('app.color.tertiary')
+
+  // Camera immersive dark glass overlay constants (always dark regardless of system theme)
+  static readonly cameraGlass: string = '#8C121417'
+  static readonly cameraGlassStrong: string = '#CC121417'
+  static readonly cameraGlassBorder: string = '#3DFFFFFF'
+  static readonly cameraCardBg: string = '#D9141619'
+  static readonly cameraBrand: string = '#2BD468'
+  static readonly cameraBrandOn: string = '#032612'
+  static readonly cameraTabBarBg: string = '#EE0E1012'
+
+  // HarmonyOS NEXT spacing & geometry tokens (4/8vp grid)
   static readonly touch: number = 48
+  static readonly compactTouch: number = 40
   static readonly header: number = 56
   static readonly inset: number = 16
   static readonly gap: number = 12
+  static readonly smallGap: number = 8
+  static readonly microGap: number = 4
+  static readonly badgeRadius: number = 6
+  static readonly swatchRadius: number = 10
   static readonly cardRadius: number = 16
   static readonly groupRadius: number = 20
-  static readonly sheetRadius: number = 24
+  static readonly sheetRadius: number = 32
   static readonly pill: number = 999
+
+  // HarmonyOS NEXT typography scale
+  static readonly pageTitle: number = 24
   static readonly title: number = 20
-  static readonly body: number = 16
-  static readonly caption: number = 14
+  static readonly cardTitle: number = 16
+  static readonly body: number = 15
+  static readonly caption: number = 13
+  static readonly micro: number = 11
+  static readonly tabularFeature: string = '"tnum" 1'
 }
 
-// API 12 uses the platform sheet outline. Round the inner panel separately.
-export function sheetOptions(): SheetOptions {
+/**
+ * Multi-form-factor HarmonyOS SheetOptions:
+ * - xs / sm (straight & wide-straight phone): native bottom half-modal sheet
+ * - md / lg (wide-fold Pura X, dual-fold Mate X, tri-fold Mate XT, tablet): centered sheet
+ */
+export function sheetOptions(bp: string = 'sm'): SheetOptions {
+  if (useCenterSheet(bp)) {
+    return {
+      preferType: SheetType.CENTER,
+      dragBar: false,
+      showClose: false,
+      backgroundColor: HarmonyDesignTokens.canvas
+    }
+  }
   return {
+    preferType: SheetType.BOTTOM,
     height: SheetSize.LARGE,
-    detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+    detents: [SheetSize.LARGE, SheetSize.MEDIUM],
     dragBar: true,
     showClose: false,
     backgroundColor: HarmonyDesignTokens.canvas

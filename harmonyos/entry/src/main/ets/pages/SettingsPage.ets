@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { util } from '@kit.ArkTS'
 import { HarmonyDesignTokens as D, sheetOptions } from '../theme/HarmonyDesignTokens'
-import { AppSettings, mediaLabel, MODES } from '../components/UiModels'
+import { AppSettings, cloneSettings, mediaLabel, MODES } from '../components/UiModels'
+import { sliderHapticsAvailable } from '../components/WriteFeedback'
 import { protocol } from '../components/Ecosystems'
 import { badge, detail, SheetPanel } from '../components/Shared'
 
@@ -16,9 +17,10 @@ struct PrivacyLicenseSheet {
       try {
         const manager = getContext(this).resourceManager
         const notice = await manager.getRawFileContent('rfid/UPSTREAM_NOTICE.txt')
+        const agpl = await manager.getRawFileContent('LICENSE-BambuStudio-AGPLv3.txt')
         const gpl = await manager.getRawFileContent('rfid/LICENSE-RFID-LIBRARY-GPLv3.txt')
-        this.fullText = util.TextDecoder.create('utf-8').decodeToString(notice) + '\n' +
-          util.TextDecoder.create('utf-8').decodeToString(gpl)
+        this.fullText = util.TextDecoder.create('utf-8').decodeToString(notice).replace(/Bambu SnapTap/g, 'Spool SnapTap') + '\n' +
+          util.TextDecoder.create('utf-8').decodeToString(gpl) + '\n' + util.TextDecoder.create('utf-8').decodeToString(agpl)
       } catch {
         // Source and attribution below stay available even if the asset pack is missing.
         this.fullText = 'https://www.gnu.org/licenses/gpl-3.0.html'
@@ -29,7 +31,7 @@ struct PrivacyLicenseSheet {
   build() {
     SheetPanel({ title: this.license ? $r('app.string.license') : $r('app.string.privacy'), close: this.close }) {
       if (this.license) {
-        badge('GPL-3.0')
+        badge('GPL-3.0 · AGPL-3.0')
         detail($r('app.string.license_body'))
         Text('https://github.com/PnutCN/bambu-snaptap').fontColor(D.accent).copyOption(CopyOptions.LocalDevice)
         detail($r('app.string.upstream'))
@@ -40,6 +42,8 @@ struct PrivacyLicenseSheet {
         detail($r('app.string.reason_camera'))
         detail($r('app.string.reason_nfc_tag'))
         detail($r('app.string.retention'))
+        detail($r('app.string.contact'))
+        Text('https://github.com/PnutCN/bambu-snaptap/issues').fontColor(D.accent).copyOption(CopyOptions.LocalDevice)
       }
     }
   }
@@ -72,7 +76,7 @@ export struct SettingsPage {
   toggle(label: Resource, enabled: boolean, change: (value: boolean) => void) {
     Row() {
       Text(label).fontColor(D.ink).fontSize(D.body).layoutWeight(1)
-      Toggle({ type: ToggleType.Switch, isOn: enabled }).width(52).height(D.touch)
+      Toggle({ type: ToggleType.Switch, isOn: enabled }).width(48).height(28).responseRegion({ x: 0, y: -14, width: 48, height: 56 })
         .selectedColor(D.blue).accessibilityText(label).onChange(change)
     }.width('100%').padding({ left: D.inset, right: D.inset }).constraintSize({ minHeight: D.header })
   }
@@ -102,22 +106,26 @@ export struct SettingsPage {
                   Text('✓').fontColor(D.accent).accessibilityText($r('app.string.selected'))
                 }
               }.width('100%').constraintSize({ minHeight: D.touch }).accessibilityGroup(true).onClick(() => {
-                this.settings.tagType = mode === MODES[0] ? 'FUID' : 'CUID'
-                this.settings.cuidAccessMode = mode === MODES[2] ? 'ORIGINAL_878787' : 'REUSABLE_8F0787'
+                this.settings = cloneSettings(this.settings, {
+                  tagType: mode === MODES[0] ? 'FUID' : 'CUID',
+                  cuidAccessMode: mode === MODES[2] ? 'ORIGINAL_878787' : 'REUSABLE_8F0787'
+                })
                 this.save()
               })
-            })
+            }, (mode: string) => mode)
             detail($r('app.string.ams_warning'))
           }.padding(D.inset).backgroundColor(D.card).borderRadius(D.groupRadius)
         }
         ListItem() {
           Column() {
-            this.toggle($r('app.string.haptics'), this.settings.hapticsEnabled, (value: boolean) => {
-              this.settings.hapticsEnabled = value
-              this.save()
-            })
+            if (sliderHapticsAvailable()) {
+              this.toggle($r('app.string.haptics'), this.settings.hapticsEnabled, (value: boolean) => {
+                this.settings = cloneSettings(this.settings, { hapticsEnabled: value })
+                this.save()
+              })
+            }
             this.toggle($r('app.string.sound'), this.settings.soundEnabled, (value: boolean) => {
-              this.settings.soundEnabled = value
+              this.settings = cloneSettings(this.settings, { soundEnabled: value })
               this.save()
             })
           }.backgroundColor(D.card).borderRadius(D.groupRadius)

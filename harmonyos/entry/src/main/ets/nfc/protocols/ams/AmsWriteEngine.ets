@@ -6,6 +6,7 @@ import { AccessBits, AccessBitMode as Mode, TagTargetType } from './AccessBitMod
 import { BambuHkdf } from './BambuHkdf'
 import { CuidWipeEngine, scan } from './CuidWipeEngine'
 import type { Sector } from './CuidWipeEngine'
+import { sha256 } from '../crypto/PureCrypto'
 import type { DerivedKeySet } from '../crypto/PureCrypto'
 
 export interface WriteSession {
@@ -13,6 +14,8 @@ export interface WriteSession {
   tagType: TagTargetType
   accessMode?: Mode
   allowOverwriteUsedCuid?: boolean
+  expectedDigest?: string
+  beforeWrite?: () => Promise<void>
   resumeUidHex?: string
 }
 
@@ -34,6 +37,7 @@ export class AmsWriteOutcome {
   phase: string = 'Precheck'
   completedUnits: number = 0
   updatedSession?: WriteSession
+  digest?: string
 }
 
 async function readSector(io: MifareTagIo, s: number): Promise<Uint8Array> {
@@ -73,19 +77,17 @@ async function selfTest(
 }
 
 export class AmsWriteEngine {
-  static async inspect(io: MifareTagIo, modes?: (Mode | undefined)[]): Promise<Uint8Array> {
+  static async inspect(io: MifareTagIo, modes?: (Mode | undefined)[], factory?: boolean[]): Promise<Uint8Array> {
     try {
       await io.connect()
       const keys = BambuHkdf.deriveKeys(io.uid),
         data = new Uint8Array(768)
-      check(io.getSectorCount() === 16, 'Expected Classic 1K')
+      const states = await scan(io, keys)
       for (let s = 0; s < 16; s++) {
-        await authenticate(io, s, keys.keyA(s))
+        await authenticate(io, s, states[s].factory ? factoryKey() : keys.keyA(s))
         data.set(await readSector(io, s), s * 48)
-        if (modes) {
-          const t = await block(io, 4 * s + 3)
-          modes.push(AccessBits.decode(t[6], t[7], t[8]).knownMode)
-        }
+        modes?.push(states[s].mode)
+        factory?.push(states[s].factory)
       }
       check(equal(data.slice(0, 4), io.uid) && AccessBits.validateBlock0(data.slice(0, 16)), 'UID mismatch')
       return data
@@ -118,23 +120,41 @@ export class AmsWriteEngine {
       let states = await scan(io, current)
       const used = states.filter((s: Sector) => !s.factory)
       result.recoveredFromTear = session.resumeUidHex !== undefined
-      if (used.length) {
-        let same = oldUid === result.uidHex && used.every((s: Sector) => s.mode === mode && s.gpb === 105)
-        for (let s = 0; s < 16 && same; s++) {
-          if (states[s].factory) continue
-          await authenticate(io, s, keys.keyA(s))
-          same = equal(await readSector(io, s), data.slice(s * 48, s * 48 + 48))
+      // Read all 47 user blocks before any mutation, including the unlock probe.
+      const before = new Uint8Array(768)
+      for (let s = 0; s < 16; s++) {
+        await authenticate(io, s, states[s].factory ? factoryKey() : current.keyA(s))
+        const raw = await readSector(io, s)
+        before.set(raw, s * 48)
+        if (!states[s].factory) continue
+        for (let j = s === 0 ? 1 : 0; j < 3; j++) {
+          const offset = 48 * s + 16 * j
+          const b = raw.subarray(j * 16, j * 16 + 16)
+          check(b.every((v: number) => v === 0) ||
+            (session.resumeUidHex !== undefined && equal(b, data.subarray(offset, offset + 16))),
+            'Non-blank factory data. Inspect the tag first.')
         }
+      }
+      const digest = hex(sha256(before))
+      check(!session.expectedDigest || digest === session.expectedDigest, 'Tag changed since confirmation')
+      let started = false
+      if (used.length) {
+        const same = session.resumeUidHex === oldUid && oldUid === result.uidHex &&
+          used.every((s: Sector) => s.mode === mode && s.gpb === 105) && equal(before, data)
         if (!same) {
           check(!states.some((s: Sector) => s.mode === Mode.CUID_FULL_LOCK_07878F), 'Permanent lock')
           check(
             !session.resumeUidHex && !(used.length < 16 && oldUid === result.uidHex),
             'Tear resume data mismatch'
           )
-          if (!session.allowOverwriteUsedCuid || session.tagType !== TagTargetType.CUID) {
+          if (session.tagType !== TagTargetType.CUID) throw new Error('Inspect the used tag in CUID mode')
+          if (!session.allowOverwriteUsedCuid) {
+            result.digest = digest
             result.status = 'RequiresOverwriteConfirmation'
             return result
           }
+          if (session.beforeWrite) await session.beforeWrite()
+          started = true
           const unlock = await CuidWipeEngine.unlockAllSectorsSafely(io, current, states)
           if (unlock.status !== 'Unlocked') {
             result.status = unlock.status
@@ -150,6 +170,7 @@ export class AmsWriteEngine {
       }
       await authenticate(io, 0, states[0].factory ? factoryKey() : keys.keyA(0))
       uidWritten = equal(header, await block(io, 0))
+      if (!started && session.beforeWrite) await session.beforeWrite()
       result.phase = 'WritingData'
       for (let i = 1; i <= 16; i++) {
         const s = i % 16
@@ -164,8 +185,7 @@ export class AmsWriteEngine {
         const written = await readSector(io, s),
           skip = s === 0 ? 16 : 0
         if (!equal(written.subarray(skip), data.subarray(48 * s + skip, 48 * s + 48))) {
-          result.detail = 'Data mismatch before UID ' + s
-          return result
+          throw new Error('Data mismatch before UID ' + s)
         }
       }
       if (!uidWritten) {
@@ -195,8 +215,7 @@ export class AmsWriteEngine {
       if (states[0].factory) {
         await authenticate(io, 0, factoryKey())
         if (!equal(await block(io, 0), header)) {
-          result.detail = 'Block 0 readback mismatch'
-          return result
+          throw new Error('Block 0 readback mismatch')
         }
       }
       for (let i = 1; i <= 16; i++) {
@@ -213,19 +232,19 @@ export class AmsWriteEngine {
         const raw = await readSector(io, s),
           t = await block(io, 4 * s + 3)
         if (!equal(raw, data.slice(s * 48, s * 48 + 48)) || AccessBits.mode(t) !== mode || t[9] !== 105) {
-          result.detail = 'Readback mismatch ' + s
-          return result
+          throw new Error('Readback mismatch ' + s)
         }
         if (mode === Mode.CUID_REUSABLE_8F0787) {
           if (!equal(t.slice(10), keys.keyB(s))) {
-            result.detail = 'Key B mismatch ' + s
-            return result
+            throw new Error('Key B mismatch ' + s)
           }
         } else await authenticate(io, s, keys.keyB(s), false)
         result.completedUnits++
       }
       if (session.tagType === TagTargetType.CUID) result.selfTest = await selfTest(io, header, keys, mode)
-      result.status = 'Success'
+      if (result.selfTest === CuidBlock0SelfTestResult.FAILED_LEAKY_CUID_WARNING) result.status = 'LeakyCuidStopped'
+      else if (result.selfTest === CuidBlock0SelfTestResult.INCONCLUSIVE_RF_ERROR) result.status = 'SelfTestInconclusive'
+      else result.status = 'Success'
       result.phase = 'Completed'
     } catch (e) {
       result.detail = (e as Error).message
@@ -245,7 +264,12 @@ export class AmsWriteEngine {
         result.updatedSession = next
       }
     } finally {
-      await io.close()
+      try {
+        await io.close()
+      } catch {
+        // Closing the connection cannot undo an already verified write or erase the recovery session.
+        result.detail = 'NFC close failed'
+      }
     }
     return result
   }

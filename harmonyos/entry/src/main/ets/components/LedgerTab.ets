@@ -6,6 +6,7 @@ import { badge, detail, dots, Filters } from './Shared'
 
 @Component
 export struct LedgerTab {
+  empty: (record: SpoolRecord) => void = () => {}
   @Link records: SpoolRecord[]
   @State private ecosystem: string = ''
   @State private material: string = ''
@@ -14,7 +15,7 @@ export struct LedgerTab {
   private filtered(): SpoolRecord[] {
     return this.records.filter((r: SpoolRecord) =>
       (!this.ecosystem || protocol(r.protocolId).badge === this.ecosystem) &&
-      (!this.material || r.material.split(' ')[0].split('-')[0] === this.material || r.material === this.material))
+      (!this.material || r.category === this.material))
   }
 
   build() {
@@ -34,6 +35,19 @@ export struct LedgerTab {
                 badge(protocol(record.protocolId).badge)
               }.width('100%')
               detail(record.variantId)
+              badge(record.status === 'ACTIVE' ? $r('app.string.active_spool') : $r('app.string.empty_spool'))
+              if (record.pendingUids) {
+                Text($r('app.string.pending_tag', record.pendingUids)).fontColor(D.danger).fontSize(D.caption)
+              } else if (record.status === 'ACTIVE') {
+                Button($r('app.string.mark_empty')).height(D.touch).backgroundColor(D.tint).fontColor(D.accent)
+                  .onClick(() => {
+                    AlertDialog.show({
+                      title: $r('app.string.mark_empty'), message: $r('app.string.confirm_empty'),
+                      primaryButton: { value: $r('app.string.cancel'), action: () => {} },
+                      secondaryButton: { value: $r('app.string.confirm'), action: () => this.empty(record) }
+                    })
+                  })
+              }
               Row() {
                 Text($r('app.string.tag_count', record.tagCount)).fontColor(D.muted).fontSize(D.caption)
                 Blank()
@@ -46,7 +60,7 @@ export struct LedgerTab {
               }
             }.width('100%').backgroundColor(D.card).borderRadius(D.cardRadius).padding(D.inset)
           }
-        }, (r: SpoolRecord) => r.spoolId + '-' + r.remainingWeightG + '-' + r.tagCount)
+        }, (r: SpoolRecord) => r.spoolId + '-' + r.status + '-' + r.pendingUids + '-' + r.remainingWeightG + '-' + r.tagCount)
       }.width('100%').layoutWeight(1)
     }.width('100%').height('100%').padding(D.inset)
   }

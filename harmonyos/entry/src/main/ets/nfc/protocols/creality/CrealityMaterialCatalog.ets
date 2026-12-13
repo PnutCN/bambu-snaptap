@@ -510,13 +510,13 @@ export class CrealityMaterialCatalog {
     }
   ]
   static byId(id: string): CrealityMaterial | undefined {
-    return this.materials.find((m: CrealityMaterial) => m.id === id)
+    return CrealityMaterialCatalog.materials.find((m: CrealityMaterial) => m.id === id)
   }
   static closestMaterial(v: FilamentWriteProfile): CrealityMaterial {
     const n = v.material.toUpperCase(),
       cf = n.includes('CF'),
       gf = n.includes('GF')
-    const exact = this.materials.find(
+    const exact = CrealityMaterialCatalog.materials.find(
       (m: CrealityMaterial) => m.brand === 'Creality' && m.nameEn.toUpperCase() === n
     )
     if (exact) return exact
@@ -606,7 +606,7 @@ export class CrealityMaterialCatalog {
         id = '100032'
         break
     }
-    const match = this.byId(id)
+    const match = CrealityMaterialCatalog.byId(id)
     if (!match) throw new Error('Unsupported CFS polymer')
     return match
   }
@@ -618,7 +618,7 @@ export class CrealityMaterialCatalog {
     const length = Math.floor((weightG * 330) / 1000)
     check(inRange(length, 1, 9999) && /^[0-9]{1,6}$/.test(serial), 'CFS weight or serial')
     const data: CrealityTagData = {
-      materialId: this.closestMaterial(v).id,
+      materialId: CrealityMaterialCatalog.closestMaterial(v).id,
       colorCode: '0' + rgba(v.primaryRgbaHex).slice(0, 6),
       lengthMeters: length,
       serial: serial.padStart(6, '0')

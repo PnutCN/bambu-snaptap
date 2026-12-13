@@ -97,11 +97,11 @@ export struct SnapTab {
       try {
         const rgb = await centerRgb(frame)
         if (token === this.generation) {
-          this.rgb = rgb
+          this.rgb = [rgb.r, rgb.g, rgb.b]
           if (capture) {
             const label = await this.ocr.recognizeFromPixelMap(frame)
             if (token === this.generation) {
-              const sample = rgbToLab(rgb[0], rgb[1], rgb[2])
+              const sample = rgbToLab(rgb.r, rgb.g, rgb.b)
               this.matches(UiServices.match?.(sample, label.text) ?? [], label.status)
             }
           }

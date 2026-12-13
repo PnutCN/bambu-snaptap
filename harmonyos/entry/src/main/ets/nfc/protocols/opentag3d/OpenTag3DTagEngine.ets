@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import type { OverwriteConsent } from '../../io/OverwriteGuard'
+import { protectContents } from '../../io/OverwriteGuard'
 import { check, rgba } from '../../Bytes'
 import { PageTagIo } from '../../io/NtagTagIo'
 import type { NtagTagIo } from '../../io/NtagTagIo'
 import type { FilamentWriteProfile } from '../../MultiProtocolModels'
-import { baseMaterial, fit } from '../Profile'
+import { openMaterial, fit } from '../Profile'
 import { OpenTag3DCodec as Codec } from './OpenTag3DCodec'
 import type { OpenTag3DData } from './OpenTag3DCodec'
 
@@ -16,10 +18,11 @@ export class OpenTag3DTagEngine {
       await io.close()
     }
   }
-  static async writeTag(io: NtagTagIo, d: OpenTag3DData): Promise<void> {
+  static async writeTag(io: NtagTagIo, d: OpenTag3DData, consent?: OverwriteConsent): Promise<void> {
     try {
       const p = await PageTagIo.open(io)
       check(p.maxUserBytes >= 504, 'OpenTag3D requires NTAG215 or larger')
+      protectContents(io.uid, await p.readUser(), consent)
       await p.writeVerified(Codec.encodeTlv(d))
     } finally {
       await io.close()
@@ -30,7 +33,7 @@ export class OpenTag3DTagEngine {
     weight: number = v.defaultWeightG,
     brand: string = 'Bambu Lab'
   ): OpenTag3DData {
-    const base = baseMaterial(v.material)
+    const base = openMaterial(v)
     const density =
       base === 'ABS'
         ? 1.04

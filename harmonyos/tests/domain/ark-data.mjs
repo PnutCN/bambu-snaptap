@@ -28,9 +28,14 @@ export const relationalStore = {
 }
 
 export const preferences = {
-  async getPreferences(context) {
-    const values = context.values ??= new Map()
+  async getPreferences(context, options) {
+    const stores = context.stores ??= new Map()
+    if (!stores.has(options.name)) stores.set(options.name, new Map())
+    const values = stores.get(options.name)
+    if (options.name === 'spool_snaptap_settings') context.values = values
     return {
+      async getAll() { return Object.fromEntries(values) },
+      async delete(key) { values.delete(key) },
       async get(key, fallback) { return values.get(key) ?? fallback },
       async put(key, value) { values.set(key, value) },
       async flush() { context.flushed = true }

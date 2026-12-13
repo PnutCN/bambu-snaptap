@@ -41,7 +41,7 @@ function encode(value: CborValue, depth: number): Uint8Array {
   if (typeof value === 'boolean') return new Uint8Array([value ? 245 : 244])
   if (typeof value === 'bigint') return value < 0n ? head(1, -1n - value) : head(0, value)
   if (typeof value === 'number') {
-    if (Number.isSafeInteger(value) && !Object.is(value, -0))
+    if (Number.isSafeInteger(value) && (value !== 0 || 1 / value !== -Infinity))
       return value < 0 ? head(1, -1 - value) : head(0, value)
     const b = new Uint8Array(9)
     b[0] = 251

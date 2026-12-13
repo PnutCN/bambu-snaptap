@@ -70,7 +70,7 @@ export class CuidWipeEngine {
       const keys = BambuHkdf.deriveKeys(io.uid)
       const states = await scan(io, keys)
       check(!states[0].factory && states[0].mode === factory, 'No recovery needed')
-      await this.restore(io, keys, mode, states[0].gpb)
+      await CuidWipeEngine.restore(io, keys, mode, states[0].gpb)
     } finally {
       await io.close()
     }
@@ -107,7 +107,7 @@ export class CuidWipeEngine {
           if (!state.factory) {
             try {
               await reconnect(io)
-              await this.restore(io, keys, orig === factory ? Mode.BAMBU_ORIGINAL_878787 : orig, state.gpb)
+              await CuidWipeEngine.restore(io, keys, orig === factory ? Mode.BAMBU_ORIGINAL_878787 : orig, state.gpb)
               restored = true
             } catch {
               restored = false
@@ -130,16 +130,32 @@ export class CuidWipeEngine {
       await io.connect()
       const keys = BambuHkdf.deriveKeys(io.uid),
         states = await scan(io, keys)
-      if (states.every((s: Sector) => s.factory)) return new WipeResult('Success', undefined, hex(io.uid))
-      const result = await this.unlockAllSectorsSafely(io, keys, states)
+      const oldUid = hex(io.uid)
+      const result = await CuidWipeEngine.unlockAllSectorsSafely(io, keys, states)
       if (result.status !== 'Unlocked') return result
       for (let i = 1; i <= 16; i++) {
         const s = i % 16
         await authenticate(io, s, factoryKey())
         for (let j = s === 0 ? 1 : 0; j < 3; j++) await io.writeSingleBlock(4 * s + j, new Uint8Array(16))
       }
-      await io.writeSingleBlock(0, bytes('11223344440804006263646566676869'))
-      return new WipeResult('Success', undefined, '11223344')
+      // Verify erased data and credentials while the old identity can still be selected.
+      for (let s = 0; s < 16; s++) {
+        await authenticate(io, s, factoryKey())
+        const trailer = await block(io, s * 4 + 3)
+        check(AccessBits.mode(trailer) === factory && equal(trailer.slice(10), factoryKey()), 'Wipe ACL mismatch')
+        for (let j = s === 0 ? 1 : 0; j < 3; j++) {
+          check((await block(io, s * 4 + j)).every((v: number) => v === 0), 'Wipe data mismatch')
+        }
+      }
+      const target = bytes(oldUid === '11223344' ? '44332211440804006263646566676869' : '11223344440804006263646566676869')
+      await authenticate(io, 0, factoryKey())
+      await io.writeSingleBlock(0, target)
+      await authenticate(io, 0, factoryKey())
+      // TagInfo.uid is the original discovery snapshot. Read the actual manufacturer block.
+      const header = await block(io, 0)
+      const uid = hex(header.slice(0, 4))
+      if (uid === oldUid || !equal(header, target)) return new WipeResult('Error')
+      return new WipeResult('Success', undefined, uid)
     } finally {
       await io.close()
     }

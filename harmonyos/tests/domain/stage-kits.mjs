@@ -10,5 +10,9 @@ export class UIAbility {
 }
 
 export const tag = { ...nfc, on() {}, off() {} }
-export const nfcController = { isNfcOpen() { return true } }
+export const nfcController = { NfcState: { STATE_ON: 3 }, on() {}, off() {}, isNfcOpen() { return true } }
 export const hilog = { warn() {}, error() {} }
+export const image = {}
+export const camera = {}
+export const textRecognition = {}
+export const common = {}

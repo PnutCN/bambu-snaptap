@@ -143,6 +143,7 @@ for (const [tagType, cuidAccessMode, acl] of [
   assert.equal(wiped.status, WriteStatus.Success, wiped.detail)
   assert.equal(hex(io.uid), '11223344')
   assert.equal((await r.ledger())[0].status, 'EMPTY')
+  assert.equal((await r.ledger())[0].tagCount, 0)
 })
 
 for (const eco of [Eco.CREALITY_CFS, Eco.QIDI_BOX, Eco.ANYCUBIC_ACE, Eco.ELEGOO, Eco.OPEN_PRINT_TAG,
@@ -195,21 +196,23 @@ test('A failed ledger commit cannot release a physically verified AMS UID for re
   t.mock.method(ledger, 'markTagWritten', async () => { throw Error('Storage unavailable') })
   const io = new FakeMifareTagIo('FUID')
   const result = await tap(r, r.write(request(Eco.AMS_COMPATIBLE)), io)
-  assert.equal(result.status, WriteStatus.Error)
-  assert.deepEqual(await r.ledger(), [])
+  assert.equal(result.status, WriteStatus.WrittenLedgerFailed)
+  assert.equal((await r.ledger())[0].tagCount, 0)
   const [{ allocations: [reserved] }] = await ledger.listSpools()
   assert.equal(reserved.uidHex, hex(io.uid))
-  assert.equal(reserved.state, 'RESERVED')
+  assert.equal(reserved.state, 'IN_FLIGHT')
 })
 
-test('FUID interruption keeps the reservation private, resumes only on the same tag and burns UID once', async t => {
+test('FUID interruption shows a pending reservation, resumes only on the same tag and burns UID once', async t => {
   const { r, ledger } = await setup(t)
   const io = new FakeMifareTagIo('FUID')
   io.uidTear = true
   const q = request(Eco.AMS_COMPATIBLE)
   const interrupted = await tap(r, r.write(q), io)
   assert.equal(interrupted.status, 'PendingReTapFinish')
-  assert.deepEqual(await r.ledger(), [])
+  const [pending] = await r.ledger()
+  assert.equal(pending.tagCount, 0)
+  assert.match(pending.pendingUids, /TEAR_PENDING/)
   const wrong = new FakeMifareTagIo()
   assert.equal((await tap(r, r.write(q), wrong)).status, WriteStatus.Error)
   assert.deepEqual(wrong.writes, [])
@@ -219,7 +222,7 @@ test('FUID interruption keeps the reservation private, resumes only on the same 
   assert.equal((await r.ledger()).length, 1)
 })
 
-test('NTAG213, wrong family and failed verification never enter the ledger', async t => {
+test('Wrong media are rejected and failed verification never counts as written', async t => {
   const { r, ledger } = await setup(t)
   const small = new FakeNtagTagIo(144)
   const out = await tap(r, r.write(request(Eco.OPEN_TAG_3D)), small)
@@ -229,9 +232,13 @@ test('NTAG213, wrong family and failed verification never enter the ledger', asy
   assert.equal((await tap(r, r.write(request(Eco.AMS_COMPATIBLE)), small)).status, WriteStatus.UnsupportedChip)
   for (const [io, eco] of [[new FakeMifareTagIo(), Eco.AMS_COMPATIBLE], [small, Eco.TIGER_TAG]]) {
     io.drop = true
-    assert.equal((await tap(r, r.write(request(eco)), io)).status, WriteStatus.Error)
+    assert.equal((await tap(r, r.write(request(eco)), io)).status,
+      eco === Eco.AMS_COMPATIBLE ? 'TearInterrupted' : WriteStatus.Error)
+    r.cancel()
   }
-  assert.deepEqual(await ledger.listSpools(), [])
+  const [row] = await ledger.listSpools()
+  assert.equal(row.allocations[0].state, 'TEAR_PENDING')
+  assert.equal((await r.ledger())[0].tagCount, 0)
 })
 
 test('Snapmaker U1 reads stock signature and captures firmware without any writes', async t => {
@@ -242,6 +249,7 @@ test('Snapmaker U1 reads stock signature and captures firmware without any write
   const q = request(Eco.SNAPMAKER_U1)
   const d = await tap(r, r.inspect(Eco.SNAPMAKER_U1), io)
   assert.equal(d.isReadOnlyStockSignature, true)
+  assert.equal(d.signatureStatus, 'INVALID')
   assert.equal(d.spoolWeightG, 1000)
   const backup = await r.manage(TagAction.Backup, d, q.settings)
   assert.equal(JSON.parse(backup.backup).firmwareDump, hex(firmware))
@@ -297,7 +305,8 @@ test('Stage loads rawfiles, binds reader, persists RDB, settings and backup, det
   reader(null, tagInfo(io))
   const d = await inspect
   const backup = await r.manage(TagAction.Backup, d, q.settings)
-  assert.equal(context.values.get(Eco.OPEN_PRINT_TAG + '-' + d.uidHex), backup.backup)
+  assert.equal(context.stores.get('spool_tag_backups').get(Eco.OPEN_PRINT_TAG + '-' + d.uidHex), backup.backup)
+  assert.deepEqual(await r.listBackups(), [backup.backup])
   const cuid = new FakeMifareTagIo()
   const settings = { ...defaults(), tagType: 'CUID' }
   const ams = await tap(r, r.write(request(Eco.AMS_COMPATIBLE, { settings })), cuid)
@@ -324,4 +333,282 @@ test('Only native CoreVisionKit OCR is imported by HarmonyOS sources and package
   }
   assert.match(readFileSync(join(root, 'entry/src/main/ets/vision/CoreVisionOcrService.ets'), 'utf8'),
     /import \{ textRecognition \} from '@kit.CoreVisionKit'/)
+})
+
+const cuidSettings = { ...defaults(), tagType: 'CUID' }
+const cuidRequest = (extra = {}) => request(Eco.AMS_COMPATIBLE, { settings: cuidSettings, ...extra })
+
+test('failAt=11, dismiss and write a second FUID cannot burn the same UID twice', async t => {
+  const { r, ledger } = await setup(t)
+  const first = new FakeMifareTagIo('FUID')
+  first.failAt = 11
+  const q = request(Eco.AMS_COMPATIBLE, { dualTagCount: 2 })
+  const failed = await tap(r, r.write(q), first)
+  assert.equal(failed.status, 'TearInterrupted')
+  assert.ok(first.burned)
+  r.cancel()
+  await new Promise(resolve => setImmediate(resolve))
+  const [row] = await ledger.listSpools()
+  assert.deepEqual(row.allocations.map(a => a.state), ['TEAR_PENDING'])
+  assert.equal(row.allocations[0].uidHex, hex(first.uid))
+  const second = new FakeMifareTagIo('FUID')
+  const out = await tap(r, r.write(q), second)
+  assert.equal(out.status, WriteStatus.Success)
+  assert.notEqual(hex(second.uid), hex(first.uid))
+})
+
+test('Refusing to persist IN_FLIGHT prevents any RF mutation', async t => {
+  const { r, ledger } = await setup(t)
+  const io = new FakeMifareTagIo()
+  t.mock.method(ledger, 'markProgress', async () => { throw Error('Database full') })
+  assert.equal((await tap(r, r.write(cuidRequest()), io)).status, WriteStatus.Error)
+  assert.deepEqual(io.writes, [])
+  assert.deepEqual(await ledger.listSpools(), [])
+})
+
+for (const [kind, status, state] of [
+  ['leaky', WriteStatus.LeakyCuidStopped, 'LEAKY_WRITTEN'],
+  ['inconclusive', WriteStatus.SelfTestInconclusive, 'SELF_TEST_PENDING']
+]) test('CUID ' + kind + ' self-test stops dual-tag writes and retains the UID', async t => {
+  const { r, ledger } = await setup(t, cuidSettings)
+  const io = new FakeMifareTagIo(kind)
+  if (kind === 'inconclusive') {
+    const auth = io.authenticateSector.bind(io)
+    io.authenticateSector = async (...args) => {
+      if (io.writes.includes(3) && args[0] === 0 && io.auth === 15) return false
+      return auth(...args)
+    }
+  }
+  const q = cuidRequest({ dualTagCount: 2 })
+  const out = await tap(r, r.write(q), io)
+  assert.equal(out.status, status)
+  assert.equal(out.uidHex, hex(io.uid))
+  const [row] = await ledger.listSpools()
+  assert.deepEqual(row.allocations.map(a => a.state), [state])
+  assert.ok(row.allocations[0].writtenAt)
+  assert.equal((await r.ledger())[0].tagCount, 0)
+  assert.equal(await r.markEmpty(row.spool.spoolId), false)
+  assert.equal((await r.write({ ...q, tagIndex: 2, previousUid: out.uidHex })).status, WriteStatus.Error)
+  if (kind === 'leaky') {
+    const d = await tap(r, r.inspect(Eco.AMS_COMPATIBLE), io)
+    assert.ok(d.canWipeCuid)
+    assert.equal((await tap(r, r.manage(TagAction.Wipe, d, cuidSettings), io)).status, WriteStatus.Success)
+    assert.equal((await r.ledger())[0].status, 'EMPTY')
+  }
+})
+
+test('OpenTag3D to ACE on NTAG215 requires confirmation, same UID and unchanged data', async t => {
+  const { r, ledger } = await setup(t)
+  const io = new FakeNtagTagIo(504)
+  const source = await tap(r, r.write(request(Eco.OPEN_TAG_3D)), io)
+  assert.equal(source.status, WriteStatus.Success)
+  const q = request(Eco.ANYCUBIC_ACE)
+  io.writes = []
+  const ask = await tap(r, r.write(q), io)
+  assert.equal(ask.status, WriteStatus.RequiresOverwriteConfirmation)
+  assert.deepEqual(io.writes, [])
+  const approved = { ...q, confirmedUid: ask.uidHex }
+  const wrong = new FakeNtagTagIo(504)
+  wrong.uid[6]++
+  assert.equal((await tap(r, r.write(approved), wrong)).status, WriteStatus.Error)
+  assert.deepEqual(wrong.writes, [])
+  io.memory[90] ^= 1
+  assert.equal((await tap(r, r.write(approved), io)).status, WriteStatus.Error)
+  assert.deepEqual(io.writes, [])
+  assert.equal((await tap(r, r.write(q), io)).status, WriteStatus.RequiresOverwriteConfirmation)
+  assert.deepEqual(io.writes, [])
+  assert.equal((await tap(r, r.write(approved), io)).status, WriteStatus.Success)
+  const rows = await ledger.listSpools()
+  assert.deepEqual(rows.map(row => row.spool.status), ['EMPTY', 'ACTIVE'])
+  assert.equal(rows[0].allocations[0].state, 'RECLAIMED')
+  assert.equal((await tap(r, r.inspect(Eco.ANYCUBIC_ACE), io)).materialType, 'PLA Matte')
+})
+
+for (const eco of [Eco.CREALITY_CFS, Eco.QIDI_BOX, Eco.ANYCUBIC_ACE, Eco.ELEGOO, Eco.OPEN_PRINT_TAG,
+  Eco.OPEN_TAG_3D, Eco.OPEN_SPOOL, Eco.TIGER_TAG]) {
+  test(eco + ' refuses unrelated nonblank user memory with zero writes', async t => {
+    const { r } = await setup(t)
+    const io = [Eco.CREALITY_CFS, Eco.QIDI_BOX].includes(eco) ? new FakeMifareTagIo() :
+      eco === Eco.OPEN_PRINT_TAG ? new FakeNfcVTagIo() : new FakeNtagTagIo(504)
+    if (io.blocks) io.blocks[38][4] = 81
+    else io.memory[234] = 81
+    const result = await tap(r, r.write(request(eco)), io)
+    assert.equal(result.status, WriteStatus.RequiresOverwriteConfirmation)
+    assert.deepEqual(io.writes, [])
+  })
+}
+
+test('A confirmed CUID retap retires only the old assignment after verifying the new UID', async t => {
+  const { r, ledger } = await setup(t, cuidSettings)
+  const io = new FakeMifareTagIo()
+  const first = await tap(r, r.write(cuidRequest()), io)
+  io.writes = []
+  const ask = await tap(r, r.write(cuidRequest()), io)
+  assert.equal(ask.status, WriteStatus.RequiresOverwriteConfirmation)
+  assert.equal(ask.uidHex, first.uidHex)
+  assert.deepEqual(io.writes, [])
+  const approved = cuidRequest({ confirmedUid: ask.uidHex })
+  const wrong = new FakeMifareTagIo()
+  assert.equal((await tap(r, r.write(approved), wrong)).status, WriteStatus.Error)
+  assert.deepEqual(wrong.writes, [])
+  const result = await tap(r, r.write(approved), io)
+  assert.equal(result.status, WriteStatus.Success, result.detail)
+  assert.notEqual(result.uidHex, first.uidHex)
+  assert.deepEqual((await ledger.listSpools()).map(r => r.allocations[0].state), ['RECLAIMED', 'WRITTEN'])
+})
+
+for (const failure of ['dropped-uid', 'block-7']) {
+  test('CUID wipe after ' + failure + ' preserves allocation and can be inspected and resumed', async t => {
+    const { r, ledger } = await setup(t, cuidSettings)
+    const io = new FakeMifareTagIo()
+    const out = await tap(r, r.write(cuidRequest()), io)
+    const d = await tap(r, r.inspect(Eco.AMS_COMPATIBLE), io)
+    const send = io.writeSingleBlock.bind(io)
+    if (failure === 'block-7') io.failAt = 7
+    else io.writeSingleBlock = async (i, b) => {
+      if (i !== 0 || hex(b.slice(0, 4)) === out.uidHex) await send(i, b)
+    }
+    const failed = await tap(r, r.manage(TagAction.Wipe, d, cuidSettings), io)
+    assert.equal(failed.status, WriteStatus.Error)
+    assert.equal(hex(io.uid), out.uidHex)
+    assert.equal((await ledger.listSpools())[0].allocations[0].state, 'WRITTEN')
+    io.writeSingleBlock = send
+    const mixed = await tap(r, r.inspect(Eco.AMS_COMPATIBLE), io)
+    assert.ok(mixed.canWipeCuid)
+    assert.equal(mixed.canRestoreCuid, false)
+    assert.equal((await tap(r, r.manage(TagAction.Wipe, mixed, cuidSettings), io)).status, WriteStatus.Success)
+    assert.notEqual(hex(io.uid), out.uidHex)
+    const [row] = await r.ledger()
+    assert.equal(row.tagCount, 0)
+    assert.equal(row.status, 'EMPTY')
+  })
+}
+
+test('A verified ACE tag with a failed DB commit is reconciled on restart without another RF write', async t => {
+  const context = { resourceManager: { async getRawFileContent(name) {
+    return readFileSync(join(assets, name.replace(/^rfid\//, '')))
+  } } }
+  const r = await SpoolSnapTapRuntime.open(context)
+  t.after(() => context.db.close())
+  context.db.exec("CREATE TRIGGER fail_tag BEFORE INSERT ON tag_allocations BEGIN SELECT RAISE(ABORT, 'full'); END")
+  const io = new FakeNtagTagIo()
+  const out = await tap(r, r.write(request(Eco.ANYCUBIC_ACE)), io)
+  assert.equal(out.status, WriteStatus.WrittenLedgerFailed)
+  assert.equal((await tap(r, r.inspect(Eco.ANYCUBIC_ACE), io)).materialType, 'PLA Matte')
+  const writes = io.writes.length
+  context.db.exec('DROP TRIGGER fail_tag')
+  const reopened = await SpoolSnapTapRuntime.open(context)
+  const [record] = await reopened.ledger()
+  assert.equal(record.tagCount, 1)
+  assert.equal(io.writes.length, writes)
+  assert.ok(await reopened.markEmpty(record.spoolId))
+  assert.equal((await reopened.ledger())[0].tagCount, 0)
+})
+
+test('NFC off, timeout, and genuine Classic without the Classic technology all settle waits', async t => {
+  const { r } = await setup(t)
+  const off = t.mock.method(nfcController, 'isNfcOpen', () => false)
+  const q = request(Eco.AMS_COMPATIBLE)
+  assert.equal((await r.write(q)).status, WriteStatus.ReaderUnavailable)
+  off.mock.restore()
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const wait = r.inspect(Eco.AMS_COMPATIBLE)
+  t.mock.timers.tick(30001)
+  assert.equal(await wait, undefined)
+  assert.equal(r.readerError(), 'Timeout')
+  for (const sak of [0, 8, 136]) {
+    const inspect = r.inspect(Eco.AMS_COMPATIBLE)
+    r.onTagDiscovered({ uid: [1, 2, 3, 4], technology: [tag.NFC_A], a: { getSak: () => sak, getAtqa: () => [4, 0] } })
+    assert.equal(await inspect, undefined)
+    assert.equal(r.hardware(), sak ? HardwareState.NoClassic : HardwareState.Ready)
+  }
+})
+
+test('Camera swatch clamps small frames, ignores glare and grooves, and feeds the real matcher', async t => {
+  const { centerRgb } = await import('../../entry/src/main/ets/vision/CoreVisionOcrService.ets')
+  const { rgbToLab } = await import('../../entry/src/main/ets/domain/ColorMath.ets')
+  await setup(t)
+  const frame = (width, height, color) => ({
+    getImageInfo: async () => ({ size: { width, height } }),
+    async readPixels({ pixels, stride, region }) {
+      const side = Math.min(48, width, height)
+      assert.equal(stride, side * 4)
+      assert.deepEqual(region, { x: Math.floor((width - side) / 2), y: Math.floor((height - side) / 2),
+        size: { width: side, height: side } })
+      const data = new Uint8Array(pixels)
+      for (let i = 0; i < side * side; i++) {
+        data.set(color ?? (i % 7 === 0 ? [255, 255, 255, 255] : i % 9 === 0 ? [0, 0, 0, 255] : [0, 120, 191, 255]), 4 * i)
+      }
+    }
+  })
+  const rgb = await centerRgb(frame(1280, 720))
+  assert.deepEqual(rgb, { r: 0, g: 120, b: 191 })
+  const [top] = UiServices.match(rgbToLab(rgb.r, rgb.g, rgb.b), 'PLA Matte Marine Blue')
+  assert.equal(top.variant.id, marine.id)
+  assert.deepEqual(await centerRgb(frame(5, 8, [255, 255, 255, 255])), { r: 255, g: 255, b: 255 })
+  await assert.rejects(centerRgb(frame(3, 2, [0, 0, 0, 0])), /No visible/)
+})
+
+test('Foreground NFC re-enable, registration failure and callback errors settle without retaining a reader', async t => {
+  const ability = new EntryAbility()
+  ability.context.resourceManager = { async getRawFileContent(name) {
+    return readFileSync(join(assets, name.replace(/^rfid\//, '')))
+  } }
+  t.after(() => { ability.onWindowStageDestroy(); ability.context.db?.close() })
+  let change, reader, enabled = false, throws = true, removals = 0
+  t.mock.method(nfcController, 'isNfcOpen', () => enabled)
+  t.mock.method(nfcController, 'on', (_, cb) => { change = cb })
+  t.mock.method(tag, 'on', (_, element, tech, cb) => {
+    if (throws) throw Error('Registration denied')
+    reader = cb
+  })
+  t.mock.method(tag, 'off', () => { removals++ })
+  ability.onCreate({})
+  await new Promise(resolve => ability.onWindowStageCreate({ loadContent: resolve }))
+  ability.onForeground()
+  const r = UiServices.actions
+  const q = request(Eco.ANYCUBIC_ACE)
+  assert.equal((await r.write(q)).status, WriteStatus.ReaderUnavailable)
+  enabled = true
+  change(nfcController.NfcState.STATE_ON)
+  assert.equal((await r.write(q)).detail, 'Registration failed')
+  throws = false
+  const error = r.write(q)
+  reader({ code: 1 })
+  assert.equal((await error).status, WriteStatus.ReaderUnavailable)
+  assert.equal(removals, 1)
+  const off = r.inspect(Eco.ANYCUBIC_ACE)
+  enabled = false
+  change(1)
+  assert.equal(await off, undefined)
+  assert.equal(removals, 2)
+  enabled = true
+  change(nfcController.NfcState.STATE_ON)
+  const ok = r.write(q)
+  reader(null, tagInfo(new FakeNtagTagIo()))
+  assert.equal((await ok).status, WriteStatus.Success)
+  assert.equal(removals, 3)
+})
+
+test('An expired overwrite confirmation never authorizes a write', async t => {
+  const { r } = await setup(t)
+  const io = new FakeNtagTagIo(504)
+  io.memory[17] = 42
+  const q = request(Eco.ANYCUBIC_ACE)
+  const first = await tap(r, r.write(q), io)
+  assert.equal(first.status, WriteStatus.RequiresOverwriteConfirmation)
+  const later = Date.now() + 61000
+  t.mock.method(Date, 'now', () => later)
+  assert.equal((await tap(r, r.write({ ...q, confirmedUid: first.uidHex }), io)).status, WriteStatus.Error)
+  assert.deepEqual(io.writes, [])
+})
+
+test('Settings changes replace the entire reference and preserve all other preferences', async () => {
+  const { cloneSettings } = await import('../../entry/src/main/ets/components/UiModels.ets')
+  const base = Object.freeze(defaults())
+  const next = cloneSettings(base, { selectedEcosystemId: Eco.ELEGOO, soundEnabled: false, hapticsEnabled: false })
+  assert.notEqual(base, next)
+  assert.deepEqual(next, { ...base, selectedEcosystemId: Eco.ELEGOO, soundEnabled: false, hapticsEnabled: false })
+  assert.deepEqual(cloneSettings(next, { tagType: 'CUID', cuidAccessMode: 'ORIGINAL_878787' }),
+    { ...next, tagType: 'CUID', cuidAccessMode: 'ORIGINAL_878787' })
 })

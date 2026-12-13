@@ -172,7 +172,7 @@ export class SnapmakerTagDecoder {
       }
       check(equal(io.uid, b.slice(0, 4)), 'U1 UID mismatch')
       const result: SnapmakerReadResult = {
-        data: this.decode(b),
+        data: SnapmakerTagDecoder.decode(b),
         backup: new SnapmakerBackup(b),
         usesDerivedKeys: derived
       }

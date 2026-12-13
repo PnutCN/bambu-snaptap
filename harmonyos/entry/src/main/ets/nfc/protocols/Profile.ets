@@ -1,5 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { utf8 } from '../Bytes'
+import type { FilamentWriteProfile } from '../MultiProtocolModels'
+
+// Open formats preserve PA6 and PPA grades, but use the catalog family for PAHT.
+export function openMaterial(v: FilamentWriteProfile): string {
+  if (v.material === 'PVA') return 'PVA'
+  if (v.material.startsWith('PPA-')) return 'PPA'
+  if (v.material.startsWith('PA6-')) return 'PA6'
+  if (v.category === 'Support Material') return 'SUPP'
+  return v.category || baseMaterial(v.material)
+}
 
 export function baseMaterial(material: string): string {
   const base = material

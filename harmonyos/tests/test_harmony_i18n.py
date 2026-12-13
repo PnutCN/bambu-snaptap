@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from harmonyos.scripts.check_harmony_i18n import BRAND, INTERNET, LOCALES, MAIN, check, check_native_ocr, check_resources
+from harmonyos.scripts.check_harmony_i18n import BRAND, INTERNET, LOCALES, MAIN, check, check_native_ocr, check_resources, read_strings
 
 
 class HarmonyResourceTests(unittest.TestCase):
@@ -15,7 +15,7 @@ class HarmonyResourceTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.rows = [
-            {"name": "app_name", "value": BRAND},
+            {"name": "entry_ability_label", "value": BRAND},
             {"name": "reason_camera", "value": "Scan filament"},
             {"name": "reason_nfc_tag", "value": "Inspect spool"},
             {"name": "message", "value": "%s %d %%"},
@@ -51,7 +51,7 @@ class HarmonyResourceTests(unittest.TestCase):
 
     def test_missing_media_and_profile(self):
         manifest = self.root / "app.json5"
-        manifest.write_text('{"icon":"$media:app_icon","label":"$string:app_name","pages":"$profile:main_pages"}')
+        manifest.write_text('{"icon":"$media:app_icon","label":"$string:entry_ability_label","pages":"$profile:main_pages"}')
         self.assertEqual(len(check_resources(self.root, [manifest])), 2)
 
     def test_repository(self):
@@ -91,7 +91,27 @@ class HarmonyResourceTests(unittest.TestCase):
         for locale in LOCALES:
             with self.subTest(locale=locale):
                 self.write(locale, self.rows)
-                self.rejected(f"{locale}/element/string.json: app_name")
+                self.rejected(f"{locale}/element/string.json: entry_ability_label")
+
+    def test_appscope_brand_and_duplicate_entry_name(self):
+        for locale in LOCALES:
+            self.write(locale, [{"name": "app_name", "value": "Other"}])
+            errors = []
+            read_strings(self.path(locale), errors, "app_name")
+            self.assertIn("app_name must be Spool SnapTap", errors[0])
+            self.write(locale, self.rows + [{"name": "app_name", "value": BRAND}])
+        self.rejected("app_name belongs in AppScope")
+
+    def test_launcher_pngs_match(self):
+        icons = []
+        for root in (MAIN, MAIN.parents[2] / "AppScope"):
+            media = root / "resources/base/media"
+            self.assertEqual(list(media.glob("app_icon.*")), [media / "app_icon.png"])
+            data = (media / "app_icon.png").read_bytes()
+            self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(data[16:24], (512).to_bytes(4, "big") * 2)
+            icons.append(data)
+        self.assertEqual(*icons)
 
     def test_missing_file_invalid_json_and_schema(self):
         file = self.path("zh_CN")

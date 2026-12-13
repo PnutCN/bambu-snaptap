@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import type { OverwriteConsent } from '../../io/OverwriteGuard'
+import { protectContents } from '../../io/OverwriteGuard'
 import { rgba } from '../../Bytes'
 import { PageTagIo } from '../../io/NtagTagIo'
 import type { NtagTagIo } from '../../io/NtagTagIo'
 import type { FilamentWriteProfile } from '../../MultiProtocolModels'
-import { baseMaterial, finishCode, fit } from '../Profile'
+import { openMaterial, finishCode, fit } from '../Profile'
 import { TigerTagCodec as Codec } from './TigerTagCodec'
 import type { TigerTagData } from './TigerTagCodec'
 
@@ -16,9 +18,10 @@ export class TigerTagEngine {
       await io.close()
     }
   }
-  static async writeTag(io: NtagTagIo, d: TigerTagData): Promise<void> {
+  static async writeTag(io: NtagTagIo, d: TigerTagData, consent?: OverwriteConsent): Promise<void> {
     try {
       const p = await PageTagIo.open(io)
+      protectContents(io.uid, await p.readUser(), consent)
       await p.writeVerified(Codec.encode(d))
     } finally {
       await io.close()
@@ -29,7 +32,7 @@ export class TigerTagEngine {
     weight: number = v.defaultWeightG,
     brandId: number = 35123
   ): TigerTagData {
-    const base = baseMaterial(v.material)
+    const base = openMaterial(v)
     const labels: string[] = [v.material, v.material.replace(/ /g, '-'), base]
     let id = 65535
     for (const label of labels) {
@@ -40,9 +43,9 @@ export class TigerTagEngine {
     }
     const colors = v.colorHexes
     const aspect = finishCode(
-      v.material,
+      v.finish ?? v.material,
       [247, 92, 67, 64, 91, 238, 132, 123, 226, 232, 0, 64],
-      rgba(v.primaryRgbaHex).endsWith('00') ? 21 : 104
+      v.colorType === 'clear' ? 21 : 104
     )
     const data: TigerTagData = {
       materialId: id,
@@ -50,7 +53,7 @@ export class TigerTagEngine {
       primaryRgbaHex: rgba(v.primaryRgbaHex),
       measure: weight,
       aspect1: aspect,
-      aspect2: colors.length >= 3 ? 24 : colors.length === 2 ? 252 : 0,
+      aspect2: v.colorType === 'gradient' ? 145 : colors.length >= 3 ? 24 : colors.length === 2 ? 252 : 0,
       diameterMm: v.diameterMm,
       minHotendC: v.nozzleTempMinC,
       maxHotendC: v.nozzleTempMaxC,

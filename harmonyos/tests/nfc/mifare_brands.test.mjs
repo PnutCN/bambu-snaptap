@@ -40,7 +40,10 @@ for (const encrypted of [false, true])
     assert.equal(r.encrypted, encrypted)
     assert.equal(r.derivedKey, encrypted)
     assert.equal(r.data.lengthMeters, 165)
-    await Creality.writeTag(io, { ...data, serial: '000047' })
+    const attempts = io.writes.length
+    await assert.rejects(Creality.writeTag(io, data), /RequiresOverwriteConfirmation/)
+    assert.equal(io.writes.length, attempts)
+    await Creality.writeTag(io, { ...data, serial: '000047' }, false, { allowOverwriteNonBlank: true })
     assert.equal((await Creality.probeAndRead(io)).encrypted, encrypted)
   })
 
@@ -59,7 +62,8 @@ test('CFS recovers torn encrypted prefix', async () => {
   const io = new FakeMifareTagIo()
   io.failAt = 5
   await assert.rejects(Creality.writeEncryptedTag(io, data))
-  await Creality.writeEncryptedTag(io, data)
+  await assert.rejects(Creality.writeEncryptedTag(io, data), /RequiresOverwriteConfirmation/)
+  await Creality.writeEncryptedTag(io, data, { allowOverwriteNonBlank: true })
   assert.equal((await Creality.probeAndRead(io)).data.materialId, '101001')
 })
 
@@ -84,10 +88,10 @@ test('QIDI writes only block 4, supports NDEF key and prevents cross-brand overw
   assert.deepEqual(await Qidi.probeAndRead(io), q)
   assert.deepEqual(io.writes, [4])
   io.blocks[7].fill(255, 0, 6)
-  await assert.rejects(Creality.writeTag(io, data), /Unrecognized/)
+  await assert.rejects(Creality.writeTag(io, data), /RequiresOverwriteConfirmation/)
   io.blocks[4].fill(0)
   await Creality.writeTag(io, data)
-  await assert.rejects(Qidi.writeTag(io, q), /padding/)
+  await assert.rejects(Qidi.writeTag(io, q), /RequiresOverwriteConfirmation/)
 })
 for (const derived of [true, false])
   test('U1 read-only and backup, derived=' + derived, async () => {

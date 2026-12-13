@@ -8,7 +8,8 @@ registerHooks({
     if (specifier === '@kit.ArkData') {
       return { shortCircuit: true, url: new URL('./domain/ark-data.mjs', import.meta.url).href }
     }
-    if (['@kit.AbilityKit', '@kit.ConnectivityKit', '@kit.PerformanceAnalysisKit', '@kit.ArkTS'].includes(specifier)) {
+    if (['@kit.AbilityKit', '@kit.ConnectivityKit', '@kit.PerformanceAnalysisKit', '@kit.ArkTS',
+      '@kit.CoreVisionKit', '@kit.ImageKit', '@kit.CameraKit'].includes(specifier)) {
       return { shortCircuit: true, url: new URL('./domain/stage-kits.mjs', import.meta.url).href }
     }
     if (specifier.startsWith('.') && context.parentURL?.startsWith('file:')) {

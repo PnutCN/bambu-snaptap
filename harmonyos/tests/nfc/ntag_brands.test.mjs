@@ -130,7 +130,10 @@ test('EPC-256 page 4 matches guide and clears old CANVAS', async () => {
     filamentCode: 1,
     format: 'EPC_256'
   }
-  await Elegoo.writeTag(io, epc)
+  io.writes = []
+  await assert.rejects(Elegoo.writeTag(io, epc), /RequiresOverwriteConfirmation/)
+  assert.deepEqual(io.writes, [])
+  await Elegoo.writeTag(io, epc, { allowOverwriteNonBlank: true })
   assert.equal(
     hex(io.memory.slice(16, 48)),
     '36EEEEEEEE0001504C412043463230FF370000AF03E809C60000000000000000'

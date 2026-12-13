@@ -5,10 +5,15 @@ import type { NtagTagIo } from './io/NtagTagIo'
 import type { NfcVTagIo } from './io/NfcVTagIo'
 import type { AccessBitMode } from './protocols/ams/AccessBitMode'
 import type { WriteSession, AmsWriteOutcome } from './protocols/ams/AmsWriteEngine'
+import type { OverwriteConsent } from './io/OverwriteGuard'
+import { OverwriteRequired } from './io/OverwriteGuard'
 import { check, hex } from './Bytes'
 
 export interface FilamentWriteProfile {
   id: string
+  category: string
+  finish: string
+  colorType: string
   material: string
   materialIds: string[]
   variantIds: string[]
@@ -45,6 +50,9 @@ export class UnifiedDecodedTag {
   isReadOnlyStockSignature: boolean = false
   amsAccessMode?: AccessBitMode
   amsLocked?: boolean
+  partialWipe?: boolean
+  factoryKeys?: boolean
+  signatureStatus?: string
   rawData48?: Uint8Array
   firmwareDump?: Uint8Array
   constructor(ecosystem: PrinterEcosystem, uid: Uint8Array) {
@@ -54,7 +62,7 @@ export class UnifiedDecodedTag {
   }
 }
 
-export interface MultiProtocolWriteConfig {
+export interface MultiProtocolWriteConfig extends OverwriteConsent {
   ecosystem: PrinterEcosystem
   variant: FilamentWriteProfile
   customWeightG?: number
@@ -69,6 +77,7 @@ export class MultiProtocolWriteOutcome {
   status: string
   uidHex?: string
   detail?: string
+  digest?: string
   ams?: AmsWriteOutcome
   constructor(status: string, uidHex?: string, detail?: string, ams?: AmsWriteOutcome) {
     this.status = status
@@ -137,6 +146,11 @@ export class ProtocolAdapterRegistry {
       )
       return await adapter.write(tag, c)
     } catch (e) {
+      if (e instanceof OverwriteRequired) {
+        const result = new MultiProtocolWriteOutcome('RequiresOverwriteConfirmation', e.uid)
+        result.digest = e.digest
+        return result
+      }
       return new MultiProtocolWriteOutcome('Error', undefined, (e as Error).message)
     }
   }

@@ -7,6 +7,8 @@ import type { NfcVTagIo } from './NfcVTagIo'
 
 export class HarmonyNfcVTagIo extends HarmonySession implements NfcVTagIo {
   private flags: number = 34
+  private writeFlags: number = 0
+  private unaddressedRead: boolean = false
   private geometry?: NfcVSystemInfo
   constructor(info: tag.TagInfo) {
     super(info, tag.getNfcV(info))
@@ -15,11 +17,13 @@ export class HarmonyNfcVTagIo extends HarmonySession implements NfcVTagIo {
   async connect(): Promise<void> {
     await super.connect()
     this.flags = 34
+    this.writeFlags = 0
+    this.unaddressedRead = false
     this.geometry = undefined
   }
-  private async request(cmd: number, args: Uint8Array = new Uint8Array(0)): Promise<Uint8Array> {
-    const address = this.flags & 32 ? this.uid : new Uint8Array(0)
-    const r = await this.exchange(join([new Uint8Array([this.flags, cmd]), address, args]))
+  private async request(cmd: number, args: Uint8Array = new Uint8Array(0), flags: number = this.flags): Promise<Uint8Array> {
+    const address = flags & 32 ? this.uid : new Uint8Array(0)
+    const r = await this.exchange(join([new Uint8Array([flags, cmd]), address, args]))
     check(r.length > 0 && !(r[0] & 1), 'ISO 15693 command ' + cmd + ' failed ' + r[1])
     return r.slice(1)
   }
@@ -69,13 +73,20 @@ export class HarmonyNfcVTagIo extends HarmonySession implements NfcVTagIo {
   async readSingleBlock(index: number): Promise<Uint8Array> {
     const g = await this.getSystemInfo()
     check(inRange(index, 0, g.blockCount - 1), 'Invalid block')
-    const modes: number[] = [this.flags, 34, 32, 2, 0]
+    this.writeFlags = 0
+    // System info and block reads can support different modes. Once any block
+    // was read without a UID the entire snapshot is unsuitable for modification.
+    const modes: number[] = this.unaddressedRead ? [this.flags, 34, 32, 2, 0] : [this.flags === 32 ? 32 : 34, 34, 32, 2, 0]
     for (let i = 0; i < modes.length; i++) {
       if (modes.indexOf(modes[i]) !== i) continue
       this.flags = modes[i]
       try {
         const b = await this.request(32, new Uint8Array([index]))
-        if (b.length === g.blockSize) return b
+        if (b.length === g.blockSize) {
+          if (!(this.flags & 32)) this.unaddressedRead = true
+          if (!this.unaddressedRead) this.writeFlags = this.flags
+          return b
+        }
       } catch {
         /* A reader may support different rates for system info and block reads. */
       }
@@ -85,6 +96,7 @@ export class HarmonyNfcVTagIo extends HarmonySession implements NfcVTagIo {
   async writeSingleBlock(index: number, data: Uint8Array): Promise<void> {
     const g = await this.getSystemInfo()
     check(inRange(index, 0, g.blockCount - 1) && data.length === g.blockSize, 'Invalid ISO 15693 write')
-    await this.request(33, join([new Uint8Array([index]), data]))
+    check(this.writeFlags === 34 || this.writeFlags === 32, 'Addressed read required for ISO 15693 write')
+    await this.request(33, join([new Uint8Array([index]), data]), this.writeFlags)
   }
 }

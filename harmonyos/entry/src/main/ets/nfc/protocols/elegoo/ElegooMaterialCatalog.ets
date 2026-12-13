@@ -54,27 +54,26 @@ export class ElegooMaterialCatalog {
     return j >= 0 ? i * 256 + j : undefined
   }
   static fromVariant(v: FilamentWriteProfile, weight: number = v.defaultWeightG): ElegooTagData {
-    const n = v.material.toUpperCase().replace(/-/g, ' '),
-      base = baseMaterial(v.material)
-    const m = base === 'PCTG' ? 'PC' : /^(PAHT|PA6|PA12)$/.test(base) ? 'PA' : base
+    const n = v.material.toUpperCase().replace(/-/g, ' ')
+    const base = baseMaterial(v.category || v.material)
+    const m = n.startsWith('PPA') ? 'PPA' : n.startsWith('PVA') ? 'PVA' : n.startsWith('PCTG') ? 'PC' :
+      n.startsWith('RAPID ') ? baseMaterial(n) : base === 'SUPP' ? 'SUPPORT' : base
     const row = families.find((r: string[]) => r[0] === m)
     const rapid = /RAPID|HIGH SPEED| HF$/.test(n)
-    const name =
-      n.endsWith(' CF') || n.endsWith(' GF')
-        ? n
-        : rapid && m === 'PLA'
-          ? 'RAPID PLA+'
-          : rapid && m === 'PETG'
-            ? 'RAPID PETG'
-            : rapid && m === 'TPU' && n.includes('95A')
-              ? 'RAPID TPU 95A'
-              : n.includes('SILK')
-                ? m + ' SILK'
-                : n.includes('GLOW')
-                  ? m + ' FLUO'
-                  : /TOUGH|PLUS/.test(n)
-                    ? m + '+'
-                    : n
+    const finish = v.finish
+    let name = n
+    if (finish === 'cf' || n.endsWith(' CF')) {
+      name = (n.startsWith('PAHT') ? 'PAHT' : n.startsWith('PA6') ? 'PA6' : n.startsWith('PA12') ? 'PA12' : m) + ' CF'
+    } else if (finish === 'gf' || n.endsWith(' GF')) name = m + ' GF'
+    else if (rapid && m === 'PLA') name = 'RAPID PLA+'
+    else if (rapid && m === 'PETG') name = 'RAPID PETG'
+    else if (rapid && m === 'TPU' && n.includes('95A')) name = 'RAPID TPU 95A'
+    else if (finish === 'silk' || n.includes('SILK')) name = m + ' SILK'
+    else if (finish === 'glow' || n.includes('GLOW')) name = m + ' FLUO'
+    else if (finish === 'tough' || n.includes('PLUS') || v.category === 'PLA+') name = m + '+'
+    else if (finish === 'translucent' || v.colorType === 'clear' || v.colorType === 'translucent' ||
+      !rgba(v.primaryRgbaHex).endsWith('FF')) name = m + ' TRANSLUCENT'
+    else if (['matte', 'marble', 'wood', 'galaxy', 'sparkle'].includes(finish)) name = m + ' ' + finish.toUpperCase()
     const data: ElegooTagData = {
       material: m,
       subtype: row?.find((s: string) => s.replace(/-/g, ' ').toUpperCase() === name) ?? m,
@@ -84,7 +83,7 @@ export class ElegooMaterialCatalog {
     }
     if (!row) {
       data.material = m.replace(/[^A-Z0-9]/g, '').slice(0, 4) || 'UNKN'
-      data.subtype = n.endsWith(' CF') ? 'CF' : ''
+      data.subtype = finish === 'cf' ? 'CF' : ''
       data.rgbaHex = data.rgbaHex.slice(0, 6) + 'FF'
       data.format = 'EPC_256'
     } else {

@@ -24,7 +24,7 @@ export class QidiBoxCodec {
   static decode(b: Uint8Array): QidiTagData {
     check(b.length === 16 && b.slice(3).every((v: number) => v === 0), 'QIDI padding')
     const data: QidiTagData = { materialCode: b[0], colorCode: b[1], manufacturerCode: b[2] }
-    this.encode(data)
+    QidiBoxCodec.encode(data)
     return data
   }
 }

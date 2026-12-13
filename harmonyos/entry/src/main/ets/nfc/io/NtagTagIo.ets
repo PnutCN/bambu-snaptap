@@ -156,10 +156,10 @@ export class NdefTlvCodec {
     return undefined
   }
   static encodeMime(type: string, payload: Uint8Array): Uint8Array {
-    return this.encode([new NdefRecord(2, type, payload)])
+    return NdefTlvCodec.encode([new NdefRecord(2, type, payload)])
   }
   static encode(records: NdefRecord[]): Uint8Array {
-    return this.wrap(this.encodeMessage(records))
+    return NdefTlvCodec.wrap(NdefTlvCodec.encodeMessage(records))
   }
   static encodeMessage(records: NdefRecord[]): Uint8Array {
     check(records.length > 0, 'Empty NDEF')
@@ -187,8 +187,8 @@ export class NdefTlvCodec {
     return join(parts)
   }
   static decode(b: Uint8Array): NdefRecord[] {
-    const msg = this.unwrap(b)
-    return msg && msg.length ? this.decodeMessage(msg) : []
+    const msg = NdefTlvCodec.unwrap(b)
+    return msg && msg.length ? NdefTlvCodec.decodeMessage(msg) : []
   }
   static decodeMessage(b: Uint8Array): NdefRecord[] {
     const records: NdefRecord[] = []
@@ -216,7 +216,7 @@ export class NdefTlvCodec {
     return records
   }
   static find(msg: Uint8Array, mime: string, allowText: boolean = false): NdefRecord {
-    const records = this.decodeMessage(msg)
+    const records = NdefTlvCodec.decodeMessage(msg)
     const r =
       records.find((item: NdefRecord) => item.tnf === 2 && item.type.toLowerCase() === mime.toLowerCase()) ??
       records.find((item: NdefRecord) => allowText && item.tnf === 1 && item.type === 'T')

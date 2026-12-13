@@ -5,7 +5,8 @@ import type { DumpEntry } from './CatalogModels'
 import { DEFAULT_ECOSYSTEM_ID } from './SettingsModels'
 
 export type SpoolStatus = 'ACTIVE' | 'EMPTY'
-export type AllocationState = 'RESERVED' | 'WRITTEN' | 'RECLAIMED' | 'FAILED'
+export type WriteProgress = 'IN_FLIGHT' | 'TEAR_PENDING' | 'LEAKY_WRITTEN' | 'SELF_TEST_PENDING'
+export type AllocationState = 'RESERVED' | WriteProgress | 'WRITTEN' | 'RECLAIMED' | 'FAILED'
 
 export interface SpoolRecord {
   spoolId: string
@@ -39,7 +40,8 @@ export interface SpoolLedgerRepository {
   listSpools(): Promise<SpoolWithAllocations[]>
   reserveSpoolAtomic(record: SpoolRecord, allocations: TagAllocation[]): Promise<boolean>
   recordProtocolTag(record: SpoolRecord, uid: string, weightG: number): Promise<boolean>
-  markTagWritten(spoolId: string, side: number, nowMs?: number): Promise<boolean>
+  markProgress(id: string, side: number, state: WriteProgress, previousUid?: string): Promise<boolean>
+  markTagWritten(spoolId: string, side: number, nowMs?: number, previousUid?: string): Promise<boolean>
   markTagFailed(spoolId: string, side: number): Promise<boolean>
   cancelUnwrittenSpool(spoolId: string): Promise<boolean>
   markSpoolEmptyAndReclaim(spoolId: string, nowMs?: number): Promise<boolean>
@@ -52,7 +54,7 @@ export function hasCatalogAllocation(row: SpoolWithAllocations): boolean {
 }
 
 export function isActiveTag(tag: TagAllocation): boolean {
-  return tag.state === 'RESERVED' || tag.state === 'WRITTEN'
+  return tag.state !== 'RECLAIMED' && tag.state !== 'FAILED'
 }
 
 function closeIfEmpty(entry: SpoolWithAllocations, now: number): void {
@@ -66,9 +68,23 @@ function copyEntry(entry: SpoolWithAllocations): SpoolWithAllocations {
   return JSON.parse(JSON.stringify(entry)) as SpoolWithAllocations
 }
 
-type LedgerEdit = (rows: SpoolWithAllocations[]) => SpoolWithAllocations | null
+type LedgerEdit = (rows: SpoolWithAllocations[], changed: SpoolWithAllocations[]) => SpoolWithAllocations | null
 
-// A mutation changes at most one spool. The read, conflict check and write share a transaction.
+// Retire previous physical tag assignments in the same transaction as the new assignment.
+function retirePrevious(rows: SpoolWithAllocations[], changed: SpoolWithAllocations[], id: string,
+  uid: string, ams: boolean, now: number): void {
+  for (const row of rows) {
+    if (row.spool.spoolId === id || row.spool.status !== 'ACTIVE' || hasCatalogAllocation(row) !== ams) continue
+    for (const t of row.allocations) {
+      if (t.uidHex !== uid || !isActiveTag(t) || t.state === 'RESERVED') continue
+      t.state = 'RECLAIMED'
+      t.reclaimedAt = now
+      closeIfEmpty(row, now)
+      if (!changed.includes(row)) changed.push(row)
+    }
+  }
+}
+
 abstract class LedgerBase implements SpoolLedgerRepository {
   abstract listSpools(): Promise<SpoolWithAllocations[]>
   protected abstract edit(change: LedgerEdit): Promise<boolean>
@@ -120,37 +136,54 @@ abstract class LedgerBase implements SpoolLedgerRepository {
       spoolId: record.spoolId, side: side, uidHex: uid, weightG: weightG, dumpIndex: -1, trayGroupId: 0,
       state: 'WRITTEN', writtenAt: Date.now(), reclaimedAt: null, isMirroredSameUid: false
     }
-    return this.edit((rows: SpoolWithAllocations[]) => {
+    return this.edit((rows: SpoolWithAllocations[], changed: SpoolWithAllocations[]) => {
       const row = rows.find((r: SpoolWithAllocations) => r.spool.spoolId === record.spoolId)
-      if (side === 1) return row ? null : copyEntry({ spool: record, allocations: [tag] })
+      if (side === 1) {
+        if (row) return null
+        retirePrevious(rows, changed, record.spoolId, uid, false, Date.now())
+        return copyEntry({ spool: record, allocations: [tag] })
+      }
       if (!row || row.spool.status !== 'ACTIVE' || row.spool.protocolId !== record.protocolId ||
         row.spool.variantId !== record.variantId || row.allocations.length !== 1 ||
         row.allocations[0].uidHex === uid || row.allocations[0].weightG !== weightG) return null
+      retirePrevious(rows, changed, record.spoolId, uid, false, Date.now())
       row.allocations.push(tag)
       row.spool.tagCount = side
       return row
     })
   }
 
-  private finishTag(id: string, side: number, success: boolean, now: number): Promise<boolean> {
-    return this.edit((rows: SpoolWithAllocations[]) => {
+  private transition(id: string, side: number, state: AllocationState, now: number,
+    previousUid?: string): Promise<boolean> {
+    return this.edit((rows: SpoolWithAllocations[], changed: SpoolWithAllocations[]) => {
       const row = rows.find((r: SpoolWithAllocations) => r.spool.spoolId === id)
       if (!row || row.spool.status !== 'ACTIVE') return null
       const tag = row.allocations.find((t: TagAllocation) => t.side === side)
-      if (!tag || tag.state !== 'RESERVED') return null
-      tag.state = success ? 'WRITTEN' : 'FAILED'
-      tag.writtenAt = success ? now : null
+      if (!tag) return null
+      if (state === 'FAILED' && tag.state !== 'RESERVED') return null
+      if (tag.state === 'RESERVED') {
+        if (state !== 'IN_FLIGHT' && state !== 'WRITTEN' && state !== 'FAILED') return null
+      } else if (tag.state !== 'IN_FLIGHT' && tag.state !== 'TEAR_PENDING') return null
+      tag.state = state
+      if (state === 'WRITTEN' || state === 'LEAKY_WRITTEN' || state === 'SELF_TEST_PENDING') {
+        tag.writtenAt = now
+        if (previousUid && previousUid !== tag.uidHex) retirePrevious(rows, changed, id, previousUid, true, now)
+      }
       closeIfEmpty(row, now)
       return row
     })
   }
 
-  markTagWritten(spoolId: string, side: number, nowMs: number = Date.now()): Promise<boolean> {
-    return this.finishTag(spoolId, side, true, nowMs)
+  markProgress(id: string, side: number, state: WriteProgress, previousUid?: string): Promise<boolean> {
+    return this.transition(id, side, state, Date.now(), previousUid)
+  }
+
+  markTagWritten(spoolId: string, side: number, nowMs: number = Date.now(), previousUid?: string): Promise<boolean> {
+    return this.transition(spoolId, side, 'WRITTEN', nowMs, previousUid)
   }
 
   markTagFailed(spoolId: string, side: number): Promise<boolean> {
-    return this.finishTag(spoolId, side, false, Date.now())
+    return this.transition(spoolId, side, 'FAILED', Date.now())
   }
 
   cancelUnwrittenSpool(spoolId: string): Promise<boolean> {
@@ -169,6 +202,8 @@ abstract class LedgerBase implements SpoolLedgerRepository {
       for (const row of rows) {
         if (row.spool.status !== 'ACTIVE' || (id !== null && row.spool.spoolId !== id)) continue
         if (uid !== null && row.spool.protocolId !== DEFAULT_ECOSYSTEM_ID) continue
+        // Manual retirement may never free an uncertain UID.
+        if (id !== null && row.allocations.some((t: TagAllocation) => isActiveTag(t) && t.state !== 'WRITTEN')) return null
         let changed = false
         for (const tag of row.allocations) {
           if (isActiveTag(tag) && (uid === null || tag.uidHex === uid)) {
@@ -204,8 +239,10 @@ export class InMemorySpoolLedger extends LedgerBase {
   }
 
   protected async edit(change: LedgerEdit): Promise<boolean> {
-    const row = change(Array.from(this.rows.values()))
+    const changed: SpoolWithAllocations[] = []
+    const row = change(Array.from(this.rows.values()).map(copyEntry), changed)
     if (!row) return false
+    for (const other of changed) this.rows.set(other.spool.spoolId, other)
     if (row.allocations.length === 0) this.rows.delete(row.spool.spoolId)
     else this.rows.set(row.spool.spoolId, row)
     return true
@@ -321,8 +358,12 @@ export class HarmonyRdbSpoolLedger extends LedgerBase {
       const db = await this.store
       db.beginTransaction()
       try {
-        const row = change(await loadLedger(db))
-        if (row) await saveEntry(db, row)
+        const changed: SpoolWithAllocations[] = []
+        const row = change(await loadLedger(db), changed)
+        if (row) {
+          for (const other of changed) await saveEntry(db, other)
+          await saveEntry(db, row)
+        }
         db.commit()
         return row !== null
       } catch (error) {

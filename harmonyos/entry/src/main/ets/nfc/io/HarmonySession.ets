@@ -32,7 +32,7 @@ export class HarmonySession implements TagIo {
       this.session.resetConnection()
     } catch (e) {
       const err = e as BusinessError
-      if (err.code !== 3100201 && err.code !== 3100204) throw err
+      if (err.code !== 3100201 && err.code !== 3100204) throw failure(err)
     }
   }
   protected async exchange(b: Uint8Array): Promise<Uint8Array> {

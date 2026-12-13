@@ -198,3 +198,22 @@ test('Foreground bridge does not treat a Classic tag as NTAG', async () => {
     'UnsupportedChipForProtocol'
   )
 })
+
+test('NFC-V fallback to an unaddressed read never permits an unaddressed write', async () => {
+  const uid = [1, 2, 3, 4, 5, 6, 7, 224]
+  const frames = []
+  const v = session({
+    async transmit(frame) {
+      frames.push(frame)
+      if (frame[0] & 32) return [1, 1]
+      if (frame[1] === 43) return [0, 4, ...uid, 79, 3]
+      return [0, 0, 0, 0, 0]
+    }
+  })
+  const io = new HarmonyNfcVTagIo({ uid, v })
+  await io.connect()
+  assert.deepEqual(await io.readSingleBlock(1), new Uint8Array(4))
+  await assert.rejects(io.writeSingleBlock(1, new Uint8Array(4)), /Addressed read required/)
+  assert.ok(frames.every(frame => frame[1] !== 0x21))
+  await io.close()
+})

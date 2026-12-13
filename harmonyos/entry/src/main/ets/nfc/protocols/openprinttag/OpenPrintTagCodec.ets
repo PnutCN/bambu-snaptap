@@ -150,7 +150,7 @@ export class OpenPrintTagCodec {
   static encodePayload(d: OpenPrintTagData): Uint8Array {
     validate(d)
     const m: CborMap = new Map<CborKey, CborValue>()
-    const type = d.materialType ?? this.materialId(d.materialAbbreviation ?? '')
+    const type = d.materialType ?? OpenPrintTagCodec.materialId(d.materialAbbreviation ?? '')
     if (d.gtin !== undefined) m.set(4, d.gtin)
     m.set(8, d.materialClass ?? 0)
     if (type !== undefined) m.set(9, type)
@@ -175,7 +175,7 @@ export class OpenPrintTagCodec {
     let start = 8 + main.length
     while (true) {
       const size = start + 32,
-        record = size + this.MIME.length + (size < 256 ? 3 : 6)
+        record = size + OpenPrintTagCodec.MIME.length + (size < 256 ? 3 : 6)
       if (((record < 255 ? 2 : 4) + record) % 4 === 0) break
       start++
     }
@@ -251,9 +251,9 @@ export class OpenPrintTagCodec {
     return out
   }
   static encodeNdef(d: OpenPrintTagData): Uint8Array {
-    return NdefTlvCodec.encodeMessage([new NdefRecord(2, this.MIME, this.encodePayload(d))])
+    return NdefTlvCodec.encodeMessage([new NdefRecord(2, OpenPrintTagCodec.MIME, OpenPrintTagCodec.encodePayload(d))])
   }
   static decodeNdef(msg: Uint8Array): OpenPrintTagData {
-    return this.decodePayload(NdefTlvCodec.find(msg, this.MIME).payload)
+    return OpenPrintTagCodec.decodePayload(NdefTlvCodec.find(msg, OpenPrintTagCodec.MIME).payload)
   }
 }

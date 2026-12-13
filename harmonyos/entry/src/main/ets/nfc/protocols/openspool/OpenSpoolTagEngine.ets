@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import type { OverwriteConsent } from '../../io/OverwriteGuard'
+import { protectContents } from '../../io/OverwriteGuard'
 import { rgba } from '../../Bytes'
 import { PageTagIo } from '../../io/NtagTagIo'
 import type { NtagTagIo } from '../../io/NtagTagIo'
 import type { FilamentWriteProfile } from '../../MultiProtocolModels'
-import { baseMaterial } from '../Profile'
+import { openMaterial } from '../Profile'
 import { OpenSpoolCodec as Codec } from './OpenSpoolCodec'
 import type { OpenSpoolData } from './OpenSpoolCodec'
 
@@ -16,10 +18,11 @@ export class OpenSpoolTagEngine {
       await io.close()
     }
   }
-  static async writeTag(io: NtagTagIo, d: OpenSpoolData, textRecord?: boolean): Promise<void> {
+  static async writeTag(io: NtagTagIo, d: OpenSpoolData, textRecord?: boolean, consent?: OverwriteConsent): Promise<void> {
     try {
       const p = await PageTagIo.open(io)
       const b = Codec.encodeTlv(d, textRecord === true)
+      protectContents(io.uid, await p.readUser(), consent)
       await p.writeVerified(
         textRecord === undefined && b.length > p.maxUserBytes ? Codec.encodeTlv(d, true) : b
       )
@@ -28,7 +31,7 @@ export class OpenSpoolTagEngine {
     }
   }
   static fromFilamentVariant(v: FilamentWriteProfile, brand: string = 'Bambu Lab'): OpenSpoolData {
-    const base = baseMaterial(v.material)
+    const base = openMaterial(v)
     const data: OpenSpoolData = {
       type: base,
       colorHex: rgba(v.primaryRgbaHex).slice(0, 6),

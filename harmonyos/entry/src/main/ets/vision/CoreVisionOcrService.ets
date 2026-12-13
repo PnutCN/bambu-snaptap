@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import type { RgbColor } from '../domain/ColorMath'
+import { sampleCenterSwatchRgb } from '../domain/ColorMath'
 import { textRecognition } from '@kit.CoreVisionKit'
 import { image } from '@kit.ImageKit'
 import { camera } from '@kit.CameraKit'
@@ -135,9 +137,9 @@ export class CameraPreview {
   }
 }
 
-export async function centerRgb(map: image.PixelMap): Promise<number[]> {
+export async function centerRgb(map: image.PixelMap): Promise<RgbColor> {
   const size = (await map.getImageInfo()).size
-  const side = 16
+  const side = Math.min(48, size.width, size.height)
   const pixels = new Uint8Array(side * side * 4)
   await map.readPixels({
     pixels: pixels.buffer, offset: 0, stride: side * 4,
@@ -146,11 +148,7 @@ export async function centerRgb(map: image.PixelMap): Promise<number[]> {
       size: { width: side, height: side }
     }
   })
-  const sum: number[] = [0, 0, 0]
-  for (let i = 0; i < pixels.length; i += 4) {
-    sum[0] += pixels[i]
-    sum[1] += pixels[i + 1]
-    sum[2] += pixels[i + 2]
-  }
-  return sum.map((value: number) => Math.round(value / (side * side)))
+  const sample = sampleCenterSwatchRgb(pixels, side, side)
+  if (!sample) throw new Error('No visible swatch pixels')
+  return sample
 }

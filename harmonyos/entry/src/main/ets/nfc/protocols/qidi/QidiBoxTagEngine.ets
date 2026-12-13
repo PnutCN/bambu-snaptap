@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import type { OverwriteConsent } from '../../io/OverwriteGuard'
+import { protectClassic } from '../../io/OverwriteGuard'
 import { blank, bytes, check, equal } from '../../Bytes'
-import { block, openSector1 } from '../../io/MifareTagIo'
+import { block, factoryKey, openSector1 } from '../../io/MifareTagIo'
 import type { MifareTagIo } from '../../io/MifareTagIo'
 import { QidiBoxCodec } from './QidiBoxCodec'
 import type { QidiTagData } from './QidiBoxCodec'
@@ -15,12 +17,12 @@ export class QidiBoxTagEngine {
       await io.close()
     }
   }
-  static async writeTag(io: MifareTagIo, data: QidiTagData): Promise<void> {
+  static async writeTag(io: MifareTagIo, data: QidiTagData, consent?: OverwriteConsent): Promise<void> {
     try {
       const b = QidiBoxCodec.encode(data)
-      await openSector1(io, () => bytes('D3F7D3F7D3F7'))
-      const before = await block(io, 4)
-      if (!blank(before)) QidiBoxCodec.decode(before)
+      const key = bytes('D3F7D3F7D3F7')
+      const derived = await openSector1(io, () => key)
+      await protectClassic(io, derived ? key : factoryKey(), consent)
       await io.writeSingleBlock(4, b)
       check(equal(await block(io, 4), b), 'QIDI readback failed')
     } finally {

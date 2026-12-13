@@ -15,10 +15,14 @@ export struct InspectorTab {
   @State private notice: Resource = $r('app.string.inspect_hint')
   @State private busy: boolean = false
   @State private pulse: boolean = false
+  @State private backups: string[] = []
+  @State private viewing: boolean = false
   private generation: number = 0
 
   private invalidate(): void {
     this.generation++
+    this.viewing = false
+    this.backups = []
     if (this.busy) {
       UiServices.actions?.cancel()
     }
@@ -45,7 +49,10 @@ export struct InspectorTab {
       const tag = await port.inspect(this.ecosystem)
       if (token === this.generation) {
         this.decoded = tag?.ecosystem === this.ecosystem ? tag : undefined
-        this.notice = this.decoded ? $r('app.string.inspected') : $r('app.string.wrong_chip')
+        this.notice = this.decoded ? $r('app.string.inspected') :
+          port.readerError() === 'NoClassic' ? $r('app.string.no_classic') :
+            port.readerError() === 'Timeout' ? $r('app.string.reader_timeout') :
+              port.readerError() ? $r('app.string.nfc_unavailable') : $r('app.string.wrong_chip')
       }
     } catch {
       if (token === this.generation) {
@@ -73,7 +80,10 @@ export struct InspectorTab {
     try {
       const result = await port.manage(action, tag, this.settings)
       if (token === this.generation) {
-        this.notice = result.status === WriteStatus.Success ? $r('app.string.verified') : $r('app.string.operation_failed')
+        this.notice = result.status === WriteStatus.Success ? $r('app.string.verified') :
+          result.status === WriteStatus.ReaderUnavailable ? $r('app.string.nfc_unavailable') :
+          result.status === WriteStatus.WrittenLedgerFailed ? $r('app.string.written_ledger_failed') : $r('app.string.operation_failed')
+        if (result.backup) await this.loadBackups()
         if (action !== TagAction.Backup) {
           this.decoded = undefined
         }
@@ -87,6 +97,18 @@ export struct InspectorTab {
       if (token === this.generation) {
         this.busy = false
       }
+    }
+  }
+
+  private async loadBackups(): Promise<void> {
+    const token = this.generation
+    try {
+      const saved = await UiServices.actions?.listBackups() ?? []
+      if (this.generation !== token) return
+      this.backups = saved
+      this.viewing = true
+    } catch {
+      this.notice = $r('app.string.storage_error')
     }
   }
 
@@ -122,6 +144,8 @@ export struct InspectorTab {
       }
       if (tag.ecosystem === Eco.SNAPMAKER_U1 || tag.isReadOnlyStockSignature) {
         badge($r('app.string.signature'))
+        Text($r('app.string.signature_status', tag.signatureStatus ?? 'UNKNOWN'))
+          .fontColor(tag.signatureStatus === 'VALID' ? D.safe : D.danger)
       }
       Button($r('app.string.backup')).width('100%').height(D.touch).backgroundColor(D.tint).fontColor(D.accent)
         .enabled(!this.busy).onClick(() => this.manage(tag, TagAction.Backup))
@@ -159,6 +183,22 @@ export struct InspectorTab {
           })
         if (this.decoded) {
           this.card(this.decoded)
+        }
+        Button(this.viewing ? $r('app.string.close') : $r('app.string.view_backups'))
+          .height(D.touch).enabled(!this.busy).onClick(() => {
+            if (this.viewing) {
+              this.viewing = false
+              this.backups = []
+            } else {
+              this.loadBackups()
+            }
+          })
+        if (this.viewing) {
+          detail(this.backups.length ? $r('app.string.copy_backup') : $r('app.string.no_backups'))
+          ForEach(this.backups, (snapshot: string) => {
+            Text(snapshot).fontSize(D.caption).fontColor(D.ink).copyOption(CopyOptions.LocalDevice)
+              .wordBreak(WordBreak.BREAK_ALL).padding(D.gap).backgroundColor(D.card).borderRadius(D.cardRadius)
+          }, (snapshot: string, index: number) => index + '-' + snapshot.length + '-' + snapshot.slice(0, 110))
         }
       }.width('100%').padding(D.inset)
     }.height('100%').width('100%').align(Alignment.Top)

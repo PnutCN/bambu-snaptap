@@ -17,6 +17,8 @@ export interface SpoolRecord {
   createdAt: number
   emptiedAt: number | null
   note: string | null
+  pendingUids?: string
+  category: string
   material: string
   colorHex: string
   spoolWeightG: number
@@ -29,6 +31,18 @@ export interface AppSettings extends DomainSettings {
 }
 
 export const MODES: string[] = ['FUID · 87 87 87', 'CUID · 8F 07 87', 'CUID · 87 87 87']
+
+export function cloneSettings(base: AppSettings, changes: Partial<AppSettings>): AppSettings {
+  return {
+    selectedEcosystemId: changes.selectedEcosystemId ?? base.selectedEcosystemId,
+    tagType: changes.tagType ?? base.tagType,
+    cuidAccessMode: changes.cuidAccessMode ?? base.cuidAccessMode,
+    hapticsEnabled: changes.hapticsEnabled ?? base.hapticsEnabled,
+    soundEnabled: changes.soundEnabled ?? base.soundEnabled,
+    confirmFullLockCuid: changes.confirmFullLockCuid ?? base.confirmFullLockCuid,
+    unsupportedMifareHardware: changes.unsupportedMifareHardware ?? base.unsupportedMifareHardware
+  }
+}
 
 export function defaults(): AppSettings {
   return {
@@ -56,6 +70,7 @@ export interface UnifiedDecodedTag {
   bedTempC?: number
   spoolWeightG?: number
   remainingWeightG?: number
+  signatureStatus?: string
   isReadOnlyStockSignature: boolean
   canWipeCuid?: boolean
   canRestoreCuid?: boolean
@@ -72,10 +87,16 @@ export interface WriteRequest {
   remainingWeightG?: number
   tagIndex: number
   previousUid?: string
+  confirmedUid?: string
 }
 
 export enum WriteStatus {
   Success = 'Success',
+  LeakyCuidStopped = 'LeakyCuidStopped',
+  SelfTestInconclusive = 'SelfTestInconclusive',
+  WrittenLedgerFailed = 'WrittenLedgerFailed',
+  RequiresOverwriteConfirmation = 'RequiresOverwriteConfirmation',
+  ReaderUnavailable = 'ReaderUnavailable',
   Error = 'Error',
   UnsupportedChip = 'UnsupportedChipForProtocol',
   ReadOnly = 'ReadOnlyStockProtocol'
@@ -96,6 +117,9 @@ export interface SpoolActions {
   settings(): AppSettings
   saveSettings(settings: AppSettings): Promise<void>
   hardware(): HardwareState
+  readerError(): string
+  listBackups(): Promise<string[]>
+  markEmpty(id: string): Promise<boolean>
   inspect(ecosystem: PrinterEcosystem): Promise<UnifiedDecodedTag | undefined>
   write(request: WriteRequest): Promise<MultiProtocolWriteOutcome>
   manage(action: TagAction, tag: UnifiedDecodedTag, settings: AppSettings): Promise<MultiProtocolWriteOutcome>
@@ -104,6 +128,7 @@ export interface SpoolActions {
 }
 
 export class UiServices {
+  static hardwareChanged?: () => void
   static actions?: SpoolActions
   static match?: (sample: LabColor, text: string) => MatchCandidate[]
 }

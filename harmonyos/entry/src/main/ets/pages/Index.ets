@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { preferences } from '@kit.ArkData'
 import { HarmonyDesignTokens as D, sheetOptions } from '../theme/HarmonyDesignTokens'
-import { AppSettings, defaults, FilamentVariant, HardwareState, MatchCandidate, PrinterEcosystem as Eco,
+import { AppSettings, cloneSettings, defaults, FilamentVariant, HardwareState, MatchCandidate, PrinterEcosystem as Eco,
   SpoolRecord, UiServices } from '../components/UiModels'
 import { protocol } from '../components/Ecosystems'
 import { OcrStatus } from '../vision/CoreVisionOcrService'
@@ -15,7 +15,7 @@ import { TapWriteSheet } from '../components/TapWriteSheet'
 import { NfcHardwareGuardBanner } from '../components/NfcHardwareGuardBanner'
 import { SettingsPage } from './SettingsPage'
 
-enum Panel { Ecosystems, Matches, Spool }
+enum SpoolPanelKind { Ecosystems, Matches, Spool }
 
 @Entry
 @Component
@@ -28,7 +28,7 @@ struct Index {
   @State private foreground: boolean = true
   @State private configuring: boolean = false
   @State private showPanel: boolean = false
-  @State private panel: Panel = Panel.Ecosystems
+  @State private panel: SpoolPanelKind = SpoolPanelKind.Ecosystems
   @State private loadFailed: boolean = false
   @State private storageError: boolean = false
   private selection?: FilamentVariant
@@ -38,14 +38,23 @@ struct Index {
   private manualRecords: SpoolRecord[] = []
   private tabs: TabsController = new TabsController()
 
+  aboutToDisappear(): void {
+    UiServices.hardwareChanged = undefined
+  }
+
   aboutToAppear(): void {
+    UiServices.hardwareChanged = () => this.checkHardware()
     this.settings = UiServices.actions?.settings() ?? defaults()
     this.catalog = UiServices.actions?.catalog() ?? []
     this.loadFailed = this.catalog.length === 0
     try {
-      this.store = preferences.getPreferencesSync(getContext(this), { name: 'spool_snaptap_settings' })
+      this.store = preferences.getPreferencesSync(getContext(this), { name: 'spool_manual_records' })
       const rows = this.store.getSync('manual', []) as string[]
-      this.manualRecords = rows.map((s: string) => JSON.parse(s) as SpoolRecord)
+      this.manualRecords = rows.map((s: string) => {
+        const r = JSON.parse(s) as SpoolRecord
+        if (!r.category) r.category = this.catalog.find((v: FilamentVariant) => v.id === r.variantId)?.category ?? ''
+        return r
+      })
     } catch {
       this.storageError = true
     }
@@ -97,6 +106,29 @@ struct Index {
     }
   }
 
+  private async markEmpty(record: SpoolRecord): Promise<void> {
+    try {
+      if (record.spoolId.startsWith('manual-') && this.store) {
+        const next = this.manualRecords.map((r: SpoolRecord) => {
+          if (r.spoolId !== record.spoolId) return r
+          const empty = JSON.parse(JSON.stringify(r)) as SpoolRecord
+          empty.status = 'EMPTY'
+          empty.emptiedAt = Date.now()
+          empty.remainingWeightG = 0
+          return empty
+        })
+        this.store.putSync('manual', next.map((r: SpoolRecord) => JSON.stringify(r)))
+        await this.store.flush()
+        this.manualRecords = next
+      } else if (!await UiServices.actions?.markEmpty(record.spoolId)) {
+        this.storageError = true
+      }
+      await this.refresh()
+    } catch {
+      this.storageError = true
+    }
+  }
+
   private async addRecord(weight: number, remaining: number): Promise<boolean> {
     const item = this.selection
     if (!item || !this.store) {
@@ -104,6 +136,7 @@ struct Index {
     }
     const record: SpoolRecord = {
       spoolId: 'manual-' + Date.now(), protocolId: this.settings.selectedEcosystemId, variantId: item.id, material: item.material,
+      category: item.category,
       createdAt: Date.now(), emptiedAt: null, note: null, status: 'ACTIVE', accessMode: '',
       colorHex: item.primaryRgbaHex, spoolWeightG: weight, remainingWeightG: remaining, tagCount: 0
     }
@@ -128,26 +161,26 @@ struct Index {
   }
 
   private choose(): void {
-    this.panel = Panel.Ecosystems
+    this.panel = SpoolPanelKind.Ecosystems
     this.showPanel = true
   }
 
   private pick(variant: FilamentVariant): void {
     this.selection = variant
-    this.panel = Panel.Spool
+    this.panel = SpoolPanelKind.Spool
     this.showPanel = true
   }
 
   @Builder
   sheet() {
-    if (this.panel === Panel.Ecosystems) {
+    if (this.panel === SpoolPanelKind.Ecosystems) {
       EcosystemPickerSheet({ active: this.settings.selectedEcosystemId, close: () => this.showPanel = false,
         select: (eco: Eco) => {
-          this.settings.selectedEcosystemId = eco
+          this.settings = cloneSettings(this.settings, { selectedEcosystemId: eco })
           this.saveSettings()
           this.showPanel = false
         } })
-    } else if (this.panel === Panel.Matches) {
+    } else if (this.panel === SpoolPanelKind.Matches) {
       CandidateSheet({ items: this.candidates, status: this.recognition, pick: (v: FilamentVariant) => this.pick(v),
         manual: () => this.switchTab(1), close: () => this.showPanel = false })
     } else if (this.selection) {
@@ -159,7 +192,7 @@ struct Index {
   @Builder
   bar() {
     Row({ space: 8 }) {
-      Text($r('app.string.app_name')).fontSize(D.title).fontWeight(FontWeight.Bold).fontColor(D.ink)
+      Text($r('app.string.entry_ability_label')).fontSize(D.title).fontWeight(FontWeight.Bold).fontColor(D.ink)
         .layoutWeight(1).maxLines(1).minFontSize(14).maxFontSize(20)
       Button(protocol(this.settings.selectedEcosystemId).badge).height(D.touch).constraintSize({ minWidth: D.touch })
         .borderRadius(D.pill).backgroundColor(D.tint).fontColor(D.accent).fontSize(D.caption).onClick(() => this.choose())
@@ -196,7 +229,7 @@ struct Index {
             manual: () => this.switchTab(1), matches: (items: MatchCandidate[], status: OcrStatus) => {
               this.candidates = items
               this.recognition = status
-              this.panel = Panel.Matches
+              this.panel = SpoolPanelKind.Matches
               this.showPanel = true
             } })
         }.tabBar(this.tabLabel(0, $r('app.media.snap'), $r('app.string.tab_snap')))
@@ -209,7 +242,7 @@ struct Index {
             choose: () => this.choose(), refresh: () => this.refresh() })
         }.tabBar(this.tabLabel(2, $r('app.media.inspect'), $r('app.string.tab_inspector')))
         TabContent() {
-          LedgerTab({ records: $records })
+          LedgerTab({ records: $records, empty: (r: SpoolRecord) => this.markEmpty(r) })
         }.tabBar(this.tabLabel(3, $r('app.media.ledger'), $r('app.string.tab_ledger')))
       }.layoutWeight(1).width('100%').barHeight(D.header).barBackgroundColor(D.card).scrollable(false)
         .onChange((index: number) => {

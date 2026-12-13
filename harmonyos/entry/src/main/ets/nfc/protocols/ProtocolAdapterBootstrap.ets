@@ -33,7 +33,10 @@ class AmsWriteEngineAdapter implements ProtocolAdapter {
     if (!io) return undefined
     const r = new UnifiedDecodedTag(this.ecosystem, io.uid)
     const modes: (Mode | undefined)[] = []
-    const raw = await AmsWriteEngine.inspect(io, modes)
+    const factory: boolean[] = []
+    const raw = await AmsWriteEngine.inspect(io, modes, factory)
+    r.partialWipe = BambuTagParser.partialWipe(factory)
+    r.factoryKeys = factory[0]
     r.amsAccessMode = modes[0]
     r.amsLocked = modes.includes(undefined) || modes.includes(Mode.CUID_FULL_LOCK_07878F)
     const d = BambuTagParser.decode(raw)
@@ -59,7 +62,10 @@ class AmsWriteEngineAdapter implements ProtocolAdapter {
     if (!io) return new MultiProtocolWriteOutcome('UnsupportedChipForProtocol')
     if (!config.amsSession) throw new Error('AMS requires a Data48 write session')
     const out = await AmsWriteEngine.executeWrite(io, config.amsSession)
-    return new MultiProtocolWriteOutcome(out.status, out.uidHex, out.detail, out)
+    const result = new MultiProtocolWriteOutcome(out.status,
+      out.status === 'RequiresOverwriteConfirmation' ? hex(io.uid) : out.uidHex, out.detail, out)
+    result.digest = out.digest
+    return result
   }
 }
 
@@ -90,7 +96,7 @@ class CrealityCfsTagEngineAdapter implements ProtocolAdapter {
     await CrealityCfsTagEngine.writeTag(
       io,
       CrealityMaterialCatalog.fromVariant(config.variant, config.customWeightG, config.serialNumber),
-      config.encrypted
+      config.encrypted, config
     )
     return new MultiProtocolWriteOutcome('Success', hex(io.uid))
   }
@@ -113,7 +119,7 @@ class QidiBoxTagEngineAdapter implements ProtocolAdapter {
   async write(tag: ProtocolTag, config: MultiProtocolWriteConfig): Promise<MultiProtocolWriteOutcome> {
     const io = tag.classic
     if (!io) return new MultiProtocolWriteOutcome('UnsupportedChipForProtocol')
-    await QidiBoxTagEngine.writeTag(io, QidiMaterialCatalog.fromVariant(config.variant))
+    await QidiBoxTagEngine.writeTag(io, QidiMaterialCatalog.fromVariant(config.variant), config)
     return new MultiProtocolWriteOutcome('Success', hex(io.uid))
   }
 }
@@ -140,6 +146,7 @@ class SnapmakerTagDecoderAdapter implements ProtocolAdapter {
     r.filamentLengthM = d.lengthMeters
     r.serialOrTrayId = d.sku.toString()
     r.isReadOnlyStockSignature = true
+    r.signatureStatus = d.signature === 'ABSENT' ? 'UNSIGNED' : d.signature === 'UNKNOWN_KEY' ? 'UNKNOWN' : d.signature
     r.extraFields.set('signature', d.signature)
     r.rawData48 = result.backup.data48()
     r.firmwareDump = result.backup.firmwareDump()
@@ -177,7 +184,7 @@ class AnycubicAceTagEngineAdapter implements ProtocolAdapter {
     if (!io) return new MultiProtocolWriteOutcome('UnsupportedChipForProtocol')
     await AnycubicAceTagEngine.writeTag(
       io,
-      AnycubicSkuCatalog.fromVariant(config.variant, config.customWeightG)
+      AnycubicSkuCatalog.fromVariant(config.variant, config.customWeightG), config
     )
     return new MultiProtocolWriteOutcome('Success', hex(io.uid))
   }
@@ -209,7 +216,7 @@ class ElegooTagEngineAdapter implements ProtocolAdapter {
     if (!io) return new MultiProtocolWriteOutcome('UnsupportedChipForProtocol')
     await ElegooTagEngine.writeTag(
       io,
-      ElegooMaterialCatalog.fromVariant(config.variant, config.customWeightG)
+      ElegooMaterialCatalog.fromVariant(config.variant, config.customWeightG), config
     )
     return new MultiProtocolWriteOutcome('Success', hex(io.uid))
   }
@@ -242,7 +249,7 @@ class OpenPrintTagEngineAdapter implements ProtocolAdapter {
     const d = OpenPrintTagEngine.fromFilamentVariant(config.variant, config.customWeightG)
     if (config.remainingWeightG !== undefined)
       d.consumedGrams = (config.customWeightG ?? config.variant.defaultWeightG) - config.remainingWeightG
-    await OpenPrintTagEngine.writeTag(io, d)
+    await OpenPrintTagEngine.writeTag(io, d, config)
     return new MultiProtocolWriteOutcome('Success', hex(io.uid))
   }
 }
@@ -270,7 +277,7 @@ class OpenTag3DTagEngineAdapter implements ProtocolAdapter {
     if (!io) return new MultiProtocolWriteOutcome('UnsupportedChipForProtocol')
     await OpenTag3DTagEngine.writeTag(
       io,
-      OpenTag3DTagEngine.fromFilamentVariant(config.variant, config.customWeightG)
+      OpenTag3DTagEngine.fromFilamentVariant(config.variant, config.customWeightG), config
     )
     return new MultiProtocolWriteOutcome('Success', hex(io.uid))
   }
@@ -293,7 +300,7 @@ class OpenSpoolTagEngineAdapter implements ProtocolAdapter {
   async write(tag: ProtocolTag, config: MultiProtocolWriteConfig): Promise<MultiProtocolWriteOutcome> {
     const io = tag.ntag
     if (!io) return new MultiProtocolWriteOutcome('UnsupportedChipForProtocol')
-    await OpenSpoolTagEngine.writeTag(io, OpenSpoolTagEngine.fromFilamentVariant(config.variant))
+    await OpenSpoolTagEngine.writeTag(io, OpenSpoolTagEngine.fromFilamentVariant(config.variant), undefined, config)
     return new MultiProtocolWriteOutcome('Success', hex(io.uid))
   }
 }
@@ -322,7 +329,7 @@ class TigerTagEngineAdapter implements ProtocolAdapter {
     if (!io) return new MultiProtocolWriteOutcome('UnsupportedChipForProtocol')
     await TigerTagEngine.writeTag(
       io,
-      TigerTagEngine.fromFilamentVariant(config.variant, config.customWeightG)
+      TigerTagEngine.fromFilamentVariant(config.variant, config.customWeightG), config
     )
     return new MultiProtocolWriteOutcome('Success', hex(io.uid))
   }

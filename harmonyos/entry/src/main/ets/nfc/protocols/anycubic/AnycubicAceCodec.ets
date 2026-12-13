@@ -76,7 +76,7 @@ export class AnycubicAceCodec {
       weightG: u(108)
     }
     try {
-      this.encode(d)
+      AnycubicAceCodec.encode(d)
       return d
     } catch {
       return undefined

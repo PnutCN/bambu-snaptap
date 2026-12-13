@@ -217,34 +217,34 @@ export class AnycubicSkuCatalog {
   ]
   static fromVariant(v: FilamentWriteProfile, weight: number = v.defaultWeightG): AnycubicTagData {
     const n = v.material.toUpperCase(),
-      base = baseMaterial(n),
+      base = baseMaterial(v.category || n),
       color = rgba(v.primaryRgbaHex)
     let m = base
-    if ((base === 'PLA' || base === 'PETG') && n.endsWith('CF')) m = base + '-CF'
-    else if (base === 'SUPP') m = 'Support'
+    if ((base === 'PLA' || base === 'PETG') && (v.finish === 'cf' || n.endsWith('CF'))) m = base + '-CF'
+    else if (base === 'SUPP') m = n === 'PVA' ? 'PVA' : 'Support'
     else if (base === 'PLA') {
       const finishes: string[] = ['Matte', 'Silk', 'Glow', 'Marble', 'Metal', 'Galaxy']
-      const f = finishes.find((s: string) => n.includes(s.toUpperCase()))
+      const f = finishes.find((s: string) => v.finish === s.toLowerCase() || n.includes(s.toUpperCase()))
       m = f
         ? 'PLA ' + f
-        : n.includes('SPARKLE')
+        : v.finish === 'sparkle' || n.includes('SPARKLE')
           ? 'PLA Galaxy'
           : /RAPID|HIGH SPEED| HF$/.test(n)
             ? 'PLA High Speed'
-            : /TOUGH|[+]|PLUS/.test(n)
+            : v.finish === 'tough' || v.category === 'PLA+' || /TOUGH|[+]|PLUS/.test(n)
               ? 'PLA+'
               : n === 'PLA SE'
                 ? n
                 : 'PLA'
     }
-    const type = color.endsWith('00')
+    const type = color.endsWith('00') || v.colorType === 'clear'
       ? 'CLEAR'
-      : !color.endsWith('FF') || n.includes('TRANSLUCENT')
+      : !color.endsWith('FF') || v.colorType === 'translucent'
         ? 'TRANSLUCENT'
         : v.colorHexes.length > 1
           ? 'MULTI'
           : 'SOLID'
-    const candidates = this.entries.filter((e: SkuEntry) => e.material === m)
+    const candidates = AnycubicSkuCatalog.entries.filter((e: SkuEntry) => e.material === m)
     const chosen = candidates.some((e: SkuEntry) => e.colorType === type) ? type : 'SOLID'
     let sku = '',
       score = Infinity

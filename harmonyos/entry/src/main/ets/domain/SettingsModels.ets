@@ -66,6 +66,21 @@ export class HarmonyPreferencesSettingsStore implements SettingsStore {
     this.prefs = preferences.getPreferences(context, options)
   }
 
+  // Copy legacy manual rows once, using the existing settings handle. Never remove the
+  // source until the separate ledger preferences have been flushed successfully.
+  async migrateManualRecords(context: common.Context): Promise<void> {
+    const old = await this.prefs
+    const rows = await old.get('manual', []) as string[]
+    if (!rows.length) return
+    const target = await preferences.getPreferences(context, { name: 'spool_manual_records' })
+    const current = await target.get('manual', []) as string[]
+    const merged = current.concat(rows.filter((row: string) => !current.includes(row)))
+    await target.put('manual', merged)
+    await target.flush()
+    await old.delete('manual')
+    await old.flush()
+  }
+
   async getSettings(): Promise<AppSettings> {
     const raw = await (await this.prefs).get('settings', '')
     if (typeof raw !== 'string' || !raw) return defaultSettings()

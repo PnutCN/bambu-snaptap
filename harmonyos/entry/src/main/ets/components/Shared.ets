@@ -21,15 +21,18 @@ export function dots(colors: string[]) {
   Row({ space: 4 }) {
     ForEach(colors.slice(0, 4), (color: string) => {
       Circle().width(32).height(32).fill(rgbHex(color)).stroke($r('app.color.divider')).strokeWidth(1)
-    })
+    }, (color: string, index: number) => color + index)
   }
 }
 
+@Builder
+function defaultContent() {}
+
 @Component
 export struct SheetPanel {
-  title: Resource = $r('app.string.app_name')
+  title: Resource = $r('app.string.entry_ability_label')
   close: () => void = () => {}
-  @BuilderParam content: () => void
+  @BuilderParam content: () => void = defaultContent
 
   build() {
     Column({ space: D.gap }) {
@@ -70,7 +73,7 @@ export struct Filters {
 }
 
 export function localizedName(variant: FilamentVariant): string {
-  return i18n.System.getSystemLanguage().startsWith('zh') && variant.nameZh ? variant.nameZh : variant.nameEn
+  return i18n.System.getAppPreferredLanguage().startsWith('zh') && variant.nameZh ? variant.nameZh : variant.nameEn
 }
 
 @Component

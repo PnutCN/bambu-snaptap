@@ -117,19 +117,19 @@ export class OpenTag3DCodec {
       weightG: v.getUint16(158),
       transmissionDistance: b[167] / 10
     }
-    this.encodePayload(d)
+    OpenTag3DCodec.encodePayload(d)
     return d
   }
   static encodeNdef(d: OpenTag3DData): Uint8Array {
-    return NdefTlvCodec.encodeMessage([new NdefRecord(2, this.MIME, this.encodePayload(d))])
+    return NdefTlvCodec.encodeMessage([new NdefRecord(2, OpenTag3DCodec.MIME, OpenTag3DCodec.encodePayload(d))])
   }
   static decodeNdef(b: Uint8Array): OpenTag3DData {
-    return this.decodePayload(NdefTlvCodec.find(b, this.MIME).payload)
+    return OpenTag3DCodec.decodePayload(NdefTlvCodec.find(b, OpenTag3DCodec.MIME).payload)
   }
   static encodeTlv(d: OpenTag3DData): Uint8Array {
-    return NdefTlvCodec.wrap(this.encodeNdef(d))
+    return NdefTlvCodec.wrap(OpenTag3DCodec.encodeNdef(d))
   }
   static decodeTlv(b: Uint8Array): OpenTag3DData {
-    return this.decodeNdef(NdefTlvCodec.unwrap(b) ?? new Uint8Array(0))
+    return OpenTag3DCodec.decodeNdef(NdefTlvCodec.unwrap(b) ?? new Uint8Array(0))
   }
 }

@@ -148,7 +148,7 @@ export class ElegooCodec {
       }
     } else return undefined
     try {
-      this.encode(d)
+      ElegooCodec.encode(d)
       return d
     } catch {
       return undefined

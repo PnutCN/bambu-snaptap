@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import type { OverwriteConsent } from '../../io/OverwriteGuard'
 import type { NfcVTagIo } from '../../io/NfcVTagIo'
 import { Iso15693NdefCodec as Type5 } from '../../io/NfcVTagIo'
 import { NdefTlvCodec } from '../../io/NtagTagIo'
@@ -6,7 +7,7 @@ import type { OpenPrintTagData } from './OpenPrintTagCodec'
 import { OpenPrintTagCodec as Codec } from './OpenPrintTagCodec'
 import type { FilamentWriteProfile } from '../../MultiProtocolModels'
 import { rgba } from '../../Bytes'
-import { baseMaterial, fit, finishCode } from '../Profile'
+import { openMaterial, fit, finishCode } from '../Profile'
 
 export class OpenPrintTagEngine {
   static async probeAndRead(io: NfcVTagIo): Promise<OpenPrintTagData> {
@@ -17,10 +18,10 @@ export class OpenPrintTagEngine {
       await io.close()
     }
   }
-  static async writeTag(io: NfcVTagIo, d: OpenPrintTagData): Promise<void> {
+  static async writeTag(io: NfcVTagIo, d: OpenPrintTagData, consent?: OverwriteConsent): Promise<void> {
     try {
       await io.connect()
-      await Type5.writeNdef(io, Codec.encodeNdef(d))
+      await Type5.writeNdef(io, Codec.encodeNdef(d), consent)
     } finally {
       await io.close()
     }
@@ -46,8 +47,8 @@ export class OpenPrintTagEngine {
     weight: number = v.defaultWeightG,
     brand: string = 'Bambu Lab'
   ): OpenPrintTagData {
-    const finish = finishCode(v.material, [16, 17, 19, 23, 24, 31, 34, 41, 56, 57, 5, 0], 0)
-    const base = fit(baseMaterial(v.material), 7)
+    const finish = finishCode(v.finish ?? v.material, [16, 17, 19, 23, 24, 31, 34, 41, 56, 57, 5, 0], 0)
+    const base = fit(openMaterial(v), 7)
     const data: OpenPrintTagData = {
       materialAbbreviation: base,
       materialType: Codec.materialId(base),

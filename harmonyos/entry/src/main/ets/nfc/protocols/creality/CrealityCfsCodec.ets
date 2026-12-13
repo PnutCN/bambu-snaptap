@@ -65,16 +65,16 @@ export class CrealityCfsCodec {
       serial: s.slice(28, 34),
       printerHint: /^[0\0]+$/.test(tail) ? undefined : tail.replace(/ +$/, '') || undefined
     }
-    this.encode(d)
+    CrealityCfsCodec.encode(d)
     return d
   }
   static encodeBlocks(d: CrealityTagData): Uint8Array[] {
-    const b = this.encode(d)
+    const b = CrealityCfsCodec.encode(d)
     return [b.slice(0, 16), b.slice(16, 32), b.slice(32)]
   }
   static decodeBlocks(blocks: Uint8Array[]): CrealityTagData {
     check(blocks.length === 3 && blocks.every((b: Uint8Array) => b.length === 16), 'CFS blocks')
-    return this.decode(join(blocks))
+    return CrealityCfsCodec.decode(join(blocks))
   }
   static deriveSectorKey(uid: Uint8Array): Uint8Array {
     check(uid.length === 4, 'CFS requires 4-byte UID')

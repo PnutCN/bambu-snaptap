@@ -243,7 +243,7 @@ export class TigerTagCodec {
       weightG: unit === 10 ? n / 1000 : unit === 21 ? n : unit === 35 ? n * 1000 : undefined,
       lengthM: unit === 112 ? n / 1000 : unit === 130 ? n / 100 : unit === 149 ? n : undefined
     }
-    this.encode(d)
+    TigerTagCodec.encode(d)
     return d
   }
 }

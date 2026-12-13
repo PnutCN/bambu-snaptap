@@ -12,8 +12,8 @@ export struct EcosystemPickerSheet {
 
   @Builder
   group(open: boolean) {
-    detail(open ? $r('app.string.open_standards') : $r('app.string.printer_ecosystems'))
-    Column() {
+    Column({ space: D.gap }) {
+      detail(open ? $r('app.string.open_standards') : $r('app.string.printer_ecosystems'))
       ForEach(protocols.filter((p: Protocol) => p.open === open), (p: Protocol) => {
         Row({ space: 8 }) {
           Column({ space: 6 }) {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { DumpEntry, FilamentVariant } from './CatalogModels'
-import type { SpoolLedgerRepository, SpoolRecord, SpoolWithAllocations, TagAllocation } from './SpoolLedgerModels'
+import type { SpoolLedgerRepository, SpoolRecord, SpoolWithAllocations, TagAllocation, WriteProgress } from './SpoolLedgerModels'
 import { hasCatalogAllocation, isActiveTag } from './SpoolLedgerModels'
 import { DEFAULT_ECOSYSTEM_ID } from './SettingsModels'
 
@@ -194,8 +194,12 @@ export class UidAllocator {
     }
   }
 
-  markTagWritten(id: string, side: number, nowMs: number = Date.now()): Promise<boolean> {
-    return this.ledger.markTagWritten(id, side, nowMs)
+  markProgress(id: string, side: number, state: WriteProgress, previousUid?: string): Promise<boolean> {
+    return this.ledger.markProgress(id, side, state, previousUid)
+  }
+
+  markTagWritten(id: string, side: number, nowMs: number = Date.now(), previousUid?: string): Promise<boolean> {
+    return this.ledger.markTagWritten(id, side, nowMs, previousUid)
   }
 
   markTagFailed(id: string, side: number): Promise<boolean> {

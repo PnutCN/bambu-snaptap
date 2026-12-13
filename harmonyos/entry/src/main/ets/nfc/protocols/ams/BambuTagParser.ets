@@ -27,6 +27,11 @@ function field(b: Uint8Array, i: number, n: number): string {
 }
 
 export class BambuTagParser {
+  // A factory sector 0 with derived sectors elsewhere is a partially unlocked tag.
+  static partialWipe(factory: boolean[]): boolean {
+    return factory.length === 16 && factory[0] && factory.some((value: boolean) => !value)
+  }
+
   static decode(data48: Uint8Array): BambuTagInfo {
     check(data48.length === 768, 'Expected Data48')
     const b = data48,

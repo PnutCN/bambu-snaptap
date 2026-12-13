@@ -79,10 +79,10 @@ export class QidiMaterialCatalog {
     { code: 24, nameEn: 'Gold', nameZh: '金色', rgbHex: 'B87F2B' }
   ]
   static material(code: number): QidiMaterial | undefined {
-    return this.materials.find((m: QidiMaterial) => m.code === code)
+    return QidiMaterialCatalog.materials.find((m: QidiMaterial) => m.code === code)
   }
   static color(code: number): QidiColor | undefined {
-    return this.colors.find((m: QidiColor) => m.code === code)
+    return QidiMaterialCatalog.colors.find((m: QidiColor) => m.code === code)
   }
   static manufacturer(code: number): QidiMaterial {
     check(inRange(code, 0, 255), 'Invalid manufacturer')
@@ -172,13 +172,13 @@ export class QidiMaterialCatalog {
         code = n.includes('AERO') ? 49 : 50
         break
     }
-    return this.material(code)
+    return QidiMaterialCatalog.material(code)
   }
   static closestColor(value: string): QidiColor {
     const rgb = parseInt(rgba(value).slice(0, 6), 16)
-    let best = this.colors[0],
+    let best = QidiMaterialCatalog.colors[0],
       min = Infinity
-    for (const c of this.colors) {
+    for (const c of QidiMaterialCatalog.colors) {
       const sample = parseInt(c.rgbHex, 16)
       let distance = 0
       for (let i = 0; i < 24; i += 8) distance += Math.pow(((rgb >> i) & 255) - ((sample >> i) & 255), 2)
@@ -190,11 +190,11 @@ export class QidiMaterialCatalog {
     return best
   }
   static fromVariant(v: FilamentWriteProfile): QidiTagData {
-    const m = this.closestMaterial(v)
+    const m = QidiMaterialCatalog.closestMaterial(v)
     if (!m) throw new Error('Unsupported QIDI material')
     const data: QidiTagData = {
       materialCode: m.code,
-      colorCode: this.closestColor(v.primaryRgbaHex).code,
+      colorCode: QidiMaterialCatalog.closestColor(v.primaryRgbaHex).code,
       manufacturerCode: 1
     }
     return data

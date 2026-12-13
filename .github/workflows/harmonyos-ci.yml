@@ -5,11 +5,13 @@ name: HarmonyOS NEXT
     paths:
       - 'harmonyos/**'
       - 'scripts/sync_rfid_library.py'
+      - 'scripts/i18n_zh_aliases.json'
       - '.github/workflows/harmonyos-ci.yml'
   pull_request:
     paths:
       - 'harmonyos/**'
       - 'scripts/sync_rfid_library.py'
+      - 'scripts/i18n_zh_aliases.json'
       - '.github/workflows/harmonyos-ci.yml'
   workflow_dispatch:
 
@@ -121,6 +123,9 @@ jobs:
                       data = hap.read("resources/rawfile/rfid/" + name)
                       if not data or data != (source / name).read_bytes():
                           raise SystemExit(f"Missing or changed {name} in {path}")
+                  license_path = Path("harmonyos/entry/src/main/resources/rawfile/LICENSE-BambuStudio-AGPLv3.txt")
+                  if hap.read("resources/rawfile/" + license_path.name) != license_path.read_bytes():
+                      raise SystemExit(f"Missing or changed AGPL license in {path}")
               print(f"Verified {path}")
           PY
       - uses: actions/upload-artifact@v4

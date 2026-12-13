@@ -178,7 +178,8 @@ test('Silent data loss stops the write before the irreversible FUID operation', 
   const io = new FakeMifareTagIo('FUID')
   io.drop = true
   const r = await write(io, 'FUID')
-  assert.equal(r.status, 'Error')
+  assert.equal(r.status, 'TearInterrupted')
+  assert.equal(r.updatedSession.resumeUidHex, hex(io.uid))
   assert.match(r.detail, /before UID/)
   assert.ok(!io.writes.includes(0) && !io.writes.includes(3))
 })
@@ -191,4 +192,44 @@ test('Incompatible Classic radio metadata rejects programming', async () => {
   io.atqa = bytes('4400')
   assert.equal((await write(io)).status, 'Error')
   assert.deepEqual(io.writes, [])
+})
+
+test('Nonblank factory block 4 on readonly Classic is rejected before any RF write', async () => {
+  const io = new FakeMifareTagIo('readonly')
+  io.blocks[4][9] = 123
+  const before = structuredClone(io.blocks)
+  const result = await write(io, 'FUID')
+  assert.equal(result.status, 'Error')
+  assert.match(result.detail, /Non-blank/)
+  assert.deepEqual(io.writes, [])
+  assert.deepEqual(io.blocks, before)
+})
+
+test('Readback mismatch after trailer locking retains a same-UID FUID recovery session', async () => {
+  const io = new FakeMifareTagIo('FUID')
+  const read = io.readSingleBlock.bind(io)
+  let corrupt = true
+  io.readSingleBlock = async i => {
+    const data = await read(i)
+    if (i === 4 && io.writes.includes(3) && corrupt) {
+      data[0] ^= 1
+      corrupt = false
+    }
+    return data
+  }
+  const result = await write(io, 'FUID')
+  assert.equal(result.status, 'TearInterrupted')
+  assert.equal(result.updatedSession.resumeUidHex, hex(io.uid))
+  assert.equal((await Engine.executeWrite(io, result.updatedSession)).status, 'Success')
+  assert.equal(io.writes.filter(i => i === 0).length, 1)
+})
+
+test('CUID wipe verifies zeroed blocks before changing UID', async () => {
+  const io = new FakeMifareTagIo()
+  await write(io)
+  const uid = hex(io.uid)
+  const send = io.writeSingleBlock.bind(io)
+  io.writeSingleBlock = async (i, data) => { if (i !== 4) await send(i, data) }
+  await assert.rejects(Wipe.wipeToBlank(io), /Wipe data mismatch/)
+  assert.equal(hex(io.uid), uid)
 })

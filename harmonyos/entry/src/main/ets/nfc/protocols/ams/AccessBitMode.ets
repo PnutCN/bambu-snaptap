@@ -44,14 +44,14 @@ export class AccessBits {
     return result
   }
   static mode(t: Uint8Array): AccessBitMode {
-    const mode = this.decode(t[6], t[7], t[8]).knownMode
+    const mode = AccessBits.decode(t[6], t[7], t[8]).knownMode
     if (t.length !== 16 || !mode) throw new Error('Unsafe trailer ACL')
     return mode
   }
   static trailer(a: Uint8Array, mode: AccessBitMode, b: Uint8Array, gpb: number = 105): Uint8Array {
     check(a.length === 6 && b.length === 6, 'Invalid key size')
     const t = join([a, bytes(mode), new Uint8Array([gpb]), b])
-    check(this.mode(t) === mode, 'Invalid access bits')
+    check(AccessBits.mode(t) === mode, 'Invalid access bits')
     return t
   }
   static validateBlock0(b: Uint8Array): boolean {
@@ -64,7 +64,7 @@ export class AccessBits {
     )
   }
   static validateData48Payload(b: Uint8Array): boolean {
-    if (b.length !== 768 || !this.validateBlock0(b.slice(0, 16))) return false
+    if (b.length !== 768 || !AccessBits.validateBlock0(b.slice(0, 16))) return false
     const slots: number[] = [0, 1, 2, 3, 4, 5, 7, 9]
     for (const i of slots) if (!b.subarray(i * 16, i * 16 + 16).some((v: number) => v !== 0)) return false
     return b.subarray(480).some((v: number) => v !== 0)

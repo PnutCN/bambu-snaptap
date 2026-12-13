@@ -32,8 +32,8 @@ Suggested listing copy — “Offline 3D filament matching, color catalog, NFC s
 | --- | --- |
 | 0–15 s | 关闭移动数据和 Wi-Fi，开启 NFC。展示设置中的隐私政策和开源声明。 / Disable cellular and Wi-Fi, keep NFC on and show both notices in Settings. |
 | 15–35 s | 拒绝相机后手动查色卡，再授权展示取色、CoreVisionKit OCR 和 CIELAB ΔE2000 候选。 / Deny camera, search manually, then allow camera and show local OCR and color matches. |
-| 35–60 s | 检查自有料盘，显示材料、颜色、温度与余量，添加台账。 / Inspect a spool, show material, colors, temperatures and remaining weight, then add it to the ledger. |
-| 60–90 s | 在兼容空白标签演示同步和回读，展示 U1 只读限制及错误芯片提示。 / Show a sync and read-back on compatible blank media, the U1 restriction and a wrong-chip warning. |
+| 35–60 s | 在“检查”中读取自有标签并备份，遮住标识。返回“色卡”选中耗材，从料盘弹层手动加入台账。 / Inspect and back up an owned tag with identifiers masked. Select a filament in Catalog and add a manual record from its spool sheet. |
+| 60–90 s | 在兼容空白标签演示同步和回读。展示 U1 固件只读、实际验签结果和错误芯片提示。 / Sync a compatible blank tag, verify the readback and show the U1 stock firmware restriction, separate signature result and wrong-chip warning. |
 
 核对相机与 NFC 的用途、拒绝后的可用功能、数据留存与清除路径、发布者联系方式。隐私政策须与发布包一致。
 
@@ -62,14 +62,34 @@ python3 -m unittest discover -s harmonyos/tests -p 'test_*.py' -v
 cd harmonyos
 node --import ./tests/ets-loader.mjs --test tests/domain/*.test.mjs
 node --import ./tests/nfc/ets-loader-nfc.mjs --test tests/nfc/*.test.mjs
+node --import ./tests/ets-loader.mjs --test tests/integration/*.test.mjs
 ```
 
-CI 保留指定的 `macos-14` 默认标签。[GitHub 已退役该托管镜像](https://blog.github.com/changelog/2026-10-01-github-actions-macos-14-runner-image-retirement/)，在 Settings → Secrets and variables → Actions → Variables 设置仓库变量 **HARMONY_MACOS_RUNNER=macos-15** 后再运行。
+CI 默认使用 `macos-15`，可通过仓库变量 `HARMONY_MACOS_RUNNER` 覆盖。检查每个 HAP 的清单和离线文件，确保没有互联网权限，资源与测试时完全一致。
 
-For GitHub-hosted builds, set the repository variable above before dispatch. Check that every HAP contains the tested catalog, data file and notices, and that the final module manifest omits internet access.
+CI defaults to `macos-15`. Override it with the repository variable `HARMONY_MACOS_RUNNER` if needed. Check that every HAP contains the tested assets and notices, and that the packaged manifest omits internet access.
+
+复核跨端协议时，在仓库根目录执行以下命令。需已配置 Android SDK、JDK 17、Node 24，并已同步离线资源。临时副本的 Kotlin 编码器与当前 ArkTS 编码器使用同一份目录、1,000 g 和 CFS 序号 000001。
+
+For byte parity, run from the project root with the Android SDK, JDK 17, Node 24 and synced assets. The disposable Android checkout exports raw vectors for every variant and eight protocols. Both platforms use 1,000 g and CFS serial 000001.
+
+```sh
+(
+  set -eu
+  scratch=$(mktemp -d)
+  trap 'rm -rf "$scratch"' EXIT
+  git archive HEAD | tar -xf - -C "$scratch"
+  cp harmonyos/tests/parity/ProtocolParityTest.kt "$scratch/app/src/test/java/"
+  export PARITY_CATALOG="$PWD/harmonyos/entry/src/main/resources/rawfile/rfid/catalog.json"
+  export PARITY_VECTORS="$scratch/vectors.tsv"
+  (cd "$scratch" && ./gradlew :app:testDebugUnitTest --tests com.bambusnaptap.ProtocolParityTest)
+  node --import ./harmonyos/tests/ets-loader.mjs harmonyos/tests/parity/compare.mjs
+)
+```
 
 ## 6. 发布合规 / Distribution checklist
 
 - [ ] 对照 [GPL-3.0 第 4–6 条](https://www.gnu.org/licenses/gpl-3.0.html)，保留版权、许可、修改日期与无担保说明。 / Preserve copyright, license, dated changes and warranty notices.
 - [ ] 为每个发布版本提供与二进制对应的完整源码、构建脚本、依赖说明及必要安装信息，验证下载路径和商店条款。 / Publish the matching complete source, build scripts, dependency notes and required installation information. Check availability and store terms.
+- [ ] 应用与 RFID Library 使用 GPL-3.0，BambuStudio 色卡来源标注 AGPL-3.0。核对包内 `rfid/UPSTREAM_NOTICE.txt` 记录的上游提交和数据转换脚本 `scripts/sync_rfid_library.py`，确认 `rfid/LICENSE-RFID-LIBRARY-GPLv3.txt` 与 `LICENSE-BambuStudio-AGPLv3.txt` 全文均可离线查看。后者取自 [BambuStudio 2273faba 的 LICENSE](https://github.com/bambulab/BambuStudio/blob/2273faba1db5df289d62bb06884547c632bb9768/LICENSE)，上游版本变更时复核。 / Check the GPL-3.0 app and RFID Library notices separately from the AGPL-3.0 BambuStudio catalog notice. Match source revisions to the packaged notice and conversion script. Confirm both license texts are available offline.
 - [ ] 核对 [RFID Library](https://github.com/queengooborg/Bambu-Lab-RFID-Library) 与 [BambuStudio](https://github.com/bambulab/BambuStudio) 的来源、版本及各自 GPL-3.0、AGPL-3.0 义务，随包保留上游声明并提供相应许可和源码。 / Record dataset revisions, retain attribution, and provide applicable licenses and corresponding sources for both upstreams.

@@ -26,7 +26,7 @@ def signature(value: str) -> list[tuple[int, str]]:
     return sorted(result)
 
 
-def read_strings(path: Path, errors: list[str]) -> dict[str, str]:
+def read_strings(path: Path, errors: list[str], brand_key: str = "entry_ability_label") -> dict[str, str]:
     values: dict[str, str] = {}
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -49,8 +49,10 @@ def read_strings(path: Path, errors: list[str]) -> dict[str, str]:
             errors.append(f"{path}: empty or invalid value for {name}")
             continue
         values[name] = value
-    if values.get("app_name") != BRAND:
-        errors.append(f"{path}: app_name must be {BRAND}")
+    if brand_key == "entry_ability_label" and "app_name" in values:
+        errors.append(f"{path}: app_name belongs in AppScope")
+    if values.get(brand_key) != BRAND:
+        errors.append(f"{path}: {brand_key} must be {BRAND}")
     return values
 
 
@@ -116,6 +118,8 @@ def check(main: Path = MAIN) -> tuple[int, list[str]]:
     if main.parent.name == "src" and main.parent.parent.name == "entry":
         root = main.parents[2]
         app = root / "AppScope"
+        for locale in LOCALES:
+            read_strings(app / "resources" / locale / "element/string.json", errors, "app_name")
         errors.extend(check_native_ocr(root))
         errors.extend(check_resources(app, [app / "app.json5"]))
         errors.extend(check_resources(main, [manifest, *(main / "ets").rglob("*.ets")]))

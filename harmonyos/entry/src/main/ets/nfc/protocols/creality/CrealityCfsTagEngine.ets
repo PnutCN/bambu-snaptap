@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import type { OverwriteConsent } from '../../io/OverwriteGuard'
+import { protectClassic } from '../../io/OverwriteGuard'
 import { blank, check, equal, join } from '../../Bytes'
 import { authenticate, block, factoryKey, openSector1, reconnect } from '../../io/MifareTagIo'
 import type { MifareTagIo } from '../../io/MifareTagIo'
@@ -29,24 +31,6 @@ function parse(raw: Uint8Array, derived: boolean): CrealityReadResult {
   }
 }
 
-function torn(raw: Uint8Array, plain: Uint8Array, encrypted: boolean, migrate: boolean): boolean {
-  const target = encrypted ? Codec.encrypt(plain) : plain
-  for (let n = 16; n <= 32; n += 16) {
-    if (!equal(target.slice(0, n), raw.slice(0, n))) continue
-    const tail = raw.slice(n)
-    if (blank(tail)) return true
-    if (migrate) {
-      try {
-        Codec.decode(join([plain.slice(0, n), tail]))
-        return true
-      } catch {
-        continue
-      }
-    }
-  }
-  return false
-}
-
 export class CrealityCfsTagEngine {
   static async probeAndRead(io: MifareTagIo): Promise<CrealityReadResult | undefined> {
     try {
@@ -57,14 +41,15 @@ export class CrealityCfsTagEngine {
       await io.close()
     }
   }
-  static async writeEncryptedTag(io: MifareTagIo, d: CrealityTagData): Promise<void> {
-    await this.writeTag(io, d, true)
+  static async writeEncryptedTag(io: MifareTagIo, d: CrealityTagData, consent?: OverwriteConsent): Promise<void> {
+    await CrealityCfsTagEngine.writeTag(io, d, true, consent)
   }
-  static async writeTag(io: MifareTagIo, d: CrealityTagData, provision: boolean = false): Promise<void> {
+  static async writeTag(io: MifareTagIo, d: CrealityTagData, provision: boolean = false, consent?: OverwriteConsent): Promise<void> {
     try {
       const plain = Codec.encode(d)
       const derived = await openSector1(io, (uid: Uint8Array) => Codec.deriveSectorKey(uid)),
         migrate = provision && !derived
+      await protectClassic(io, derived ? Codec.deriveSectorKey(io.uid) : factoryKey(), consent)
       let trailer: Uint8Array | undefined
       if (migrate) {
         const t = await block(io, 7),
@@ -83,7 +68,7 @@ export class CrealityCfsTagEngine {
           const existing = parse(before, derived)
           encrypted = provision || existing.encrypted
         } catch {
-          check(torn(before, plain, encrypted, migrate), 'Unrecognized CFS sector')
+          check(consent?.allowOverwriteNonBlank === true, 'Unrecognized CFS sector')
         }
       }
       const b = encrypted ? Codec.encrypt(plain) : plain

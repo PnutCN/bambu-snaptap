@@ -119,9 +119,11 @@ test('Disjoint groups prefer weight, then unused UIDs, then oldest reclaim', asy
   const alloc = new UidAllocator(new InMemorySpoolLedger())
   const first = await alloc.planAndReserveSpool(v, 1)
   assert.equal(first.tags[0].dump.dumpIndex, 1)
+  await alloc.markTagWritten(first.spoolId, 1)
   await alloc.markSpoolEmptyAndReclaim(first.spoolId, 10)
   const second = await alloc.planAndReserveSpool(v, 1)
   assert.equal(second.tags[0].dump.dumpIndex, 2)
+  await alloc.markTagWritten(second.spoolId, 1)
   await alloc.markSpoolEmptyAndReclaim(second.spoolId, 20)
   const dual = await alloc.planAndReserveSpool(v, 2)
   assert.equal(dual.isNaturalFactoryPair, false)
@@ -141,4 +143,31 @@ test('RDB rollback leaves no orphan after second-side insert failure', async t =
   assert.deepEqual(await ledger.listSpools(), [])
   ctx.db.exec('DROP TRIGGER fail_second')
   assert.equal((await alloc.planAndReserveSpool(fixture(pair), 2)).kind, 'READY')
+})
+
+test('SQLite reopening keeps uncertain sides allocated while releasing only the untouched side', async t => {
+  const ctx = {}
+  t.after(() => ctx.db.close())
+  const repo = new HarmonyRdbSpoolLedger(ctx)
+  const allocator = new UidAllocator(repo)
+  const v = fixture(pair)
+  const plan = await allocator.planAndReserveSpool(v, 2)
+  assert.ok(await allocator.markProgress(plan.spoolId, 1, 'IN_FLIGHT'))
+  assert.ok(await allocator.cancelUnwrittenSpool(plan.spoolId))
+  const reopened = new HarmonyRdbSpoolLedger(ctx)
+  const [row] = await reopened.listSpools()
+  assert.deepEqual(row.allocations.map(a => a.state), ['IN_FLIGHT'])
+  assert.equal(await reopened.markTagFailed(plan.spoolId, 1), false)
+  assert.equal(await reopened.markSpoolEmptyAndReclaim(plan.spoolId), false)
+  assert.equal((await new UidAllocator(reopened).computeCapacity(v)).freeDumps, 0)
+})
+
+test('Manual spool migration preserves old rows once in separate preferences', async () => {
+  const rows = [JSON.stringify({ spoolId: 'manual-1', material: 'PA6-GF' })]
+  const ctx = { stores: new Map([['spool_snaptap_settings', new Map([['manual', rows]])]]) }
+  const store = new HarmonyPreferencesSettingsStore(ctx)
+  await store.migrateManualRecords(ctx)
+  await store.migrateManualRecords(ctx)
+  assert.deepEqual(ctx.stores.get('spool_manual_records').get('manual'), rows)
+  assert.equal(ctx.values.has('manual'), false)
 })

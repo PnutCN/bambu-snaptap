@@ -77,20 +77,20 @@ export class OpenSpoolCodec {
     return parse(decodeUtf8(b))
   }
   static encodeNdef(d: OpenSpoolData, text: boolean = false): Uint8Array {
-    const p = this.encodePayload(d)
+    const p = OpenSpoolCodec.encodePayload(d)
     return NdefTlvCodec.encodeMessage([
       text
         ? new NdefRecord(1, 'T', join([new Uint8Array([2, 101, 110]), p]))
-        : new NdefRecord(2, this.MIME, p)
+        : new NdefRecord(2, OpenSpoolCodec.MIME, p)
     ])
   }
   static decodeNdef(b: Uint8Array): OpenSpoolData {
-    const r = NdefTlvCodec.find(b, this.MIME, true),
+    const r = NdefTlvCodec.find(b, OpenSpoolCodec.MIME, true),
       p = r.payload
-    if (r.tnf === 2) return this.decodePayload(p)
+    if (r.tnf === 2) return OpenSpoolCodec.decodePayload(p)
     const i = 1 + (p[0] & 63)
     check(!(p[0] & 64) && i < p.length, 'Invalid text record')
-    if (!(p[0] & 128)) return this.decodePayload(p.slice(i))
+    if (!(p[0] & 128)) return OpenSpoolCodec.decodePayload(p.slice(i))
     const dv = view(p),
       bom = dv.getUint16(i)
     let s = ''
@@ -100,9 +100,9 @@ export class OpenSpoolCodec {
     return parse(s)
   }
   static encodeTlv(d: OpenSpoolData, text: boolean = false): Uint8Array {
-    return NdefTlvCodec.wrap(this.encodeNdef(d, text))
+    return NdefTlvCodec.wrap(OpenSpoolCodec.encodeNdef(d, text))
   }
   static decodeTlv(b: Uint8Array): OpenSpoolData {
-    return this.decodeNdef(NdefTlvCodec.unwrap(b) ?? new Uint8Array(0))
+    return OpenSpoolCodec.decodeNdef(NdefTlvCodec.unwrap(b) ?? new Uint8Array(0))
   }
 }

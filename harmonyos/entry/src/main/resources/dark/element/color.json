@@ -1,0 +1,15 @@
+{
+  "color": [
+    { "name": "canvas", "value": "#000000" },
+    { "name": "card", "value": "#1C1C1E" },
+    { "name": "brand", "value": "#317AF7" },
+    { "name": "danger", "value": "#E84026" },
+    { "name": "warning", "value": "#ED6F21" },
+    { "name": "safe", "value": "#64BB5C" },
+    { "name": "ink", "value": "#F5F5F5" },
+    { "name": "muted", "value": "#B5BCC5" },
+    { "name": "accent_text", "value": "#90B8FF" },
+    { "name": "tint", "value": "#172F52" },
+    { "name": "divider", "value": "#44FFFFFF" }
+  ]
+}

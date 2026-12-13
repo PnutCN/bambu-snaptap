@@ -1,0 +1,130 @@
+name: HarmonyOS NEXT
+
+'on':
+  push:
+    paths:
+      - 'harmonyos/**'
+      - 'scripts/sync_rfid_library.py'
+      - '.github/workflows/harmonyos-ci.yml'
+  pull_request:
+    paths:
+      - 'harmonyos/**'
+      - 'scripts/sync_rfid_library.py'
+      - '.github/workflows/harmonyos-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: harmonyos-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  harmony-quality-and-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check translations, offline permissions and Python tests
+        run: |
+          set -euo pipefail
+          manifest=harmonyos/entry/src/main/module.json5
+          test -s "$manifest"
+          if grep -Fq 'ohos.permission.INTERNET' "$manifest"; then
+            echo "::error::The offline app must not request internet access"
+            exit 1
+          fi
+          python3 harmonyos/scripts/check_harmony_i18n.py
+          python3 -m unittest discover -s harmonyos/tests -p "test_*.py" -v
+      - name: Generate the offline catalog for real-data tests
+        run: |
+          python3 scripts/sync_rfid_library.py --out-dir "$RUNNER_TEMP/rfid"
+          python3 harmonyos/scripts/sync_assets.py --source "$RUNNER_TEMP/rfid"
+      - name: Test ArkTS domain and NFC adapters
+        working-directory: harmonyos
+        run: |
+          node --import ./tests/ets-loader.mjs --test tests/domain/*.test.mjs
+          node --import ./tests/nfc/ets-loader-nfc.mjs --test tests/nfc/*.test.mjs
+      - name: Pass the tested dataset to the HAP builder
+        uses: actions/upload-artifact@v4
+        with:
+          name: tested-rfid
+          path: ${{ runner.temp }}/rfid/
+          if-no-files-found: error
+          retention-days: 1
+
+  harmony-build-hap:
+    needs: harmony-quality-and-tests
+    # Set HARMONY_MACOS_RUNNER=macos-15 for GitHub-hosted builds after macos-14 retirement.
+    runs-on: ${{ vars.HARMONY_MACOS_RUNNER || 'macos-14' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-rfid
+          path: ${{ runner.temp }}/rfid
+      - name: Sync and compare offline RFID assets
+        run: |
+          python3 harmonyos/scripts/sync_assets.py --source "$RUNNER_TEMP/rfid"
+          python3 harmonyos/scripts/sync_assets.py --source "$RUNNER_TEMP/rfid" --check
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: ErBWs/setup-ohos@v2
+        with:
+          version: '6.1.1.280'
+          cache: true
+      - name: Assemble HarmonyOS entry HAP
+        working-directory: harmonyos
+        run: |
+          set -euo pipefail
+          ohpm config set registry https://ohpm.openharmony.cn/ohpm/
+          ohpm install --all
+          if [[ ! -f ./hvigorw ]]; then
+            printf '%s\n' '#!/bin/sh' 'exec hvigorw "$@"' > ./hvigorw
+          fi
+          chmod +x ./hvigorw
+          ./hvigorw assembleHap --no-daemon
+      - name: Verify manifest and every packaged offline asset
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          haps = sorted(Path("harmonyos/entry/build").glob("**/outputs/**/*.hap"))
+          if not haps:
+              raise SystemExit("No HAP produced")
+          source = Path(os.environ["RUNNER_TEMP"]) / "rfid"
+          for path in haps:
+              with ZipFile(path) as hap:
+                  module = json.loads(hap.read("module.json"))
+                  if "ohos.permission.INTERNET" in json.dumps(module):
+                      raise SystemExit(f"Unexpected internet permission in {path}")
+                  for name in ("catalog.json", "dumps.bin", "UPSTREAM_NOTICE.txt", "LICENSE-RFID-LIBRARY-GPLv3.txt"):
+                      data = hap.read("resources/rawfile/rfid/" + name)
+                      if not data or data != (source / name).read_bytes():
+                          raise SystemExit(f"Missing or changed {name} in {path}")
+              print(f"Verified {path}")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spool-snaptap-harmonyos-hap
+          path: harmonyos/entry/build/**/outputs/**/*.hap
+          if-no-files-found: error

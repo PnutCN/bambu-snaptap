@@ -17,6 +17,7 @@ import com.bambusnaptap.nfc.MifareWriteEngine
 import com.bambusnaptap.nfc.NfcController
 import com.bambusnaptap.nfc.TagTargetType
 import com.bambusnaptap.nfc.WritePayload
+import com.bambusnaptap.nfc.protocols.adapters.ProtocolAdapterBootstrap
 import com.bambusnaptap.ui.components.FeedbackController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +29,10 @@ import kotlinx.coroutines.launch
  * (zero Dagger/Hilt runtime overhead; survives configuration changes — Bug #1 fix).
  */
 class AppContainer(context: Context) {
+    init {
+        ProtocolAdapterBootstrap.registerAll()
+    }
+
     private val appContext = context.applicationContext
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -58,6 +63,7 @@ class AppContainer(context: Context) {
      * cleans up stale RESERVED-only spools orphaned if the process was killed mid-sheet.
      */
     fun onAppStartup() {
+        ProtocolAdapterBootstrap.registerAll()
         appScope.launch {
             runCatching { uidAllocator.purgeStaleUnwrittenReservedSpools() }
         }

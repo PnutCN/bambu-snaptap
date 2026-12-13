@@ -56,6 +56,12 @@ class ParityTests(unittest.TestCase):
         self.assertIn("missing app_name", self.run_gate("", "", label="")[1])
         self.assertIn("app_name mismatch", self.run_gate(LABEL, LABEL.replace("Spool", "Other"), "")[1])
 
+    def test_matching_but_wrong_brand_is_rejected(self):
+        status, report = self.run_gate("", "", label=LABEL.replace("Spool", "Other"))
+        self.assertEqual(status, 1)
+        for locale in ("EN", "ZH"):
+            self.assertIn(f"{locale}: expected app_name 'Spool SnapTap'", report)
+
     def test_empty_quoted_android_text(self):
         status, report = self.compare('""', '"  "')
         self.assertEqual(status, 1)

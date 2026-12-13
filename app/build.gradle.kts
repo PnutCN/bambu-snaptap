@@ -145,7 +145,10 @@ dependencies {
     implementation("androidx.camera:camera-view:$cameraXVersion")
 
     // Bundled offline Chinese + Latin OCR (includes both Hani_ctc & Latn_ctc; zero GMS runtime required; NO barcode libs)
-    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1") {
+        // Only the bundled recognizer is needed. Its logging calls use our offline Java sink.
+        exclude(group = "com.google.android.datatransport")
+    }
 
     // Local Room ledger + DataStore settings
     val roomVersion = "2.7.2"

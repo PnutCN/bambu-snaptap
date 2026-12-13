@@ -537,6 +537,7 @@
     <string name="media_ams">MIFARE Classic 1K · FUID / CUID</string>
     <string name="media_classic">标准 MIFARE Classic 1K · 无需改 UID</string>
     <string name="media_ntag">NTAG213 / 215 / 216</string>
+    <string name="media_ot3d">NTAG215 / 216</string>
     <string name="media_qidi">MIFARE Classic 1K / FM11RF08S</string>
     <string name="media_elegoo">NTAG21x · ISO 14443-A</string>
     <string name="media_nfcv">ISO 15693 · NFC-V</string>

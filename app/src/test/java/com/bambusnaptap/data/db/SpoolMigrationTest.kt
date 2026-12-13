@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package com.bambusnaptap.data.db
 
 import androidx.sqlite.db.SupportSQLiteDatabase

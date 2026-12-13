@@ -57,7 +57,8 @@ interface NtagTagIo : AutoCloseable {
 
     /** Check irreversible lock bits before the first write, including locks near the end
      * of the target. NXP NTAG213/215/216 data sheet, figures 9–12. */
-    private fun checkWritable(chip: NtagChipType, pages: IntRange) {
+    fun checkWritable(chip: NtagChipType, pages: IntRange) {
+        require(pages.first in chip.userPages && pages.last in chip.userPages)
         val system = readPages(2)
         if (system.size != 16) throw IOException("Short READ at page 2")
         if (system[4] == 0xE1.toByte() && system[7].toInt() and 0x0F != 0) {

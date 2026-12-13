@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package com.bambusnaptap.nfc.protocols
 
 import android.nfc.Tag

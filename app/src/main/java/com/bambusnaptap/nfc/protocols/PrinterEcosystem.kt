@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 package com.bambusnaptap.nfc.protocols
 
 import androidx.annotation.StringRes
@@ -58,7 +59,7 @@ enum class PrinterEcosystem(
     ),
     OPEN_TAG_3D(
         "OPEN_TAG_3D", TagChipFamily.NTAG_21X,
-        R.string.protocol_ot3d, R.string.protocol_ot3d, R.string.media_ntag, R.string.desc_ot3d,
+        R.string.protocol_ot3d, R.string.protocol_ot3d, R.string.media_ot3d, R.string.desc_ot3d,
         isOpenStandard = true,
     ),
     OPEN_SPOOL(

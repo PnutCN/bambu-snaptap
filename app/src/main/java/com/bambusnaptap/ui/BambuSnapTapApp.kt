@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.nfc.NfcAdapter
-import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
@@ -63,12 +62,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bambusnaptap.AppContainer
 import com.bambusnaptap.R
 import com.bambusnaptap.data.AppSettings
-import com.bambusnaptap.nfc.NfcController
 import com.bambusnaptap.nfc.NfcHardwareSupport
 import com.bambusnaptap.nfc.protocols.ProtocolAdapter
 import com.bambusnaptap.nfc.protocols.ProtocolAdapterRegistry
 import com.bambusnaptap.nfc.protocols.ProtocolHandler
-import com.bambusnaptap.nfc.protocols.TagChipFamily
 import com.bambusnaptap.ui.catalog.CatalogScreen
 import com.bambusnaptap.ui.catalog.CatalogViewModel
 import com.bambusnaptap.ui.components.HarmonyCircularIconButton
@@ -174,25 +171,14 @@ fun BambuSnapTapApp(
                 ProtocolHandler.Ams -> container.nfcController.enableReaderMode(activity) { event ->
                     if (writing) tapWriteViewModel.onTagEvent(event) else inspectorViewModel.onTagEvent(event)
                 }
-                is ProtocolAdapter -> {
-                    // Pass the original Android Tag to the adapter. NDEF adapters need platform discovery.
-                    val technology = if (ecosystem.chipFamily == TagChipFamily.ISO_15693_NFCV) {
-                        NfcAdapter.FLAG_READER_NFC_V
-                    } else {
-                        NfcAdapter.FLAG_READER_NFC_A
-                    }
-                    val options = Bundle().apply {
-                        putInt(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY, NfcController.PRESENCE_CHECK_DELAY_MS)
-                    }
-                    NfcAdapter.getDefaultAdapter(activity)?.enableReaderMode(
-                        activity,
-                        { tag ->
-                            if (writing) tapWriteViewModel.onProtocolTag(ecosystem, tag)
-                            else inspectorViewModel.onProtocolTag(ecosystem, tag)
-                        },
-                        technology or NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS,
-                        options,
-                    )
+                is ProtocolAdapter -> container.nfcController.enableProtocolReaderMode(
+                    activity, ecosystem.chipFamily,
+                    onUnsupported = { event ->
+                        if (writing) tapWriteViewModel.onTagEvent(event) else inspectorViewModel.onTagEvent(event)
+                    },
+                ) { tag ->
+                    if (writing) tapWriteViewModel.onProtocolTag(ecosystem, tag)
+                    else inspectorViewModel.onProtocolTag(ecosystem, tag)
                 }
             }
         }

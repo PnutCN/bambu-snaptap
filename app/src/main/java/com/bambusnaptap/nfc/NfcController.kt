@@ -8,6 +8,7 @@ import android.nfc.tech.MifareClassic
 import android.nfc.tech.NfcA
 import android.os.Bundle
 import android.util.Log
+import com.bambusnaptap.nfc.protocols.TagChipFamily
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -22,7 +23,7 @@ import kotlinx.coroutines.launch
  * Foreground-only Android NFC ReaderMode controller tuned for Xiaomi 14 (HyperOS) & Chinese OEMs.
  *
  * Key tuning:
- * - Uses `FLAG_READER_NFC_A | FLAG_READER_SKIP_NDEF_CHECK | FLAG_READER_NO_PLATFORM_SOUNDS`
+ * - Polls NFC-A or NFC-V with SKIP_NDEF_CHECK and NO_PLATFORM_SOUNDS for raw tag access.
  * - Sets `EXTRA_READER_PRESENCE_CHECK_DELAY = 500` ms + `mfc.timeout = 1000` ms to prevent Android's
  *   background presence polling from breaking a ~400–600 ms 64-block MIFARE Classic write session.
  * - Serializes all NFC RF I/O on a dedicated single-thread coroutine dispatcher (`limitedParallelism(1)`).
@@ -74,29 +75,42 @@ class NfcController(
     fun enableReaderMode(
         activity: Activity,
         onTagEvent: suspend (NfcTagEvent) -> Unit,
+    ): Boolean = enableRawReader(activity, TagChipFamily.MIFARE_CLASSIC_1K) { tag ->
+        dispatchTag({ classifyRawTag(tag) }, onTagEvent)
+    }
+
+    fun enableProtocolReaderMode(
+        activity: Activity,
+        family: TagChipFamily,
+        onUnsupported: suspend (NfcTagEvent.UnsupportedMifareHardwareDetected) -> Unit,
+        onTag: suspend (Tag) -> Unit,
+    ): Boolean = enableRawReader(activity, family) { tag ->
+        dispatchTag({ tag }) { raw ->
+            if (family == TagChipFamily.MIFARE_CLASSIC_1K && MifareClassic.get(raw) == null) {
+                val event = classifyRawTag(raw)
+                if (event is NfcTagEvent.UnsupportedMifareHardwareDetected) {
+                    onUnsupported(event)
+                    return@dispatchTag
+                }
+            }
+            onTag(raw)
+        }
+    }
+
+    private fun enableRawReader(
+        activity: Activity,
+        family: TagChipFamily,
+        onTag: (Tag) -> Unit,
     ): Boolean {
         val adapter = NfcAdapter.getDefaultAdapter(activity) ?: return false
         if (!adapter.isEnabled) return false
-
         val options = Bundle().apply {
             putInt(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY, PRESENCE_CHECK_DELAY_MS)
         }
-        val flags = NfcAdapter.FLAG_READER_NFC_A or
-            NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK or
-            NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS
-
         attachedActivity = activity
-        adapter.enableReaderMode(
-            activity,
-            { tag: Tag ->
-                dispatchTag(
-                    classify = { classifyRawTag(tag) },
-                    onTagEvent = onTagEvent,
-                )
-            },
-            flags,
-            options,
-        )
+        adapter.enableReaderMode(activity, { tag ->
+            if (attachedActivity === activity) onTag(tag)
+        }, readerFlags(family), options)
         return true
     }
 
@@ -104,9 +118,9 @@ class NfcController(
      * Serialized, busy-dropping dispatcher entry point (internal for deterministic JVM unit tests).
      * Returns `true` if accepted for execution, or `false` if dropped because another tag operation is active.
      */
-    internal fun dispatchTag(
-        classify: () -> NfcTagEvent,
-        onTagEvent: suspend (NfcTagEvent) -> Unit,
+    internal fun <T> dispatchTag(
+        classify: () -> T,
+        onTagEvent: suspend (T) -> Unit,
     ): Boolean {
         if (!isDispatching.compareAndSet(false, true)) {
             runCatching { Log.d(TAG, "Dropping concurrent NFC tag bounce while previous tag is active") }
@@ -139,11 +153,8 @@ class NfcController(
     }
 
     fun disableReaderMode(activity: Activity) {
-        val adapter = NfcAdapter.getDefaultAdapter(activity) ?: return
-        runCatching { adapter.disableReaderMode(activity) }
-        if (attachedActivity === activity) {
-            attachedActivity = null
-        }
+        if (attachedActivity === activity) attachedActivity = null
+        runCatching { NfcAdapter.getDefaultAdapter(activity)?.disableReaderMode(activity) }
     }
 
     private fun classifyRawTag(tag: Tag): NfcTagEvent {
@@ -168,13 +179,7 @@ class NfcController(
 
         // Layer 2 definitive OEM check: NfcA sees MIFARE Classic 1K (ATQA=04 00, SAK=08/88),
         // yet Android's NFC HAL returned MifareClassic == null -> phone controller lacks Crypto-1!
-        val looksLikeClassic1K = atqa != null &&
-            atqa.size == 2 &&
-            atqa[0] == 0x04.toByte() &&
-            atqa[1] == 0x00.toByte() &&
-            ((sak.toInt() and 0xFF) == 0x08 || (sak.toInt() and 0xFF) == 0x88)
-
-        return if (looksLikeClassic1K) {
+        return if (looksLikeClassic1K(atqa, sak)) {
             NfcTagEvent.UnsupportedMifareHardwareDetected(
                 uidHex = uidHex,
                 atqaHex = atqaHex,
@@ -189,6 +194,20 @@ class NfcController(
     }
 
     companion object {
+        internal fun readerFlags(family: TagChipFamily): Int {
+            val technology = if (family == TagChipFamily.ISO_15693_NFCV) {
+                NfcAdapter.FLAG_READER_NFC_V
+            } else {
+                NfcAdapter.FLAG_READER_NFC_A
+            }
+            return technology or NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK or NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS
+        }
+
+        internal fun looksLikeClassic1K(atqa: ByteArray?, sak: Short): Boolean {
+            val code = sak.toInt() and 0xff
+            return atqa.contentEquals(byteArrayOf(0x04, 0x00)) && (code == 0x08 || code == 0x88)
+        }
+
         private const val TAG = "NfcController"
         const val FEATURE_NXP_MIFARE = "com.nxp.mifare"
         const val PRESENCE_CHECK_DELAY_MS = 500

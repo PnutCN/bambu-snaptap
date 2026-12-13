@@ -60,6 +60,8 @@ def read_strings(path: Path, locale: str, issues: list[str]) -> dict[str, tuple[
         strings[key] = (value, node.get("formatted", "true") != "false")
     if "app_name" not in strings:
         issues.append(f"{locale}: missing app_name")
+    elif strings["app_name"][0] != "Spool SnapTap":
+        issues.append(f"{locale}: expected app_name 'Spool SnapTap'")
     return strings
 
 
@@ -105,7 +107,7 @@ def main(argv=None) -> int:
         for issue in issues:
             print(f"  - {issue}")
         return 1
-    print(f"EN/ZH parity OK: {count} non-empty strings, matching app_name and format arguments.")
+    print(f"EN/ZH parity OK: {count} non-empty strings, app_name='Spool SnapTap', matching format arguments.")
     return 0
 
 

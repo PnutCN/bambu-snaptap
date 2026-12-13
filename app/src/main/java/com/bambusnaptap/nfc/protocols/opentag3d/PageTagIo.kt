@@ -10,6 +10,7 @@ interface PageTagIo {
     fun readPage(page: Int): ByteArray
     fun writePage(page: Int, data: ByteArray)
     fun maxUserBytes(): Int
+    fun checkWritable(pages: IntRange) = Unit
 }
 
 internal fun PageTagIo.readUser(size: Int = maxUserBytes()): ByteArray {
@@ -26,6 +27,7 @@ internal fun PageTagIo.readUser(size: Int = maxUserBytes()): ByteArray {
 internal fun PageTagIo.writeVerified(bytes: ByteArray) {
     val padded = bytes.copyOf((bytes.size + 3) / 4 * 4)
     require(padded.size <= maxUserBytes()) { "Tag capacity exceeded" }
+    if (padded.isNotEmpty()) checkWritable(4 until 4 + padded.size / 4)
     for (i in padded.size / 4 - 1 downTo 0) {
         writePage(4 + i, padded.copyOfRange(i * 4, i * 4 + 4))
     }

@@ -94,28 +94,26 @@ class InspectorViewModel(
         }
     }
 
-    fun onProtocolTag(ecosystem: PrinterEcosystem, tag: Tag) {
+    suspend fun onProtocolTag(ecosystem: PrinterEcosystem, tag: Tag) {
         val state = _uiState.value
         val reading = state.copy(isBusy = true, decodedTag = null, banner = null)
         if (state.ecosystem != ecosystem || state.isBusy || !_uiState.compareAndSet(state, reading)) return
-        viewModelScope.launch(container.nfcController.nfcDispatcher) {
-            container.feedbackController.onTagContact(settings.hapticsEnabled)
-            val decoded = try {
-                ProtocolAdapterRegistry.default.inspect(ecosystem, tag)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            }
-            val error = if (decoded == null) {
-                InspectorBanner(
-                    title = UiText.Res(R.string.inspector_banner_err_title),
-                    body = UiText.Res(R.string.protocol_unrecognized),
-                    isError = true,
-                )
-            } else null
-            _uiState.compareAndSet(reading, reading.copy(isBusy = false, decodedTag = decoded, banner = error))
+        container.feedbackController.onTagContact(settings.hapticsEnabled)
+        val decoded = try {
+            ProtocolAdapterRegistry.default.inspect(ecosystem, tag)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
         }
+        val error = if (decoded == null) {
+            InspectorBanner(
+                title = UiText.Res(R.string.inspector_banner_err_title),
+                body = UiText.Res(R.string.protocol_unrecognized),
+                isError = true,
+            )
+        } else null
+        _uiState.compareAndSet(reading, reading.copy(isBusy = false, decodedTag = decoded, banner = error))
     }
 
     fun setRunBlock0SelfTestOnScan(enabled: Boolean) {
@@ -292,7 +290,9 @@ class InspectorViewModel(
      * Executed directly on `nfcController.nfcDispatcher` (single-threaded background I/O).
      */
     suspend fun onTagEvent(event: NfcTagEvent) {
-        if (settings.selectedEcosystem != PrinterEcosystem.AMS_COMPATIBLE) {
+        val protocol = settings.selectedEcosystem
+        val classicFailure = protocol.requiresMifareClassic && event is NfcTagEvent.UnsupportedMifareHardwareDetected
+        if (protocol != PrinterEcosystem.AMS_COMPATIBLE && !classicFailure) {
             if (event is NfcTagEvent.MifareTagDiscovered) runCatching { event.io.close() }
             return
         }
@@ -306,6 +306,7 @@ class InspectorViewModel(
                 _uiState.update {
                     it.copy(
                         isBusy = false,
+                        decodedTag = null,
                         banner = InspectorBanner(
                             title = UiText.Res(R.string.write_notice_unsupported_hw_title),
                             body = UiText.Res(R.string.write_notice_unsupported_hw_body, event.atqaHex, event.sakHex),

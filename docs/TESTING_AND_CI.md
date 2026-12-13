@@ -26,7 +26,7 @@ flowchart TD
 
 1. **`python-and-i18n-checks`** checks both `values/strings.xml` and
    `values-zh/strings.xml` under `app/src/main/res`. Each key must appear once per
-   locale with non-empty text. Both launcher names must match. The checker compares
+   locale with non-empty text. Both launcher names must be `Spool SnapTap`. The checker compares
    argument positions, counts, conversions, flags, widths and precision, including
    text inside markup. Translators can change `%1$s · %2$d` to `%2$d · %1$s`.
    Changing `%.1f` to `%d` fails. `%%` and `%n` consume no argument. Use
@@ -37,7 +37,7 @@ flowchart TD
    commit and packs the catalog once. Both Android jobs use the Gradle cache.
    The JUnit summary groups suites by `data`, `domain`, `nfc`, `nfc.protocols.*`,
    `vision` and `ui` when present. Unknown suites keep their names. Missing or
-   malformed reports, any failure or error, or fewer than **97 executed tests**
+   malformed reports, any failure or error, or fewer than **197 executed tests**
    fail the job. The CLI alone defaults to 1. Raise `MIN_JVM_TESTS` in the workflow
    when adding stable tests. A total floor cannot identify a deleted test replaced
    by a new one, so compare package totals and skips during review.
@@ -56,10 +56,10 @@ flowchart TD
    | APK check / 检查 | Required result / 通过条件 |
    |---|---|
    | Signature and size / 签名与大小 | `apksigner verify` passes for all five. Each split is strictly below 20 MiB. Universal has no size cap. |
-   | Native code / 原生库 | Each split contains only its ABI and the OCR pipeline. Universal has all of `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`. No barcode libraries or models. |
+   | Native code / 原生库 | Each split contains only its ABI and the OCR pipeline. Universal has all of `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`. No barcode libraries, barcode models or DataTransport artifacts. |
    | Offline data / 离线资源 | Non-empty `catalog.json`, `dumps.bin`, `LICENSE-RFID-LIBRARY-GPLv3.txt` and `UPSTREAM_NOTICE.txt` under `assets/rfid/` match the sync output byte for byte. Check GPLv3 license and notice text. |
    | Manifest / 清单 | `aapt2` finds `android:localeConfig` and no `TransportBackendDiscovery`, `JobInfoSchedulerService` or `AlarmManagerSchedulerBroadcastReceiver`. |
-   | Launcher / 桌面名称 | Both `application-label` and `application-label-zh` equal the current default `app_name`. |
+   | Launcher / 桌面名称 | Package `com.spoolsnaptap` has both `application-label` and `application-label-zh` set to `Spool SnapTap`. |
 
    The job stages `Spool-SnapTap-<version>-<variant>.apk` using Gradle's output
    metadata, generates and checks `SHA256SUMS.txt`, posts sizes and hashes to the
@@ -69,6 +69,42 @@ flowchart TD
    A manual run publishes only on `main` with `publish_release` enabled.
    PR 只生成构建产物。手动验证时取消勾选发布选项。下载后在产物目录执行
    `sha256sum -c SHA256SUMS.txt`（macOS 也可用 `shasum -a 256 -c SHA256SUMS.txt`）。
+
+### JVM baseline / JVM 测试基线
+
+The Wave 2 build runs **197 tests in 32 suites**. The 18 adapter tests cover all
+nine protocols, the page bridge and the shared reader. The 16 vision tests include
+one offline OCR logging check. CI counts executed tests only.
+下表按 JUnit 报告列出各包的实测数量。更新下限时请同步核对这些数量。
+
+| Package / 包 | Suites / 套件 | Tests / 测试 |
+|---|---:|---:|
+| data | 3 | 7 |
+| domain | 4 | 39 |
+| nfc | 5 | 38 |
+| nfc.protocols | 1 | 3 |
+| nfc.protocols.adapters | 1 | 18 |
+| nfc.protocols.anycubic | 1 | 6 |
+| nfc.protocols.creality | 1 | 10 |
+| nfc.protocols.elegoo | 1 | 7 |
+| nfc.protocols.nfcv | 1 | 7 |
+| nfc.protocols.ntag | 3 | 11 |
+| nfc.protocols.openprinttag | 2 | 10 |
+| nfc.protocols.openspool | 1 | 4 |
+| nfc.protocols.opentag3d | 1 | 4 |
+| nfc.protocols.qidi | 1 | 6 |
+| nfc.protocols.snapmaker | 1 | 5 |
+| nfc.protocols.tigertag | 1 | 4 |
+| ui | 1 | 2 |
+| vision | 3 | 16 |
+| **Total** | 32 | 197 |
+
+The bundled ML Kit recognizer links the DataTransport logging API during setup.
+Gradle excludes the transport libraries. The Java classes under
+`app/src/main/java/com/google/android/datatransport/` supply only the signatures
+used by this OCR version and discard events locally. After an OCR dependency
+upgrade, check these signatures, run the release build and test recognition offline.
+升级 ML Kit 时需复查日志接口兼容性，并在真机断网状态下验证文字识别。
 
 ## Local pre-commit / 本地提交前检查
 
@@ -84,7 +120,7 @@ python3 scripts/sync_rfid_library.py
 ./gradlew testDebugUnitTest --console=plain
 python3 scripts/verify_test_results.py \
   --junit-dir app/build/test-results/testDebugUnitTest \
-  --min-tests 97 --summary-out app/build/reports/junit.md
+  --min-tests 197 --summary-out app/build/reports/junit.md
 ./gradlew lintDebug --stacktrace
 ./gradlew assembleRelease --stacktrace
 ```

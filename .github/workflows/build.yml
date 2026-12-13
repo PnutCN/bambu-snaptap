@@ -43,7 +43,7 @@ jobs:
     timeout-minutes: 30
     env:
       # Raise with the verified suite baseline. Skips do not count.
-      MIN_JVM_TESTS: "97"
+      MIN_JVM_TESTS: "197"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -197,12 +197,20 @@ jobs:
         if: always()
         run: rm -f "${RUNNER_TEMP}/release-keystore.jks"
 
+      - name: Check offline OCR runtime dependencies
+        run: |
+          set -euo pipefail
+          ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --console=plain > app/build/runtime-dependencies.txt
+          if grep -Ei 'barcode|barhopper|com\.google\.android\.datatransport:' app/build/runtime-dependencies.txt; then
+            echo "Unexpected barcode or DataTransport dependency"
+            exit 1
+          fi
+
       - name: Verify signatures, native libraries, offline assets, manifest and labels
         shell: python
         run: |
           import os
           import subprocess
-          import xml.etree.ElementTree as ET
           from pathlib import Path
           from zipfile import ZipFile
 
@@ -211,7 +219,7 @@ jobs:
               (d for d in (sdk / "build-tools").iterdir() if d.name.replace(".", "").isdigit()),
               key=lambda d: tuple(map(int, d.name.split("."))),
           )
-          label = ET.parse("app/src/main/res/values/strings.xml").findtext("string[@name='app_name']").strip()
+          label = "Spool SnapTap"
           abis = {"arm64-v8a", "armeabi-v7a", "x86_64", "x86"}
           assets = ("catalog.json", "dumps.bin", "LICENSE-RFID-LIBRARY-GPLv3.txt", "UPSTREAM_NOTICE.txt")
 
@@ -236,6 +244,9 @@ jobs:
                   for path in entries:
                       check("barhopper" not in path.lower() and "barcode" not in path.lower(),
                             f"unexpected barcode library or model: {path}")
+                      check("datatransport" not in path.lower() and path not in {
+                          "transport-api.properties", "transport-runtime.properties", "transport-backend-cct.properties"
+                      }, f"unexpected DataTransport library: {path}")
                   for asset in assets:
                       path = f"assets/rfid/{asset}"
                       check(path in entries and archive.getinfo(path).file_size, f"missing or empty {path}")
@@ -249,9 +260,10 @@ jobs:
               for component in ("TransportBackendDiscovery", "JobInfoSchedulerService", "AlarmManagerSchedulerBroadcastReceiver"):
                   check(component not in manifest, f"telemetry component present: {component}")
               badging = subprocess.check_output([aapt, "dump", "badging", apk], text=True).splitlines()
+              check(any(line.startswith("package: name='com.spoolsnaptap' ") for line in badging), "wrong package")
               for key in ("application-label", "application-label-zh"):
                   check(f"{key}:'{label}'" in badging, f"expected {key} '{label}'")
-              print(f"Verified {apk.name} ({size / 1024**2:.2f} MiB) — {label}")
+              print(f"Verified {apk.name} ({size} bytes, {size / 1024**2:.2f} MiB) — application-label:'{label}' / application-label-zh:'{label}'")
 
       - name: Stage Release APKs, SHA256SUMS & Job Summary
         env:

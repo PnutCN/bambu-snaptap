@@ -208,27 +208,25 @@ class TapWriteViewModel(
         }
     }
 
-    fun onProtocolTag(ecosystem: PrinterEcosystem, tag: Tag) {
+    suspend fun onProtocolTag(ecosystem: PrinterEcosystem, tag: Tag) {
         val state = _uiState.value
         val session = state.protocolWrite ?: return
         if (state.stage != TapWriteStage.READY_TO_TAP || state.choosingEcosystem ||
             state.settings.selectedEcosystem != ecosystem || ecosystem.isReadOnlyOnStockFirmware ||
             !session.validWeight || !_uiState.compareAndSet(state, state.copy(stage = TapWriteStage.WRITING))
         ) return
-        viewModelScope.launch(container.nfcController.nfcDispatcher) {
-            stateMutex.withLock {
-                val updated = try {
-                    writeProtocolTag(container, tag, state)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    session.copy(error = UiText.Res(R.string.protocol_write_failed))
-                }
-                _uiState.value = state.copy(
-                    stage = if (updated.uids.size == updated.count) TapWriteStage.SPOOL_COMPLETE else TapWriteStage.READY_TO_TAP,
-                    protocolWrite = updated,
-                )
+        stateMutex.withLock {
+            val updated = try {
+                writeProtocolTag(container, tag, state)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                session.copy(error = UiText.Res(R.string.protocol_write_failed))
             }
+            _uiState.value = state.copy(
+                stage = if (updated.uids.size == updated.count) TapWriteStage.SPOOL_COMPLETE else TapWriteStage.READY_TO_TAP,
+                protocolWrite = updated,
+            )
         }
     }
 
@@ -750,8 +748,10 @@ class TapWriteViewModel(
     suspend fun onTagEvent(event: NfcTagEvent) {
         stateMutex.withLock {
             val state = _uiState.value
+            val protocol = state.settings.selectedEcosystem
+            val classicFailure = protocol.requiresMifareClassic && event is NfcTagEvent.UnsupportedMifareHardwareDetected
             if (!state.isOpen || state.choosingEcosystem ||
-                state.settings.selectedEcosystem != PrinterEcosystem.AMS_COMPATIBLE
+                (protocol != PrinterEcosystem.AMS_COMPATIBLE && !classicFailure)
             ) {
                 if (event is NfcTagEvent.MifareTagDiscovered) runCatching { event.io.close() }
                 return
@@ -764,11 +764,13 @@ class TapWriteViewModel(
                 is NfcTagEvent.UnsupportedMifareHardwareDetected -> {
                     runCatching { container.settingsDataStore.setUnsupportedMifareHardware(true) }
                     container.feedbackController.onWarningOrError(haptics, sound)
+                    val message = UiText.Res(R.string.write_notice_unsupported_hw_body, event.atqaHex, event.sakHex)
                     _uiState.update {
                         it.copy(
+                            protocolWrite = it.protocolWrite?.copy(error = message),
                             notice = TapNotice(
                                 title = UiText.Res(R.string.write_notice_unsupported_hw_title),
-                                body = UiText.Res(R.string.write_notice_unsupported_hw_body, event.atqaHex, event.sakHex),
+                                body = message,
                                 tone = TapNoticeTone.DANGER,
                             ),
                         )

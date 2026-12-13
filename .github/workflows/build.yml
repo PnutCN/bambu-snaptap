@@ -43,7 +43,7 @@ jobs:
     timeout-minutes: 30
     env:
       # Raise with the verified suite baseline. Skips do not count.
-      MIN_JVM_TESTS: "197"
+      MIN_JVM_TESTS: "210"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -84,7 +84,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: third_party/bambustudio
-          key: bambustudio-colors-${{ steps.upstream_sha.outputs.bs_sha }}
+          key: bambustudio-colors-v2-${{ steps.upstream_sha.outputs.bs_sha }}
           restore-keys: |
             bambustudio-colors-
 
@@ -172,12 +172,14 @@ jobs:
       - name: Build split and universal release APKs
         id: build
         env:
+          PUBLISH_RELEASE: ${{ inputs.publish_release || false }}
           ANDROID_KEYSTORE_BASE64: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
           ANDROID_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
           ANDROID_KEY_ALIAS: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_ALIAS || '' }}
           ANDROID_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.ANDROID_KEY_PASSWORD || '' }}
         run: |
           set -euo pipefail
+          export ANDROID_VERSION_CODE=$((100000 + GITHUB_RUN_NUMBER))
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             export ANDROID_VERSION_NAME="${GITHUB_REF_NAME#v}"
           fi
@@ -185,7 +187,12 @@ jobs:
             umask 077
             export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/release-keystore.jks"
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+            export ANDROID_REQUIRE_RELEASE_SIGNING=true
             echo "mode=release-keystore" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_REF" == refs/tags/v* || "$PUBLISH_RELEASE" == true ||
+                  ( "$GITHUB_EVENT_NAME" != pull_request && "$GITHUB_REF" != refs/heads/main ) ]]; then
+            echo "::error::Release builds require ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD."
+            exit 1
           else
             echo "mode=debug-fallback" >> "$GITHUB_OUTPUT"
             echo "::notice::Using Gradle debug signing for this build."
@@ -223,6 +230,10 @@ jobs:
           abis = {"arm64-v8a", "armeabi-v7a", "x86_64", "x86"}
           assets = ("catalog.json", "dumps.bin", "LICENSE-RFID-LIBRARY-GPLv3.txt", "UPSTREAM_NOTICE.txt")
 
+          studio_license = "LICENSE-BAMBUSTUDIO-AGPLv3.txt"
+          if (Path("app/src/main/assets/rfid") / studio_license).is_file():
+              assets += (studio_license,)
+
           def check(condition, message):
               if not condition:
                   raise SystemExit(f"{apk}: {message}")
@@ -253,7 +264,13 @@ jobs:
                       check(archive.read(path) == (Path("app/src/main") / path).read_bytes(), f"changed {path}")
                   check(b"Version 3" in archive.read("assets/rfid/LICENSE-RFID-LIBRARY-GPLv3.txt"),
                         "missing GPLv3 text")
-                  check(b"GPL-3.0" in archive.read("assets/rfid/UPSTREAM_NOTICE.txt"), "missing GPLv3 notice")
+                  notice = archive.read("assets/rfid/UPSTREAM_NOTICE.txt")
+                  check(b"GPL-3.0" in notice, "missing GPLv3 notice")
+                  if studio_license in assets:
+                      check(b"GNU AFFERO GENERAL PUBLIC LICENSE" in archive.read(f"assets/rfid/{studio_license}"),
+                            "missing AGPLv3 text")
+                      check(b"AGPL-3.0" in notice and studio_license.encode() in notice and b"Spool SnapTap" in notice,
+                            "missing BambuStudio attribution")
               aapt = tools / "aapt2"
               manifest = subprocess.check_output([aapt, "dump", "xmltree", apk, "--file", "AndroidManifest.xml"], text=True)
               check("android:localeConfig" in manifest, "missing localeConfig")
@@ -261,13 +278,17 @@ jobs:
                   check(component not in manifest, f"telemetry component present: {component}")
               badging = subprocess.check_output([aapt, "dump", "badging", apk], text=True).splitlines()
               check(any(line.startswith("package: name='com.spoolsnaptap' ") for line in badging), "wrong package")
+              if "GITHUB_RUN_NUMBER" in os.environ:
+                  code = 100000 + int(os.environ["GITHUB_RUN_NUMBER"])
+                  check(any(line.startswith("package: ") and f"versionCode='{code}'" in line for line in badging),
+                        f"expected versionCode {code}")
               for key in ("application-label", "application-label-zh"):
                   check(f"{key}:'{label}'" in badging, f"expected {key} '{label}'")
               print(f"Verified {apk.name} ({size} bytes, {size / 1024**2:.2f} MiB) — application-label:'{label}' / application-label-zh:'{label}'")
 
       - name: Stage Release APKs, SHA256SUMS & Job Summary
         env:
-          SIGNING_MODE: ${{ steps.build.outputs.mode || 'debug-fallback' }}
+          SIGNING_MODE: ${{ steps.build.outputs.mode }}
         run: |
           set -euo pipefail
           rm -rf dist
@@ -319,8 +340,9 @@ jobs:
     name: Publish GitHub Release
     needs: [build-and-verify-apks]
     if: >-
-      (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
-      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_release == true)
+      needs.build-and-verify-apks.outputs.signing == 'release-keystore' &&
+      ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
+      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_release == true))
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -36,7 +36,7 @@ interface NtagTagIo : AutoCloseable {
     }
 
     /** Preserve unused bytes of a partial final page. Verify every byte, including that suffix. */
-    fun writeUserMemory(startPage: Int, bytes: ByteArray) {
+    fun writeUserMemory(startPage: Int, bytes: ByteArray, beforeFirstWrite: () -> Unit = {}) {
         val chip = detectChipType()
         chip.checkRange(startPage, bytes.size)
         if (bytes.isEmpty()) return
@@ -46,6 +46,7 @@ interface NtagTagIo : AutoCloseable {
             val last = startPage + bytes.size / 4
             readRange(chip, last, 4).copyInto(expected, bytes.size, bytes.size % 4)
         }
+        beforeFirstWrite()
         for (offset in expected.indices step 4) {
             writePage(startPage + offset / 4, expected.copyOfRange(offset, offset + 4))
         }

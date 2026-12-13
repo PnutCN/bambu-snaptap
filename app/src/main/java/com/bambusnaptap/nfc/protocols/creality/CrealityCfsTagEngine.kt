@@ -23,6 +23,7 @@ sealed interface CrealityReadResult {
 }
 
 sealed interface CrealityWriteResult {
+    data class RequiresOverwriteConfirmation(val uidHex: String) : CrealityWriteResult
     data class Success(
         val uidHex: String,
         val data: CrealityTagData,
@@ -46,18 +47,33 @@ object CrealityCfsTagEngine {
     }
 
     /** Preserves the sector key and encryption format. Factory blanks get legacy plaintext. */
-    fun writeTag(io: MifareTagIo, data: CrealityTagData): CrealityWriteResult =
-        write(io, data, provision = false)
+    fun writeTag(
+        io: MifareTagIo,
+        data: CrealityTagData,
+        allowOverwriteNonBlank: Boolean = false,
+        beforeFirstWrite: () -> Unit = {},
+    ): CrealityWriteResult =
+        write(io, data, provision = false, allowOverwriteNonBlank, beforeFirstWrite)
 
     /**
      * Explicit opt-in for newer CFS firmware that requires a UID-bound sector key.
      * Only migrates factory keys with transport ACL, after verifying all three blocks.
      * The ACL and GPB remain unchanged. Subsequent writes use writeTag.
      */
-    fun writeEncryptedTag(io: MifareTagIo, data: CrealityTagData): CrealityWriteResult =
-        write(io, data, provision = true)
+    fun writeEncryptedTag(
+        io: MifareTagIo,
+        data: CrealityTagData,
+        allowOverwriteNonBlank: Boolean = false,
+    ): CrealityWriteResult =
+        write(io, data, provision = true, allowOverwriteNonBlank) {}
 
-    private fun write(io: MifareTagIo, data: CrealityTagData, provision: Boolean): CrealityWriteResult =
+    private fun write(
+        io: MifareTagIo,
+        data: CrealityTagData,
+        provision: Boolean,
+        allowOverwriteNonBlank: Boolean,
+        beforeFirstWrite: () -> Unit,
+    ): CrealityWriteResult =
         session(io, { it }) { key ->
             val plain = CrealityCfsCodec.encode(data)
             val uid = io.uid
@@ -74,20 +90,18 @@ object CrealityCfsTagEngine {
             } else null
 
             val raw = readPayload(io)
-            // Reject unrelated data while allowing retries after a torn first write or migration.
+            if (!allowOverwriteNonBlank && raw.any { it != 0.toByte() }) {
+                return@session CrealityWriteResult.RequiresOverwriteConfirmation(uid.toHexUpper())
+            }
+            // Preserve known encryption. A confirmed foreign or torn payload uses the sector default.
             val existing = if (raw.isBlankTag()) null else try {
                 parse(raw)
             } catch (_: IllegalArgumentException) {
-                val attempted = if (provision || key == CrealityKey.UID_DERIVED) CrealityCfsCodec.encrypt(plain) else plain
-                require(listOf(16, 32).any { end ->
-                    val tail = raw.copyOfRange(end, 48)
-                    raw.copyOf(end).contentEquals(attempted.copyOf(end)) &&
-                        (tail.isBlankTag() || (migrate && validPlaintext(plain.copyOf(end) + tail)))
-                }) { "Unrecognized CFS sector" }
                 null
             }
             val encrypted = provision || (existing?.second ?: (key == CrealityKey.UID_DERIVED))
             val bytes = if (encrypted) CrealityCfsCodec.encrypt(plain) else plain
+            beforeFirstWrite()
             for (i in 0..2) io.writeBlock(4 + i, bytes.copyOfRange(i * 16, i * 16 + 16))
             if (!readPayload(io).contentEquals(bytes)) return@session CrealityError(CrealityFailure.VERIFY_FAILED)
 
@@ -108,13 +122,6 @@ object CrealityCfsTagEngine {
         CrealityCfsCodec.decode(raw) to false
     } catch (_: IllegalArgumentException) {
         CrealityCfsCodec.decode(CrealityCfsCodec.decrypt(raw)) to true
-    }
-
-    private fun validPlaintext(raw: ByteArray): Boolean = try {
-        CrealityCfsCodec.decode(raw)
-        true
-    } catch (_: IllegalArgumentException) {
-        false
     }
 
     private fun ByteArray.isBlankTag() = all { it == 0.toByte() } || all { it == (-1).toByte() }

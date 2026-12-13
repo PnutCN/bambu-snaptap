@@ -26,7 +26,6 @@ data class UnifiedDecodedTag(
     val filamentLengthM: Double? = null,
     val serialOrTrayId: String? = null,
     val extraFields: Map<String, String> = emptyMap(),
-    val isReadOnlyStockSignature: Boolean = false,
 )
 
 /** A dual-side operation passes the same config (including serial) to both physical tags. */
@@ -37,6 +36,9 @@ data class MultiProtocolWriteConfig(
     val remainingWeightG: Int? = null,
     val serialNumber: String? = null,
     val dualTagCount: Int = 1,
+    val allowOverwriteNonBlank: Boolean = false,
+    // Recheck the sheet generation after RF preflight, before starting a destructive operation.
+    val beforeFirstWrite: () -> Unit = {},
 ) {
     init {
         require(dualTagCount == 1 || (dualTagCount == 2 && ecosystem.supportsDualTag))
@@ -47,6 +49,7 @@ data class MultiProtocolWriteConfig(
 }
 
 sealed interface MultiProtocolWriteOutcome {
+    data class RequiresOverwriteConfirmation(val uidHex: String, val existingSummary: String) : MultiProtocolWriteOutcome
     data class Success(val uidHex: String) : MultiProtocolWriteOutcome
     data class Error(val detail: String? = null) : MultiProtocolWriteOutcome
     data object UnsupportedChipForProtocol : MultiProtocolWriteOutcome

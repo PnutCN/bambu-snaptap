@@ -87,7 +87,7 @@ class QidiProtocolTest {
         assertArrayEquals(expected, io.snapshotAllBytes())
         assertEquals(data, (engine.probeAndRead(io) as QidiReadResult.Success).data)
         val next = QidiTagData(50, 24, 222)
-        assertTrue(engine.writeTag(io, next) is QidiWriteResult.Success)
+        assertTrue(engine.writeTag(io, next, allowOverwriteNonBlank = true) is QidiWriteResult.Success)
         assertEquals(next, (engine.probeAndRead(io) as QidiReadResult.Success).data)
         assertEquals(listOf(4, 4), io.writeHistory)
     }
@@ -116,7 +116,7 @@ class QidiProtocolTest {
             }
         }
         assertEquals(QidiFailure.VERIFY_FAILED, (engine.writeTag(corrupt, data) as QidiError).reason)
-        assertEquals(QidiFailure.INVALID_DATA, (engine.writeTag(corrupt, data) as QidiError).reason)
+        assertTrue(engine.writeTag(corrupt, data) is QidiWriteResult.RequiresOverwriteConfirmation)
         assertEquals(listOf(4), io.writeHistory)
     }
 }

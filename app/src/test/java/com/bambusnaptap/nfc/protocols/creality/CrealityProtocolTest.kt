@@ -108,7 +108,7 @@ class CrealityProtocolTest {
         assertFalse(read.encrypted)
         assertEquals(data, read.data)
         val updated = data.copy(serial = "000042")
-        assertTrue(engine.writeTag(io, updated) is CrealityWriteResult.Success)
+        assertTrue(engine.writeTag(io, updated, allowOverwriteNonBlank = true) is CrealityWriteResult.Success)
         assertEquals(updated, (engine.probeAndRead(io) as CrealityReadResult.Success).data)
     }
 
@@ -129,7 +129,7 @@ class CrealityProtocolTest {
         assertEquals(data, read.data)
         assertEquals(1, io.reconnectCallCount)
         val updated = data.copy(colorCode = "0DEADBE")
-        assertTrue(engine.writeTag(io, updated) is CrealityWriteResult.Success)
+        assertTrue(engine.writeTag(io, updated, allowOverwriteNonBlank = true) is CrealityWriteResult.Success)
         assertEquals(listOf(4, 5, 6), io.writeHistory)
         assertEquals(updated, (engine.probeAndRead(io) as CrealityReadResult.Success).data)
     }
@@ -141,9 +141,9 @@ class CrealityProtocolTest {
             assertTrue(engine.writeTag(io, data) is CrealityWriteResult.Success)
             io.clearHistoryAndFaults()
             io.failWriteOnAttemptNumber = attempt
-            assertEquals(CrealityFailure.IO, (engine.writeEncryptedTag(io, data) as CrealityError).reason)
+            assertEquals(CrealityFailure.IO, (engine.writeEncryptedTag(io, data, allowOverwriteNonBlank = true) as CrealityError).reason)
             assertArrayEquals(trailer, io.rawBlock(7))
-            assertTrue(engine.writeEncryptedTag(io, data) is CrealityWriteResult.Success)
+            assertTrue(engine.writeEncryptedTag(io, data, allowOverwriteNonBlank = true) is CrealityWriteResult.Success)
             val read = engine.probeAndRead(io) as CrealityReadResult.Success
             assertEquals(CrealityKey.UID_DERIVED, read.key)
             assertEquals(data, read.data)
@@ -177,7 +177,7 @@ class CrealityProtocolTest {
         io.authenticateSectorWithKeyA(1, ByteArray(6) { -1 })
         io.writeBlock(4, ByteArray(16) { 5 })
         io.clearHistoryAndFaults()
-        assertEquals(CrealityFailure.INVALID_DATA, (engine.writeTag(io, data) as CrealityError).reason)
+        assertTrue(engine.writeTag(io, data) is CrealityWriteResult.RequiresOverwriteConfirmation)
         assertTrue(io.writeHistory.isEmpty())
     }
 
@@ -185,14 +185,14 @@ class CrealityProtocolTest {
         val io = blank()
         io.failWriteOnAttemptNumber = 2
         assertEquals(CrealityFailure.IO, (engine.writeTag(io, data) as CrealityError).reason)
-        assertTrue(engine.writeTag(io, data) is CrealityWriteResult.Success)
+        assertTrue(engine.writeTag(io, data, allowOverwriteNonBlank = true) is CrealityWriteResult.Success)
         io.clearHistoryAndFaults()
         val corrupt = object : MifareTagIo by io {
             override fun readBlock(blockIndex: Int) = io.readBlock(blockIndex).also {
                 if (blockIndex == 6 && io.writeAttemptCount == 3) it[15] = 0
             }
         }
-        assertEquals(CrealityFailure.VERIFY_FAILED, (engine.writeEncryptedTag(corrupt, data) as CrealityError).reason)
+        assertEquals(CrealityFailure.VERIFY_FAILED, (engine.writeEncryptedTag(corrupt, data, allowOverwriteNonBlank = true) as CrealityError).reason)
         assertEquals(listOf(4, 5, 6), io.writeHistory)
     }
 }

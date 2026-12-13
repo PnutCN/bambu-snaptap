@@ -6,7 +6,10 @@ import com.bambusnaptap.nfc.protocols.opentag3d.PageTagIo
 import java.io.IOException
 
 /** The read window belongs to one connection. Never satisfy readback from a pre-write window. */
-internal class NtagPageTagIoBridge private constructor(private val io: NtagTagIo) : PageTagIo {
+internal class NtagPageTagIoBridge private constructor(
+    private val io: NtagTagIo,
+    private val beforeFirstWrite: () -> Unit,
+) : PageTagIo {
     private val chip = io.detectChipType()
     private var first = -4
     private var window = byteArrayOf()
@@ -26,7 +29,10 @@ internal class NtagPageTagIoBridge private constructor(private val io: NtagTagIo
         return window.copyOfRange(offset, offset + 4)
     }
 
-    override fun checkWritable(pages: IntRange) = io.checkWritable(chip, pages)
+    override fun checkWritable(pages: IntRange) {
+        io.checkWritable(chip, pages)
+        beforeFirstWrite()
+    }
 
     override fun writePage(page: Int, data: ByteArray) {
         require(page in chip.userPages && data.size == 4)
@@ -35,9 +41,13 @@ internal class NtagPageTagIoBridge private constructor(private val io: NtagTagIo
     }
 
     companion object {
-        fun <T> withConnection(io: NtagTagIo, operation: (NtagPageTagIoBridge) -> T): T = try {
+        fun <T> withConnection(
+            io: NtagTagIo,
+            beforeFirstWrite: () -> Unit = {},
+            operation: (NtagPageTagIoBridge) -> T,
+        ): T = try {
             io.connect()
-            operation(NtagPageTagIoBridge(io))
+            operation(NtagPageTagIoBridge(io, beforeFirstWrite))
         } finally {
             runCatching { io.close() }
         }

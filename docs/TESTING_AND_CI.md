@@ -17,7 +17,7 @@ flowchart TD
     python -->|Pass| apk["3 · Build and verify five APKs"]
     android -->|Pass + offline-rfid| apk
     apk -->|All successful builds| files["APKs + SHA256SUMS.txt"]
-    files -->|Eligible pushes or manual main| release["4 · GitHub Release"]
+    files -->|Release keystore and eligible event| release["4 · GitHub Release"]
     release -->|main| rolling["latest"]
     release -->|Tag push| version["Versioned release"]
 ```
@@ -31,13 +31,14 @@ flowchart TD
    text inside markup. Translators can change `%1$s · %2$d` to `%2$d · %1$s`.
    Changing `%.1f` to `%d` fails. `%%` and `%n` consume no argument. Use
    `formatted="false"` in both files for literal percent text that is never formatted.
-   All `scripts/test_*.py` tests also run, including the offline packer fixtures.
+   The current baseline covers 529 bilingual strings and 29 Python tests in
+   `scripts/test_*.py`, including offline packer fixtures and release signing checks.
    修复报错中列出的缺失、重复或多余键。译文调序请保留参数编号，并用真机检查调用方传值。
 2. **`android-unit-tests-and-lint`** caches both upstream repositories' inputs by
    commit and packs the catalog once. Both Android jobs use the Gradle cache.
    The JUnit summary groups suites by `data`, `domain`, `nfc`, `nfc.protocols.*`,
    `vision` and `ui` when present. Unknown suites keep their names. Missing or
-   malformed reports, any failure or error, or fewer than **197 executed tests**
+   malformed reports, any failure or error, or fewer than **210 executed tests**
    fail the job. The CLI alone defaults to 1. Raise `MIN_JVM_TESTS` in the workflow
    when adding stable tests. A total floor cannot identify a deleted test replaced
    by a new one, so compare package totals and skips during review.
@@ -49,15 +50,27 @@ flowchart TD
    If it expires, rerun the full workflow. PRs use debug signing. Other builds
    use the release keystore when all four secrets are set (`ANDROID_KEYSTORE_BASE64`,
    `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`).
-   Otherwise Gradle falls back to debug signing. Cleanup runs even on failure.
-   Check the signing mode in the summary before distributing an update.
-   调试签名可能与已安装版本不兼容，升级测试要使用相同签名和应用 ID。
+   Version tags and manual publication fail if a secret is missing. PR and
+   `main` verification runs may use debug signing for CI artifacts only.
+   The release job requires `release-keystore`, including for rolling `latest`.
+   Cleanup runs even on failure. CI sets `ANDROID_VERSION_CODE` to
+   `100000 + GITHUB_RUN_NUMBER` and verifies every manifest. Local builds default
+   to 1 when unset. A supplied value must be a positive Int.
+   版本标签和手动发布必须配置完整的生产签名。调试签名包仅用于验证，禁止发布。
+
+   **Install and upgrade / 安装与升级**
+   `com.spoolsnaptap` installs side by side with legacy `com.bambusnaptap`.
+   The ledger, occupied UIDs, imports and settings remain in the old app.
+   Room migrations apply within the same application ID. Keep the old app installed
+   until those records have been preserved and reconciled.
+   新旧应用可并存，台账、已占用 UID、导入数据和设置不会自动迁移。请先保留旧应用，
+   核对旧台账以免重复分配 UID。原地升级测试需使用相同包名和签名。
 
    | APK check / 检查 | Required result / 通过条件 |
    |---|---|
    | Signature and size / 签名与大小 | `apksigner verify` passes for all five. Each split is strictly below 20 MiB. Universal has no size cap. |
    | Native code / 原生库 | Each split contains only its ABI and the OCR pipeline. Universal has all of `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`. No barcode libraries, barcode models or DataTransport artifacts. |
-   | Offline data / 离线资源 | Non-empty `catalog.json`, `dumps.bin`, `LICENSE-RFID-LIBRARY-GPLv3.txt` and `UPSTREAM_NOTICE.txt` under `assets/rfid/` match the sync output byte for byte. Check GPLv3 license and notice text. |
+   | Offline data / 离线资源 | Non-empty `catalog.json`, `dumps.bin`, `LICENSE-RFID-LIBRARY-GPLv3.txt` and `UPSTREAM_NOTICE.txt` under `assets/rfid/` match the sync output byte for byte. Fresh sync also downloads BambuStudio `LICENSE` at the catalog commit. Verify `LICENSE-BAMBUSTUDIO-AGPLv3.txt` byte for byte and check both notices when present. Older offline caches may lack the fifth file. |
    | Manifest / 清单 | `aapt2` finds `android:localeConfig` and no `TransportBackendDiscovery`, `JobInfoSchedulerService` or `AlarmManagerSchedulerBroadcastReceiver`. |
    | Launcher / 桌面名称 | Package `com.spoolsnaptap` has both `application-label` and `application-label-zh` set to `Spool SnapTap`. |
 
@@ -72,7 +85,7 @@ flowchart TD
 
 ### JVM baseline / JVM 测试基线
 
-The Wave 2 build runs **197 tests in 32 suites**. The 18 adapter tests cover all
+The Android build runs **210 tests in 33 suites**. The 24 adapter tests cover all
 nine protocols, the page bridge and the shared reader. The 16 vision tests include
 one offline OCR logging check. CI counts executed tests only.
 下表按 JUnit 报告列出各包的实测数量。更新下限时请同步核对这些数量。
@@ -80,14 +93,14 @@ one offline OCR logging check. CI counts executed tests only.
 | Package / 包 | Suites / 套件 | Tests / 测试 |
 |---|---:|---:|
 | data | 3 | 7 |
-| domain | 4 | 39 |
+| domain | 4 | 40 |
 | nfc | 5 | 38 |
 | nfc.protocols | 1 | 3 |
-| nfc.protocols.adapters | 1 | 18 |
+| nfc.protocols.adapters | 1 | 24 |
 | nfc.protocols.anycubic | 1 | 6 |
 | nfc.protocols.creality | 1 | 10 |
 | nfc.protocols.elegoo | 1 | 7 |
-| nfc.protocols.nfcv | 1 | 7 |
+| nfc.protocols.nfcv | 1 | 8 |
 | nfc.protocols.ntag | 3 | 11 |
 | nfc.protocols.openprinttag | 2 | 10 |
 | nfc.protocols.openspool | 1 | 4 |
@@ -95,9 +108,9 @@ one offline OCR logging check. CI counts executed tests only.
 | nfc.protocols.qidi | 1 | 6 |
 | nfc.protocols.snapmaker | 1 | 5 |
 | nfc.protocols.tigertag | 1 | 4 |
-| ui | 1 | 2 |
+| ui | 2 | 7 |
 | vision | 3 | 16 |
-| **Total** | 32 | 197 |
+| **Total** | 33 | 210 |
 
 The bundled ML Kit recognizer links the DataTransport logging API during setup.
 Gradle excludes the transport libraries. The Java classes under
@@ -120,7 +133,7 @@ python3 scripts/sync_rfid_library.py
 ./gradlew testDebugUnitTest --console=plain
 python3 scripts/verify_test_results.py \
   --junit-dir app/build/test-results/testDebugUnitTest \
-  --min-tests 197 --summary-out app/build/reports/junit.md
+  --min-tests 210 --summary-out app/build/reports/junit.md
 ./gradlew lintDebug --stacktrace
 ./gradlew assembleRelease --stacktrace
 ```
@@ -150,6 +163,13 @@ wrong-family and a malformed or locked fixture. Neither should cause a write,
 an AMS fallback or a false success. 只用自有测试耗材和可牺牲的空白标签。对比操作前后的
 标签内容与台账。中断后换卡必须被拒绝，重新扫描原卡时按界面提示恢复或明确报错。
 
+For each non-AMS writer, present a non-empty tag and cancel the warning.
+Check unchanged bytes, wrong-UID refusal, expiry after ten seconds, and one
+successful confirmed retap of the original UID. Only the replaced side should
+leave the active ledger. Check the protocol controls at large font sizes with
+TalkBack and verify a minimum 48 dp touch height.
+非空标签默认拒写。确认仅对原 UID 的下一次贴卡有效，取消、换卡和关闭弹层均撤销授权。
+
 | Ecosystem / 体系 | Fixture and action / 操作 | Acceptance / 验收标准 |
 |---|---|---|
 | AMS / AMS Lite · FUID | Start with the default mode. Test single and dual tags. Retap tag 1 as tag 2, then use a fresh second tag. | Reject duplicates. Inspect both sides, confirm distinct UIDs and one ledger entry for the spool. 两个方向装卷都能读出同一耗材，已锁 FUID 不可覆盖。 |
@@ -159,7 +179,7 @@ an AMS fallback or a false success. 只用自有测试耗材和可牺牲的空�
 | Anycubic ACE Pro | Read two reference spools in succession and compare with the ACE Pro display. | The second scan replaces the first material and color. 换卷后不沿用旧数据。 |
 | QIDI Box | Compare a labeled sample with the box display after a slot change and reconnect. | Correct material and slot, unsupported fields stay unknown. 无依据的温度值不得自动填充。 |
 | Elegoo | Scan a supported reference and an unrecognized revision, then rescan the reference. | Supported fields match the label. 未知版本安全拒绝，下一次扫描可恢复。 |
-| Snapmaker U1 | Check two distinct spools against their assigned tool positions, then swap them. | Metadata follows the spool. 调换后颜色、材料与对应工具一致。 |
+| Snapmaker U1 | Check two distinct spools and compare valid, invalid, unsigned and unknown RSA states. | Stock read-only status stays separate. 原厂固件只读状态和验签结果分别显示，不提供导出。 |
 | OpenPrintTag · ISO 15693 | Use an NFC-V capable phone, reference tag and independent reader. Repeat on a phone without NFC-V. | Compare decoded fields and units. 不支持 NFC-V 时明确提示且不尝试其他写入。 |
 | OpenTag3D | Read a known fixture, then a truncated fixture. Compare supported fields with an independent decoder. | Preserve supported values on round trip. 截断数据不可显示为成功。 |
 | OpenSpool | Compare a known-good record with an unrelated record on the same tag technology. | Only the matching record loads a profile. 非目标记录保持原样。 |

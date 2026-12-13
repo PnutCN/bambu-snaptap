@@ -43,7 +43,7 @@ fun EcosystemChip(ecosystem: PrinterEcosystem, onClick: (() -> Unit)? = null) {
     val action = stringResource(R.string.protocol_picker)
     Row(
         modifier = Modifier
-            .heightIn(min = 40.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(colors.infoTint)
             .then(if (onClick == null) Modifier else Modifier.clickable(
@@ -68,7 +68,7 @@ fun EcosystemSetting(ecosystem: PrinterEcosystem, onClick: () -> Unit) {
     Column {
         HarmonySubHeader(stringResource(R.string.protocol_title))
         HarmonyCard(onClick = onClick) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 ProtocolLabel(ecosystem, Modifier.weight(1f))
                 Icon(Icons.Default.KeyboardArrowDown, stringResource(R.string.protocol_picker))
             }
@@ -132,7 +132,7 @@ fun EcosystemPicker(
                             PrinterEcosystem.entries.filter { it.isOpenStandard == open }.forEachIndexed { index, protocol ->
                                 if (index > 0) HarmonyHairlineDivider()
                                 Row(
-                                    Modifier.fillMaxWidth()
+                                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
                                         .selectable(
                                             selected = selected == protocol,
                                             role = Role.RadioButton,

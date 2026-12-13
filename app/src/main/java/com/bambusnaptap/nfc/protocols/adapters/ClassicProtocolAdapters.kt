@@ -20,6 +20,7 @@ import com.bambusnaptap.nfc.protocols.qidi.QidiMaterialCatalog
 import com.bambusnaptap.nfc.protocols.qidi.QidiReadResult
 import com.bambusnaptap.nfc.protocols.qidi.QidiWriteResult
 import com.bambusnaptap.nfc.protocols.snapmaker.SnapmakerReadResult
+import com.bambusnaptap.nfc.protocols.snapmaker.SnapmakerSignature
 import com.bambusnaptap.nfc.protocols.snapmaker.SnapmakerTagDecoder
 
 private const val CLASSIC = "MIFARE Classic 1K"
@@ -53,7 +54,9 @@ internal object CrealityCfsProtocolAdapter :
             value.toIntOrNull()?.takeIf { it in 1..999999 } ?: (Math.floorMod(value.hashCode(), 999999) + 1)
         }
         val data = CrealityMaterialCatalog.fromVariant(config.variant, weightG = config.weightG, spoolmanId = serial)
-        return when (val result = CrealityCfsTagEngine.writeTag(io, data)) {
+        return when (val result = CrealityCfsTagEngine.writeTag(io, data, config.allowOverwriteNonBlank, config.beforeFirstWrite)) {
+            is CrealityWriteResult.RequiresOverwriteConfirmation ->
+                MultiProtocolWriteOutcome.RequiresOverwriteConfirmation(result.uidHex, "MIFARE Classic · #4–6")
             is CrealityWriteResult.Success -> MultiProtocolWriteOutcome.Success(result.uidHex)
             is CrealityError -> MultiProtocolWriteOutcome.Error(result.cause?.message ?: result.reason.name)
         }
@@ -79,7 +82,9 @@ internal object QidiBoxProtocolAdapter : RawProtocolAdapter<MifareTagIo>(Printer
     override fun encodeAndWrite(io: MifareTagIo, config: MultiProtocolWriteConfig): MultiProtocolWriteOutcome {
         // fromVariant requires a closestMaterial match. writeIo converts a missing match to Error.
         val data = QidiMaterialCatalog.fromVariant(config.variant)
-        return when (val result = QidiBoxTagEngine.writeTag(io, data)) {
+        return when (val result = QidiBoxTagEngine.writeTag(io, data, config.allowOverwriteNonBlank, config.beforeFirstWrite)) {
+            is QidiWriteResult.RequiresOverwriteConfirmation ->
+                MultiProtocolWriteOutcome.RequiresOverwriteConfirmation(result.uidHex, "MIFARE Classic · #4")
             is QidiWriteResult.Success -> MultiProtocolWriteOutcome.Success(result.uidHex)
             is QidiError -> MultiProtocolWriteOutcome.Error(result.cause?.message ?: result.reason.name)
         }
@@ -98,9 +103,13 @@ internal object SnapmakerU1ProtocolAdapter :
                 minHotendC = minHotendC.takeIf { it > 0 }, maxHotendC = maxHotendC.takeIf { it > 0 },
                 bedTempC = bedTempC.takeIf { it > 0 }, spoolWeightG = weightG.takeIf { it > 0 },
                 diameterMm = diameterMm.takeIf { it > 0 }, filamentLengthM = lengthMeters.takeIf { it > 0 }?.toDouble(),
-                serialOrTrayId = tray.toString(), isReadOnlyStockSignature = true,
+                serialOrTrayId = tray.toString(),
                 extraFields = mapOf(
-                    "rsaSignature" to signature.name, "backupBytes" to result.backup.data48().size.toString(),
+                    "rsaSignature" to when (signature) {
+                        SnapmakerSignature.VALID, SnapmakerSignature.INVALID -> signature.name
+                        SnapmakerSignature.ABSENT -> "UNSIGNED"
+                        SnapmakerSignature.UNKNOWN_KEY, SnapmakerSignature.UNVERIFIED -> "UNKNOWN"
+                    },
                     "sku" to sku.toString(), "manufacturer" to manufacturer, "alpha" to alpha.toString(),
                 ),
             )

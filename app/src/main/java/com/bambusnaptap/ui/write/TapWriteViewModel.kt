@@ -9,6 +9,7 @@ import com.bambusnaptap.R
 import com.bambusnaptap.data.AppSettings
 import com.bambusnaptap.data.CuidAccessMode
 import com.bambusnaptap.data.FilamentVariant
+import com.bambusnaptap.data.SettingsDataStore
 import com.bambusnaptap.data.TargetTagType
 import com.bambusnaptap.domain.AllocationPlan
 import com.bambusnaptap.domain.PlannedTag
@@ -24,6 +25,7 @@ import com.bambusnaptap.nfc.WriteOutcome
 import com.bambusnaptap.nfc.WritePhase
 import com.bambusnaptap.nfc.WriteProgress
 import com.bambusnaptap.nfc.WriteSession
+import com.bambusnaptap.nfc.toHexUpper
 import com.bambusnaptap.nfc.protocols.PrinterEcosystem
 import com.bambusnaptap.nfc.protocols.opentag3d.defaultWeightG
 import com.bambusnaptap.toNfcTagType
@@ -31,7 +33,9 @@ import com.bambusnaptap.toWritePayload
 import com.bambusnaptap.ui.i18n.NfcStrings
 import com.bambusnaptap.ui.i18n.UiText
 import com.bambusnaptap.ui.i18n.toBilingualUiText
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -144,9 +148,15 @@ data class TapWriteUiState(
             )
 }
 
-class TapWriteViewModel(
-    private val container: AppContainer,
+class TapWriteViewModel internal constructor(
+    private val settingsStore: SettingsDataStore,
+    private val ioDispatcher: CoroutineDispatcher,
+    private val app: () -> AppContainer,
 ) : ViewModel() {
+    constructor(container: AppContainer) : this(container.settingsDataStore, Dispatchers.IO, { container })
+
+    private val container get() = app()
+    private val protocolSessionGeneration = AtomicLong()
 
     private val _uiState = MutableStateFlow(TapWriteUiState())
     val uiState: StateFlow<TapWriteUiState> = _uiState.asStateFlow()
@@ -175,7 +185,7 @@ class TapWriteViewModel(
 
     init {
         viewModelScope.launch {
-            container.settingsDataStore.settingsFlow.collectLatest { settings ->
+            settingsStore.settingsFlow.collectLatest { settings ->
                 // An open session stays on its original protocol, including ledger reprints.
                 _uiState.update { if (it.isOpen) it else it.copy(settings = settings) }
             }
@@ -183,12 +193,17 @@ class TapWriteViewModel(
     }
 
     private suspend fun amsSettings(): AppSettings =
-        container.settingsDataStore.getSettings().copy(selectedEcosystem = PrinterEcosystem.AMS_COMPATIBLE)
+        settingsStore.getSettings().copy(selectedEcosystem = PrinterEcosystem.AMS_COMPATIBLE)
 
     fun showEcosystemPicker(show: Boolean) {
         if (!stateMutex.tryLock()) return
         try {
-            _uiState.update { if (it.canSwitchConfigBeforeFirstWrite) it.copy(choosingEcosystem = show) else it }
+            _uiState.update {
+                if (it.canSwitchConfigBeforeFirstWrite) it.copy(
+                    choosingEcosystem = show,
+                    protocolWrite = it.protocolWrite?.clearOverwrite(),
+                ) else it
+            }
         } finally {
             stateMutex.unlock()
         }
@@ -204,30 +219,78 @@ class TapWriteViewModel(
     fun editProtocolWrite(session: ProtocolWrite) {
         _uiState.update {
             if (it.canSwitchConfigBeforeFirstWrite && it.protocolWrite?.spoolId == session.spoolId) {
-                it.copy(protocolWrite = session.copy(error = null))
+                it.copy(protocolWrite = session.clearOverwrite().copy(error = null))
             } else it
         }
     }
 
-    suspend fun onProtocolTag(ecosystem: PrinterEcosystem, tag: Tag) {
+    fun decideProtocolOverwrite(expected: ProtocolWrite, confirm: Boolean) {
         val state = _uiState.value
-        val session = state.protocolWrite ?: return
-        if (state.stage != TapWriteStage.READY_TO_TAP || state.choosingEcosystem ||
-            state.settings.selectedEcosystem != ecosystem || ecosystem.isReadOnlyOnStockFirmware ||
-            !session.validWeight || !_uiState.compareAndSet(state, state.copy(stage = TapWriteStage.WRITING))
+        if (state.stage != TapWriteStage.READY_TO_TAP || state.protocolWrite != expected ||
+            expected.overwrite == null || state.choosingEcosystem
         ) return
+        val updated = if (confirm) expected.copy(armedAtNanos = System.nanoTime()) else expected.clearOverwrite()
+        if (!_uiState.compareAndSet(state, state.copy(protocolWrite = updated)) || !confirm) return
+        viewModelScope.launch {
+            delay(OVERWRITE_ARM_WINDOW_MS)
+            _uiState.update {
+                if (it.protocolWrite != updated) it else it.copy(
+                    protocolWrite = updated.clearOverwrite().copy(error = UiText.Res(R.string.write_notice_overwrite_expired_title)),
+                )
+            }
+        }
+    }
+
+    suspend fun onProtocolTag(ecosystem: PrinterEcosystem, tag: Tag, spoolId: String?) {
+        onProtocolTag(ecosystem, tag.id.toHexUpper(), spoolId) { state, allowOverwrite, beforeFirstWrite ->
+            writeProtocolTag(container, tag, state, allowOverwrite, beforeFirstWrite)
+        }
+    }
+
+    internal suspend fun onProtocolTag(
+        ecosystem: PrinterEcosystem,
+        uidHex: String,
+        spoolId: String?,
+        write: suspend (TapWriteUiState, Boolean, () -> Unit) -> ProtocolWrite,
+    ) {
         stateMutex.withLock {
+            val state = _uiState.value
+            val session = state.protocolWrite ?: return
+            val generation = session.generation
+            if (generation != protocolSessionGeneration.get() || session.spoolId != spoolId ||
+                state.stage != TapWriteStage.READY_TO_TAP || state.choosingEcosystem ||
+                state.settings.selectedEcosystem != ecosystem || ecosystem.isReadOnlyOnStockFirmware ||
+                !session.validWeight || uidHex.isBlank()
+            ) return
+            val prompt = session.overwrite
+            val armedAt = session.armedAtNanos
+            val consumed = session.clearOverwrite()
+            if (prompt != null) {
+                val wrongTag = !prompt.uidHex.equals(uidHex, ignoreCase = true)
+                val expired = armedAt != null && System.nanoTime() - armedAt >= OVERWRITE_ARM_WINDOW_MS * 1_000_000L
+                if (wrongTag || expired) {
+                    val message = if (wrongTag) R.string.protocol_overwrite_mismatch else R.string.write_notice_overwrite_expired_title
+                    _uiState.compareAndSet(state, state.copy(protocolWrite = consumed.copy(error = UiText.Res(message))))
+                    return
+                }
+                if (armedAt == null) return // A hardware bounce cannot accept the dialog.
+            }
+            val writing = state.copy(stage = TapWriteStage.WRITING, protocolWrite = consumed)
+            if (!_uiState.compareAndSet(state, writing)) return
             val updated = try {
-                writeProtocolTag(container, tag, state)
+                write(writing, prompt != null) {
+                    check(generation == protocolSessionGeneration.get() && _uiState.value == writing)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                session.copy(error = UiText.Res(R.string.protocol_write_failed))
+                consumed.copy(error = UiText.Res(R.string.protocol_write_failed))
             }
-            _uiState.value = state.copy(
+            if (generation != protocolSessionGeneration.get()) return
+            _uiState.compareAndSet(writing, writing.copy(
                 stage = if (updated.uids.size == updated.count) TapWriteStage.SPOOL_COMPLETE else TapWriteStage.READY_TO_TAP,
                 protocolWrite = updated,
-            )
+            ))
         }
     }
 
@@ -236,6 +299,7 @@ class TapWriteViewModel(
         ecosystem: PrinterEcosystem? = null,
         saveSelection: Boolean = false,
     ) {
+        val generation = protocolSessionGeneration.incrementAndGet()
         // Bug #4 Fix: Synchronously enter PLANNING on Main before IO work starts
         _uiState.update { cur ->
             TapWriteUiState(
@@ -245,23 +309,28 @@ class TapWriteViewModel(
                 requestedTagCount = cur.settings.defaultTagCount,
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             stateMutex.withLock {
+                if (generation != protocolSessionGeneration.get()) return@withLock
                 cleanupPreviousUnwrittenSpool()
                 resetTransientState()
-                if (saveSelection && ecosystem != null) container.settingsDataStore.setSelectedEcosystem(ecosystem)
-                val saved = container.settingsDataStore.getSettings()
+                if (saveSelection && ecosystem != null) settingsStore.setSelectedEcosystem(ecosystem)
+                val saved = settingsStore.getSettings()
+                if (generation != protocolSessionGeneration.get()) return@withLock
                 val settings = saved.copy(selectedEcosystem = ecosystem ?: saved.selectedEcosystem)
                 if (settings.selectedEcosystem != PrinterEcosystem.AMS_COMPATIBLE) {
-                    _uiState.value = TapWriteUiState(
-                        stage = TapWriteStage.READY_TO_TAP,
-                        variant = variant,
-                        settings = settings,
-                        protocolWrite = ProtocolWrite(
-                            weight = variant.defaultWeightG.toString(),
-                            count = if (settings.selectedEcosystem.supportsDualTag) settings.defaultTagCount else 1,
-                        ),
-                    )
+                    _uiState.update { current ->
+                        if (generation != protocolSessionGeneration.get()) current else TapWriteUiState(
+                            stage = TapWriteStage.READY_TO_TAP,
+                            variant = variant,
+                            settings = settings,
+                            protocolWrite = ProtocolWrite(
+                                generation = generation,
+                                weight = variant.defaultWeightG.toString(),
+                                count = if (settings.selectedEcosystem.supportsDualTag) settings.defaultTagCount else 1,
+                            ),
+                        )
+                    }
                     return@withLock
                 }
                 val capacity = container.uidAllocator.computeCapacity(variant)
@@ -304,6 +373,7 @@ class TapWriteViewModel(
      * Opens the Tap Sheet specifically to write Side 2/2 for an existing active 1-tag spool.
      */
     fun openForSecondTagTopUp(spoolId: String, variant: FilamentVariant) {
+        val generation = protocolSessionGeneration.incrementAndGet()
         _uiState.update { cur ->
             TapWriteUiState(
                 stage = TapWriteStage.PLANNING,
@@ -313,8 +383,9 @@ class TapWriteViewModel(
                 isSecondTagTopUpMode = true,
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             stateMutex.withLock {
+                if (generation != protocolSessionGeneration.get()) return@withLock
                 cleanupPreviousUnwrittenSpool()
                 resetTransientState()
                 val settings = amsSettings()
@@ -371,7 +442,7 @@ class TapWriteViewModel(
             return
         }
         _uiState.update { it.copy(requestedTagCount = count, stage = TapWriteStage.PLANNING, notice = null) }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             stateMutex.withLock {
                 val cur = _uiState.value
                 val activeVariant = cur.variant ?: return@withLock
@@ -400,14 +471,14 @@ class TapWriteViewModel(
                 notice = null,
             )
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             stateMutex.withLock {
                 val cur = _uiState.value
                 val variant = cur.variant ?: return@withLock
                 if (!cur.writtenTags.isEmpty() || cur.isSecondTagTopUpMode) return@withLock
-                container.settingsDataStore.setTagType(tagType)
+                settingsStore.setTagType(tagType)
                 if (cuidMode != null) {
-                    container.settingsDataStore.setCuidAccessMode(cuidMode)
+                    settingsStore.setCuidAccessMode(cuidMode)
                 }
                 cleanupPreviousUnwrittenSpool()
                 resetTransientState()
@@ -438,7 +509,7 @@ class TapWriteViewModel(
     fun proceedSingleTagFromScarce() {
         if (_uiState.value.variant == null) return
         _uiState.update { it.copy(requestedTagCount = 1, stage = TapWriteStage.PLANNING, notice = null) }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             stateMutex.withLock {
                 val variant = _uiState.value.variant ?: return@withLock
                 val settings = amsSettings()
@@ -450,7 +521,7 @@ class TapWriteViewModel(
     fun proceedSameSpoolMirrorFromScarce() {
         if (_uiState.value.variant == null) return
         _uiState.update { it.copy(requestedTagCount = 2, stage = TapWriteStage.PLANNING, notice = null) }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             stateMutex.withLock {
                 val variant = _uiState.value.variant ?: return@withLock
                 val settings = amsSettings()
@@ -462,7 +533,7 @@ class TapWriteViewModel(
     fun proceedForceReuseFromExhausted() {
         if (_uiState.value.variant == null) return
         _uiState.update { it.copy(stage = TapWriteStage.PLANNING, notice = null) }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             stateMutex.withLock {
                 val cur = _uiState.value
                 val variant = cur.variant ?: return@withLock
@@ -575,7 +646,7 @@ class TapWriteViewModel(
     }
 
     fun finishEarlyAfterTag1() {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             stateMutex.withLock {
                 val state = _uiState.value
                 val spoolId = state.spoolId ?: return@withLock
@@ -611,7 +682,7 @@ class TapWriteViewModel(
      * immediately releases any unwritten Tag 2 reservation and arms a one-tap erase for that exact UID.
      */
     fun startWipeLeakyTagAndStop() {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             stateMutex.withLock {
                 val state = _uiState.value
                 if (state.stage != TapWriteStage.LEAKY_CUID_STOPPED &&
@@ -647,7 +718,7 @@ class TapWriteViewModel(
      * releases Tag 2 reservation and shows the unmistakable red danger completion card.
      */
     fun stopAfterLeakyTag1() {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             stateMutex.withLock {
                 val state = _uiState.value
                 val spoolId = state.spoolId ?: return@withLock
@@ -679,7 +750,7 @@ class TapWriteViewModel(
      * so the user still receives the clear "DO NOT Insert in AMS" notice before closing.
      */
     fun skipLeakyWipeAndStop() {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             stateMutex.withLock {
                 val state = _uiState.value
                 val updatedCap = state.variant?.let { container.uidAllocator.computeCapacity(it) }
@@ -702,7 +773,7 @@ class TapWriteViewModel(
      * despite Tag 1 failing the Block-0 lock self-test. Preserves `hasAnyLeakyCuid = true` and a danger notice.
      */
     fun overrideLeakyCuidAndContinueToTag2() {
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(ioDispatcher) {
             stateMutex.withLock {
                 val state = _uiState.value
                 if (state.stage != TapWriteStage.LEAKY_CUID_STOPPED) return@withLock
@@ -731,17 +802,20 @@ class TapWriteViewModel(
     }
 
     fun dismiss() {
-        // Bug #4 Fix: Never close sheet mid-RF write
-        if (_uiState.value.isWriteLocked) return
-        viewModelScope.launch(Dispatchers.IO) {
+        val state = _uiState.value
+        // AMS maintains its own tear recovery. A protocol preflight can still be revoked.
+        if (state.isWriteLocked && state.protocolWrite == null) return
+        val generation = protocolSessionGeneration.incrementAndGet()
+        viewModelScope.launch(ioDispatcher) {
             stateMutex.withLock {
-                if (_uiState.value.isWriteLocked) return@withLock
+                if (generation != protocolSessionGeneration.get()) return@withLock
+                if (_uiState.value.isWriteLocked && _uiState.value.protocolWrite == null) return@withLock
                 cleanupPreviousUnwrittenSpool()
                 resetTransientState()
-                _uiState.value = TapWriteUiState(
-                    stage = TapWriteStage.CLOSED,
-                    settings = container.settingsDataStore.getSettings(),
-                )
+                val settings = settingsStore.getSettings()
+                _uiState.update {
+                    if (generation == protocolSessionGeneration.get()) TapWriteUiState(settings = settings) else it
+                }
             }
         }
     }
@@ -766,12 +840,12 @@ class TapWriteViewModel(
 
             when (event) {
                 is NfcTagEvent.UnsupportedMifareHardwareDetected -> {
-                    runCatching { container.settingsDataStore.setUnsupportedMifareHardware(true) }
+                    runCatching { settingsStore.setUnsupportedMifareHardware(true) }
                     container.feedbackController.onWarningOrError(haptics, sound)
                     val message = UiText.Res(R.string.write_notice_unsupported_hw_body, event.atqaHex, event.sakHex)
                     _uiState.update {
                         it.copy(
-                            protocolWrite = it.protocolWrite?.copy(error = message),
+                            protocolWrite = it.protocolWrite?.clearOverwrite()?.copy(error = message),
                             notice = TapNotice(
                                 title = UiText.Res(R.string.write_notice_unsupported_hw_title),
                                 body = message,
@@ -1371,6 +1445,7 @@ class TapWriteViewModel(
     }
 
     override fun onCleared() {
+        protocolSessionGeneration.incrementAndGet()
         clearArmedOverwriteToken()
         super.onCleared()
     }

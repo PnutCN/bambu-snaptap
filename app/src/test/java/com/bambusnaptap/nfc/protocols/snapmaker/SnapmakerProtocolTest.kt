@@ -4,6 +4,7 @@ package com.bambusnaptap.nfc.protocols.snapmaker
 import com.bambusnaptap.nfc.FakeMifareTagIo
 import com.bambusnaptap.nfc.MifareTagIo
 import com.bambusnaptap.nfc.hexToBytes
+import com.bambusnaptap.nfc.protocols.adapters.SnapmakerU1ProtocolAdapter
 import com.bambusnaptap.nfc.toHexUpper
 import org.junit.Assert.*
 import org.junit.Test
@@ -137,6 +138,9 @@ class SnapmakerProtocolTest {
             dump[168] = version.toByte()
             val data = decoder.decode(SnapmakerBackup.fromSectorDump(dump).data48())
             assertEquals(if (version == 10) SnapmakerSignature.UNKNOWN_KEY else SnapmakerSignature.INVALID, data.signature)
+            val tag = checkNotNull(SnapmakerU1ProtocolAdapter.inspectIo(preload(dump)))
+            assertTrue(tag.ecosystem.isReadOnlyOnStockFirmware)
+            assertEquals(if (version == 10) "UNKNOWN" else "INVALID", tag.extraFields["rsaSignature"])
         }
     }
 

@@ -13,7 +13,11 @@ object AnycubicAceTagEngine {
 
     fun writeTag(io: NtagTagIo, data: AnycubicTagData) = io.use {
         it.connect()
+        writeConnected(it, data) {}
+    }
+
+    internal fun writeConnected(io: NtagTagIo, data: AnycubicTagData, beforeFirstWrite: () -> Unit) {
         // writeUserMemory bounds-checks all 36 pages before the first WRITE.
-        it.writeUserMemory(4, AnycubicAceCodec.encode(data))
+        io.writeUserMemory(4, AnycubicAceCodec.encode(data), beforeFirstWrite)
     }
 }

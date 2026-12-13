@@ -7,6 +7,8 @@ import com.bambusnaptap.nfc.protocols.PrinterEcosystem
 import com.bambusnaptap.nfc.protocols.UnifiedDecodedTag
 import com.bambusnaptap.nfc.protocols.nfcv.AndroidNfcVTagIo
 import com.bambusnaptap.nfc.protocols.nfcv.NfcVTagIo
+import com.bambusnaptap.nfc.protocols.nfcv.Type5
+import com.bambusnaptap.nfc.protocols.openprinttag.OpenPrintTagCodec
 import com.bambusnaptap.nfc.protocols.openprinttag.OpenPrintTagEngine
 import kotlin.math.roundToInt
 
@@ -49,7 +51,13 @@ internal object OpenPrintTagProtocolAdapter :
         val data = OpenPrintTagEngine.fromFilamentVariant(config.variant, full)
             .copy(consumedGrams = (full - remaining).toFloat())
         return session(io) {
-            OpenPrintTagEngine.writeTag(io, data)
+            val before = io.readAllMemory()
+            if (!config.allowOverwriteNonBlank && before.any { it != 0.toByte() }) {
+                return@session MultiProtocolWriteOutcome.RequiresOverwriteConfirmation(
+                    io.uidHex, "NFC Type 5 · ${before.size} B",
+                )
+            }
+            Type5.writeNdef(io, OpenPrintTagCodec.encodeNdef(data), before, config.beforeFirstWrite)
             MultiProtocolWriteOutcome.Success(io.uidHex)
         }
     }

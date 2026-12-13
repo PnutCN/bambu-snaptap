@@ -15,7 +15,11 @@ object ElegooTagEngine {
 
     fun writeTag(io: NtagTagIo, data: ElegooTagData) = io.use {
         it.connect()
-        val chip = it.detectChipType()
+        writeConnected(it, data) {}
+    }
+
+    internal fun writeConnected(io: NtagTagIo, data: ElegooTagData, beforeFirstWrite: () -> Unit) {
+        val chip = io.detectChipType()
         val bytes = ElegooCodec.encode(data)
         if (data.format == ElegooFormat.CANVAS && chip != NtagChipType.NTAG213) {
             // The NTAG213 Lock Control TLV references page 40, not a lock page on 215/216.
@@ -23,6 +27,6 @@ object ElegooTagEngine {
         }
         // Clear a previous CANVAS signature when switching a spool to EPC.
         val count = if (chip.userBytes >= ElegooCodec.BYTE_COUNT) ElegooCodec.BYTE_COUNT else bytes.size
-        it.writeUserMemory(4, bytes.copyOf(count))
+        io.writeUserMemory(4, bytes.copyOf(count), beforeFirstWrite)
     }
 }

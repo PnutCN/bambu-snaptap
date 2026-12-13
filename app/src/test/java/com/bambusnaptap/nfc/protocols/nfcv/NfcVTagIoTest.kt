@@ -28,21 +28,57 @@ class NfcVTagIoTest {
         assertThrows(IllegalArgumentException::class.java) { iso.write(0, byteArrayOf(0)) }
     }
 
-    @Test fun unaddressedFallbackAndWriteFailureNotReplayed() {
-        val uid = ByteArray(8)
+    @Test fun unaddressedFallbackAllowsInspectionButNeverEmitsWrite() {
+        val uid = "01020304050604E0".hexToBytes()
         val commands = mutableListOf<String>()
         val iso = Iso15693(uid) {
             commands += it.toHexUpper()
             when (it.toHexUpper()) {
-                "022B" -> byteArrayOf(0, 4) + uid + byteArrayOf(31, 7)
-                "022000" -> ByteArray(9)
+                "022B" -> byteArrayOf(0, 4) + uid + byteArrayOf(1, 3)
+                "022000", "022001" -> ByteArray(5)
                 else -> byteArrayOf(1, 1)
             }
         }
-        assertEquals(8, iso.read(0).size)
-        assertThrows(IOException::class.java) { iso.write(0, ByteArray(8)) }
-        assertEquals(1, commands.count { it.startsWith("0221") })
-        assertEquals(5, commands.size)
+        val io = object : NfcVTagIo {
+            override val uidBytes = uid
+            override fun connect() = iso.reset()
+            override fun close() = Unit
+            override fun getSystemInfo() = iso.info()
+            override fun readSingleBlock(blockIndex: Int) = iso.read(blockIndex)
+            override fun writeSingleBlock(blockIndex: Int, data: ByteArray) = iso.write(blockIndex, data)
+        }
+        io.connect()
+        assertThrows(IOException::class.java) { io.writeSingleBlock(0, ByteArray(4)) }
+        assertTrue(commands.isEmpty())
+        assertArrayEquals(ByteArray(8), io.readAllMemory())
+        val failure = assertThrows(IOException::class.java) { io.writeSingleBlock(0, ByteArray(4)) }
+        assertEquals("Tag requires addressed ISO 15693 mode for safe writing", failure.message)
+        assertEquals(listOf("222B${uid.toHexUpper()}", "202B${uid.toHexUpper()}", "022B", "022000", "022001"), commands)
+    }
+
+    @Test fun addressedModeSurvivesReadFallbackButNeverReconnectOrWriteTimeout() {
+        val uid = "01020304050604E0".hexToBytes()
+        val writes = mutableListOf<String>()
+        var addressed = true
+        val iso = Iso15693(uid) {
+            when {
+                it[1].toInt() == 0x21 -> {
+                    writes += it.toHexUpper()
+                    throw IOException("timeout")
+                }
+                it[1].toInt() == 0x2b && it[0].toInt() == (if (addressed) 0x20 else 2) ->
+                    byteArrayOf(0, 4) + uid + byteArrayOf(1, 3)
+                it.toHexUpper() == "022000" -> ByteArray(5)
+                else -> byteArrayOf(1, 1)
+            }
+        }
+        assertEquals(4, iso.read(0).size)
+        assertThrows(IOException::class.java) { iso.write(0, ByteArray(4)) }
+        addressed = false
+        iso.reset()
+        assertEquals(4, iso.read(0).size)
+        assertThrows(IOException::class.java) { iso.write(0, ByteArray(4)) }
+        assertEquals(listOf("202101020304050604E00000000000"), writes)
     }
 
     @Test fun unsupportedInfoUsesCc() {

@@ -34,9 +34,12 @@ interface NfcVTagIo : Closeable {
 
     fun readNdef(): ByteArray = readAllMemory().let { it.sliceArray(Type5.messageRange(it)) }
 
-    fun writeNdef(message: ByteArray) {
-        val before = readAllMemory()
-        Type5.checkWritable(before)
+    fun writeNdef(message: ByteArray) = Type5.writeNdef(this, message, readAllMemory()) {}
+}
+
+internal object Type5 {
+    fun writeNdef(io: NfcVTagIo, message: ByteArray, before: ByteArray, beforeFirstWrite: () -> Unit) {
+        checkWritable(before)
         // MLEN counts complete eight-byte units *after* the CC (ST AN5091 §4).
         val shortSize = (before.size - 4) / 8
         val size = if (shortSize <= 255) shortSize else (before.size - 8) / 8
@@ -49,11 +52,9 @@ interface NfcVTagIo : Closeable {
         require(tlv.size <= size * 8) { "NDEF too large" }
         val after = before.copyOf()
         (cc + tlv).copyInto(after)
-        Type5.writeChanges(this, before, after)
+        writeChanges(io, before, after, beforeFirstWrite)
     }
-}
 
-internal object Type5 {
     private fun formatted(memory: ByteArray) =
         memory.isNotEmpty() && (memory[0].toInt() and 255) in setOf(0xe1, 0xe2)
 
@@ -75,10 +76,11 @@ internal object Type5 {
     }
 
     // Leave unchanged (possibly locked) blocks alone. Publish the header last.
-    fun writeChanges(io: NfcVTagIo, before: ByteArray, after: ByteArray) {
+    fun writeChanges(io: NfcVTagIo, before: ByteArray, after: ByteArray, beforeFirstWrite: () -> Unit = {}) {
         checkWritable(before)
         val info = io.getSystemInfo()
         require(before.size == info.capacity && after.size == before.size)
+        beforeFirstWrite()
         for (block in info.blockCount - 1 downTo 0) {
             val start = block * info.blockSize
             val end = start + info.blockSize

@@ -613,6 +613,13 @@ private fun SectorGridCell(
     }
 }
 
+internal fun signatureBadge(status: String?) = when (status) {
+    "VALID" -> R.string.protocol_rsa_valid to BadgeTone.SAFE
+    "INVALID" -> R.string.protocol_rsa_invalid to BadgeTone.DANGER
+    "UNSIGNED" -> R.string.protocol_rsa_unsigned to BadgeTone.WARN
+    else -> R.string.protocol_rsa_unknown to BadgeTone.NEUTRAL
+}
+
 @Composable
 internal fun UnifiedTagDetails(tag: UnifiedDecodedTag) {
     val colors = HarmonyTheme.colors
@@ -626,8 +633,12 @@ internal fun UnifiedTagDetails(tag: UnifiedDecodedTag) {
                 ) {
                     StatusPill(stringResource(tag.ecosystem.badgeRes), BadgeTone.INFO)
                     StatusPill(tag.techLabel, BadgeTone.NEUTRAL)
-                    if (tag.isReadOnlyStockSignature || tag.ecosystem.isReadOnlyOnStockFirmware) {
-                        StatusPill(stringResource(R.string.protocol_read_only), BadgeTone.WARN)
+                    if (tag.ecosystem.isReadOnlyOnStockFirmware) {
+                        StatusPill(stringResource(R.string.protocol_read_only), BadgeTone.NEUTRAL)
+                    }
+                    if (tag.ecosystem == PrinterEcosystem.SNAPMAKER_U1) {
+                        val (label, tone) = signatureBadge(tag.extraFields["rsaSignature"])
+                        StatusPill(stringResource(label), tone)
                     }
                 }
                 Text(
@@ -662,7 +673,7 @@ internal fun UnifiedTagDetails(tag: UnifiedDecodedTag) {
     tag.diameterMm?.let { rows += stringResource(R.string.protocol_diameter) to "$it mm" }
     tag.filamentLengthM?.let { rows += stringResource(R.string.protocol_length) to "$it m" }
     tag.serialOrTrayId?.let { rows += stringResource(R.string.protocol_serial) to it }
-    rows += tag.extraFields.toList()
+    rows += tag.extraFields.filterKeys { it != "rsaSignature" }.toList()
     if (rows.isNotEmpty()) {
         Column {
             HarmonySubHeader(stringResource(R.string.protocol_details))

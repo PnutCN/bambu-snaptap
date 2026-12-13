@@ -67,6 +67,11 @@ class UidAllocatorTest {
         override suspend fun getSpoolWithAllocations(spoolId: String): SpoolWithAllocations? =
             spools[spoolId]?.let { s -> SpoolWithAllocations(s, allocs.filter { it.spoolId == spoolId }) }
 
+        override suspend fun findActiveProtocolSpoolsByUid(uidHex: String) = snapshotAll().filter { (spool, rows) ->
+            spool.protocolId != "AMS_COMPATIBLE" && spool.status == SpoolStatus.ACTIVE &&
+                rows.any { it.uidHex == uidHex && it.state == AllocationState.WRITTEN }
+        }
+
         override suspend fun getActiveAllocations(): List<TagAllocationEntity> =
             allocs.filter { a ->
                 spools[a.spoolId]?.status == SpoolStatus.ACTIVE &&
@@ -202,6 +207,32 @@ class UidAllocatorTest {
             }
             notifyChange()
         }
+    }
+
+    @Test fun protocolOverwriteRetiresOnlyTheMatchingPhysicalSideAndKeepsHistory() = runTest {
+        val dao = FakeSpoolLedgerDao()
+        val old = SpoolRecordEntity("old", "pla", SpoolStatus.ACTIVE, 1, "", 1, protocolId = "CREALITY_CFS")
+        val first = TagAllocationEntity(spoolId = "old", side = 1, dumpIndex = -1, uidHex = "A1",
+            trayGroupId = 0, weightG = 500, state = AllocationState.WRITTEN, writtenAt = 1)
+        dao.insertSpool(old.copy(spoolId = "ams", protocolId = "AMS_COMPATIBLE"))
+        dao.insertAllocation(first.copy(spoolId = "ams"))
+        dao.recordProtocolTag(old, first)
+        dao.recordProtocolTag(old, first.copy(side = 2, uidHex = "B2"))
+        val next = old.copy(spoolId = "new", protocolId = "QIDI_BOX")
+        dao.recordProtocolTag(next, first.copy(spoolId = "new", writtenAt = 2))
+        val partial = checkNotNull(dao.getSpoolWithAllocations("old"))
+        assertEquals(SpoolStatus.ACTIVE, partial.spool.status)
+        assertEquals(1, partial.spool.tagCount)
+        assertEquals(2L, partial.allocations.single { it.side == 1 }.reclaimedAt)
+        assertEquals(AllocationState.WRITTEN, partial.allocations.single { it.side == 2 }.state)
+        dao.recordProtocolTag(next.copy(spoolId = "third"), first.copy(spoolId = "third", uidHex = "B2", writtenAt = 3))
+        val retired = checkNotNull(dao.getSpoolWithAllocations("old"))
+        assertEquals(SpoolStatus.EMPTY, retired.spool.status)
+        assertEquals(0, retired.spool.tagCount)
+        assertEquals(3L, retired.spool.emptiedAt)
+        assertTrue(retired.allocations.all { it.state == AllocationState.RECLAIMED })
+        assertEquals("new", dao.findActiveProtocolSpoolsByUid("A1").single().spool.spoolId)
+        assertEquals(AllocationState.WRITTEN, dao.getSpoolWithAllocations("ams")!!.allocations.single().state)
     }
 
     private class FakeUserImportedDumpDao : UserImportedDumpDao {

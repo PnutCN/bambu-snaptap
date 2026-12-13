@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Licensed under the GNU General Public License v3.0 (see LICENSE).
 """
-Build-time Official Bambu Catalog + RFID Dump Library fetcher & Data48 packer for Bambu SnapTap.
+Build-time Official Bambu Catalog + RFID Dump Library fetcher & Data48 packer for Spool SnapTap.
 
 Merges two upstream passive datasets into Android assets at build time:
   1) https://github.com/queengooborg/Bambu-Lab-RFID-Library (GPLv3) -> live *-dump.bin payloads
@@ -17,6 +17,7 @@ catalog-wide unique trayGroupIds for Block 9 tray_uid factory pairs, and emits:
   app/src/main/assets/rfid/dumps.bin                    (BSRF v1 Data48, 768 B/dump)
   app/src/main/assets/rfid/catalog.json                 (compact bilingual 348-variant index)
   app/src/main/assets/rfid/LICENSE-RFID-LIBRARY-GPLv3.txt
+  app/src/main/assets/rfid/LICENSE-BAMBUSTUDIO-AGPLv3.txt (when BambuStudio is included)
   app/src/main/assets/rfid/UPSTREAM_NOTICE.txt
 
 Uses Python 3 standard library only (zero pip dependencies).
@@ -45,6 +46,8 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 UPSTREAM_REPO_URL = "https://github.com/queengooborg/Bambu-Lab-RFID-Library.git"
 OFFICIAL_STUDIO_REPO_URL = "https://github.com/bambulab/BambuStudio.git"
+OFFICIAL_LICENSE_URL = "https://raw.githubusercontent.com/bambulab/BambuStudio/{ref}/LICENSE"
+STUDIO_LICENSE_NAME = "LICENSE-BAMBUSTUDIO-AGPLv3.txt"
 OFFICIAL_COLORS_RAW_URL_TEMPLATE = (
     "https://raw.githubusercontent.com/bambulab/BambuStudio/{ref}/"
     "resources/profiles/BBL/filament/filaments_color_codes.json"
@@ -1169,19 +1172,27 @@ def pack_library(
         )
 
     official_section = ""
+    studio_dest = out_dir / STUDIO_LICENSE_NAME
+    studio_source = official_json_path.parent / "LICENSE" if official_json_path else None
+    if official_entries and studio_source and studio_source.is_file():
+        shutil.copyfile(studio_source, studio_dest)
+    else:
+        studio_dest.unlink(missing_ok=True)
     if official_entries:
+        license_ref = STUDIO_LICENSE_NAME if studio_dest.exists() else OFFICIAL_LICENSE_URL.format(ref="master")
         official_section = (
             "\n2) Official Bambu Lab Filament Color & Metadata Catalog\n"
             f"   Repository : {OFFICIAL_STUDIO_REPO_URL}\n"
             "   File       : resources/profiles/BBL/filament/filaments_color_codes.json\n"
             "   License    : GNU Affero General Public License v3.0 (AGPL-3.0)\n"
+            f"   Text       : {license_ref}\n"
             f"   Commit SHA : {official_commit or 'local-cache'}\n"
             f"   Entries    : {len(official_entries)} official variants "
             f"({stats.official_only_variants} catalog-only awaiting local spool import)\n"
         )
 
     notice_text = (
-        "Bambu SnapTap — Upstream RFID & Catalog Dataset Notice (Data Aggregate)\n"
+        "Spool SnapTap — Upstream RFID & Catalog Dataset Notice (Data Aggregate)\n"
         "=======================================================================\n\n"
         "The offline datasets in this directory (dumps.bin, catalog.json) are\n"
         "packed at build time from passive upstream repositories:\n\n"
@@ -1194,9 +1205,9 @@ def pack_library(
         f"({stats.writable_variants} writable / {stats.official_only_variants} official-only), "
         f"{stats.output_dumps} unique Data48 dumps\n"
         f"{official_section}\n"
-        "Per GPLv3/AGPLv3 Section 5 (Aggregate), these passive datasets are packaged\n"
-        "alongside the GPL-3.0 Bambu SnapTap application and are NOT linked as\n"
-        "program code. You may inspect, replace, or rebuild them from upstream using:\n\n"
+        "Spool SnapTap (GPL-3.0) bundles these datasets as offline assets. The packer\n"
+        "validates and deduplicates dumps, extracts Data48 blocks, merges catalog\n"
+        "entries and translations, and computes color matches. Rebuild with:\n\n"
         "  python3 scripts/sync_rfid_library.py\n\n"
         "Full GPLv3 license text is bundled in LICENSE-RFID-LIBRARY-GPLv3.txt.\n"
     )
@@ -1231,6 +1242,7 @@ def sync_official_catalog(
     """Fetches & caches BambuStudio filaments_color_codes.json using stdlib + git ls-remote."""
     json_path = bambustudio_dir / "filaments_color_codes.json"
     meta_path = bambustudio_dir / "metadata.json"
+    license_path = bambustudio_dir / "LICENSE"
 
     cached_commit = ""
     if meta_path.exists():
@@ -1256,7 +1268,9 @@ def sync_official_catalog(
     except Exception:
         remote_sha = ""
 
-    if remote_sha and remote_sha == cached_commit and json_path.exists():
+    # Old caches may contain the catalog without the license. Refresh both at the same ref.
+    complete_cache = json_path.is_file() and license_path.is_file()
+    if remote_sha and remote_sha == cached_commit and complete_cache:
         return json_path, cached_commit
 
     ref = remote_sha or "master"
@@ -1269,9 +1283,15 @@ def sync_official_catalog(
         parsed = json.loads(raw_bytes.decode("utf-8"))
         if not isinstance(parsed, dict) or not isinstance(parsed.get("data"), list) or not parsed["data"]:
             raise ValueError("Unexpected BambuStudio filaments_color_codes.json structure")
+        license_url = OFFICIAL_LICENSE_URL.format(ref=ref)
+        with urllib.request.urlopen(license_url, timeout=30) as resp:
+            license_bytes = resp.read()
+        if b"GNU AFFERO GENERAL PUBLIC LICENSE" not in license_bytes or b"Version 3" not in license_bytes:
+            raise ValueError("Unexpected BambuStudio LICENSE")
         bambustudio_dir.mkdir(parents=True, exist_ok=True)
         json_path.write_bytes(raw_bytes)
-        commit_val = remote_sha or cached_commit or "master"
+        license_path.write_bytes(license_bytes)
+        commit_val = ref
         meta_path.write_text(
             json.dumps(
                 {
@@ -1285,7 +1305,7 @@ def sync_official_catalog(
         )
         return json_path, commit_val
     except Exception as exc:
-        if json_path.exists():
+        if complete_cache:
             print(f"WARNING: Failed to refresh BambuStudio official catalog ({exc}); using cache.", file=sys.stderr)
             return json_path, cached_commit or "local-cache"
         raise

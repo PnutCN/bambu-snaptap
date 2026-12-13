@@ -4,6 +4,9 @@ package com.bambusnaptap.ui
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import com.bambusnaptap.R
+import com.bambusnaptap.ui.components.BadgeTone
+import com.bambusnaptap.ui.inspector.signatureBadge
 import com.bambusnaptap.ui.theme.HarmonyDarkColors
 import com.bambusnaptap.ui.theme.HarmonyLightColors
 import java.io.File
@@ -13,6 +16,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HarmonyProtocolTest {
+    @Test fun onlyVerifiedU1SignaturesGetAValidBadge() {
+        assertEquals(R.string.protocol_rsa_valid to BadgeTone.SAFE, signatureBadge("VALID"))
+        assertEquals(R.string.protocol_rsa_invalid to BadgeTone.DANGER, signatureBadge("INVALID"))
+        assertEquals(R.string.protocol_rsa_unsigned to BadgeTone.WARN, signatureBadge("UNSIGNED"))
+        for (unknown in listOf("UNKNOWN", null, "unsupported")) {
+            assertEquals(R.string.protocol_rsa_unknown to BadgeTone.NEUTRAL, signatureBadge(unknown))
+        }
+    }
+
     @Test
     fun badgeAndButtonContrastOnAllSurfaces() {
         fun checkContrast(text: Color, bg: Color) {
@@ -56,6 +68,8 @@ class HarmonyProtocolTest {
         assertEquals("Spool SnapTap", en["app_name"])
         assertEquals(en["app_name"], zh["app_name"])
         assertEquals(en.keys, zh.keys)
+        assertTrue("back up" !in en.getValue("desc_u1") && "备份" !in zh.getValue("desc_u1"))
+        assertTrue("Signed" !in en.getValue("protocol_read_only") && "签名" !in zh.getValue("protocol_read_only"))
         for ((key, value) in en) {
             assertEquals(key, placeholders(value), placeholders(zh.getValue(key)))
         }

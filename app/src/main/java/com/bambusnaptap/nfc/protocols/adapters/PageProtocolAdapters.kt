@@ -2,10 +2,8 @@
 package com.bambusnaptap.nfc.protocols.adapters
 
 import com.bambusnaptap.nfc.protocols.MultiProtocolWriteConfig
-import com.bambusnaptap.nfc.protocols.MultiProtocolWriteOutcome
 import com.bambusnaptap.nfc.protocols.PrinterEcosystem
 import com.bambusnaptap.nfc.protocols.UnifiedDecodedTag
-import com.bambusnaptap.nfc.protocols.ntag.AndroidNtagTagIo
 import com.bambusnaptap.nfc.protocols.ntag.NtagTagIo
 import com.bambusnaptap.nfc.protocols.openspool.OpenSpoolTagEngine
 import com.bambusnaptap.nfc.protocols.opentag3d.OpenTag3DTagEngine
@@ -15,20 +13,13 @@ import com.bambusnaptap.nfc.protocols.tigertag.TigerTagEngine
 import kotlin.math.roundToInt
 
 internal abstract class PageProtocolAdapter(ecosystem: PrinterEcosystem, private val minimumBytes: Int) :
-    RawProtocolAdapter<NtagTagIo>(ecosystem, ::AndroidNtagTagIo) {
+    NtagProtocolAdapter(ecosystem, minimumBytes) {
     final override fun read(io: NtagTagIo) = NtagPageTagIoBridge.withConnection(io) { pages ->
         if (pages.maxUserBytes() < minimumBytes) null else decode(pages, io.uidHex)
     }
 
-    final override fun encodeAndWrite(io: NtagTagIo, config: MultiProtocolWriteConfig) =
-        NtagPageTagIoBridge.withConnection(io) { pages ->
-            if (pages.maxUserBytes() < minimumBytes) {
-                MultiProtocolWriteOutcome.UnsupportedChipForProtocol
-            } else {
-                writePages(pages, config)
-                MultiProtocolWriteOutcome.Success(io.uidHex)
-            }
-        }
+    final override fun writeConnected(io: NtagTagIo, pages: NtagPageTagIoBridge, config: MultiProtocolWriteConfig) =
+        writePages(pages, config)
 
     protected abstract fun decode(io: PageTagIo, uid: String): UnifiedDecodedTag
     protected abstract fun writePages(io: PageTagIo, config: MultiProtocolWriteConfig)

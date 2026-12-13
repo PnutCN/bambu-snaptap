@@ -158,7 +158,8 @@ fun BambuSnapTapApp(
     val nfcReaderNeeded = savedSettings != null && handler != null && !tapWriteState.choosingEcosystem &&
         (if (writing) !ecosystem.isReadOnlyOnStockFirmware else currentTab == MainTab.INSPECTOR && !showSettings)
 
-    DisposableEffect(activity, lifecycleOwner, nfcReaderNeeded, cachedClassicFailure, ecosystem, writing) {
+    val protocolSpoolId = tapWriteState.protocolWrite?.spoolId
+    DisposableEffect(activity, lifecycleOwner, nfcReaderNeeded, cachedClassicFailure, ecosystem, writing, protocolSpoolId) {
         fun syncReaderMode(resumed: Boolean) {
             nfcSupport = hardwareSupport()
             if (!resumed || !nfcReaderNeeded || nfcSupport == NfcHardwareSupport.NO_NFC_HARDWARE ||
@@ -177,7 +178,7 @@ fun BambuSnapTapApp(
                         if (writing) tapWriteViewModel.onTagEvent(event) else inspectorViewModel.onTagEvent(event)
                     },
                 ) { tag ->
-                    if (writing) tapWriteViewModel.onProtocolTag(ecosystem, tag)
+                    if (writing) tapWriteViewModel.onProtocolTag(ecosystem, tag, protocolSpoolId)
                     else inspectorViewModel.onProtocolTag(ecosystem, tag)
                 }
             }

@@ -196,7 +196,7 @@ fun TapWriteSheet(
             } else null
             if (state.settings.selectedEcosystem != PrinterEcosystem.AMS_COMPATIBLE) {
                 EcosystemChip(state.settings.selectedEcosystem, chooseProtocol)
-                ProtocolWriteCard(state, viewModel::editProtocolWrite, handleDismissAttempt)
+                ProtocolWriteCard(state, viewModel::editProtocolWrite, viewModel::decideProtocolOverwrite, handleDismissAttempt)
                 return@Column
             }
 

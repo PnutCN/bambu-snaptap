@@ -16,7 +16,10 @@ android {
         .trim()
         .removePrefix("v")
         .ifBlank { "1.0.0" }
-    val resolvedVersionCode = System.getenv("ANDROID_VERSION_CODE")?.trim()?.toIntOrNull() ?: 1
+    val resolvedVersionCode = System.getenv("ANDROID_VERSION_CODE")?.let { raw ->
+        raw.trim().toIntOrNull()?.takeIf { it > 0 }
+            ?: error("ANDROID_VERSION_CODE must be a positive Int")
+    } ?: 1
 
     defaultConfig {
         applicationId = "com.spoolsnaptap"
@@ -41,7 +44,10 @@ android {
 
     val envKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
         ?: System.getenv("KEYSTORE_PATH")
-    val hasReleaseKeystore = !envKeystorePath.isNullOrBlank() && File(envKeystorePath).exists()
+    val hasReleaseKeystore = !envKeystorePath.isNullOrBlank() && File(envKeystorePath).isFile
+    check(System.getenv("ANDROID_REQUIRE_RELEASE_SIGNING") != "true" || hasReleaseKeystore) {
+        "Release signing was requested but ANDROID_KEYSTORE_PATH is missing"
+    }
 
     signingConfigs {
         if (hasReleaseKeystore) {

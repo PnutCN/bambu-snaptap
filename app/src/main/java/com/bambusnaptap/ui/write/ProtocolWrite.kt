@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,12 +41,17 @@ import kotlinx.coroutines.CancellationException
 /** The optional remaining amount may be zero. A blank value leaves it unspecified. */
 data class ProtocolWrite(
     val spoolId: String = UUID.randomUUID().toString(),
+    val generation: Long = 0,
     val weight: String = "1000",
     val remaining: String = "",
     val count: Int = 1,
     val uids: List<String> = emptyList(),
     val error: UiText? = null,
+    val overwrite: MultiProtocolWriteOutcome.RequiresOverwriteConfirmation? = null,
+    val armedAtNanos: Long? = null,
 ) {
+    fun clearOverwrite() = copy(overwrite = null, armedAtNanos = null)
+
     val validWeight: Boolean
         get() {
             val full = weight.toIntOrNull() ?: return false
@@ -56,6 +63,8 @@ internal suspend fun writeProtocolTag(
     container: AppContainer,
     tag: Tag,
     state: TapWriteUiState,
+    allowOverwrite: Boolean,
+    beforeFirstWrite: () -> Unit,
 ): ProtocolWrite {
     val protocol = state.settings.selectedEcosystem
     val session = checkNotNull(state.protocolWrite)
@@ -76,10 +85,16 @@ internal suspend fun writeProtocolTag(
         remainingWeightG = session.remaining.toIntOrNull(),
         serialNumber = session.spoolId,
         dualTagCount = session.count,
+        allowOverwriteNonBlank = allowOverwrite,
+        beforeFirstWrite = beforeFirstWrite,
     )
     feedback.onTagContact(settings.hapticsEnabled)
     val result = ProtocolAdapterRegistry.default.write(tag, config)
     when (result) {
+        is MultiProtocolWriteOutcome.RequiresOverwriteConfirmation -> {
+            feedback.onWarningOrError(settings.hapticsEnabled, settings.soundEnabled)
+            return session.copy(overwrite = result, error = null)
+        }
         is MultiProtocolWriteOutcome.Error ->
             return failure(result.detail?.let { UiText.Plain(it) } ?: UiText.Res(R.string.protocol_write_failed))
         MultiProtocolWriteOutcome.ReadOnlyStockProtocol -> return failure(UiText.Res(protocol.descriptionRes))
@@ -128,6 +143,7 @@ internal suspend fun writeProtocolTag(
 internal fun ProtocolWriteCard(
     state: TapWriteUiState,
     onEdit: (ProtocolWrite) -> Unit,
+    onOverwrite: (ProtocolWrite, Boolean) -> Unit,
     onDone: () -> Unit,
 ) {
     val protocol = state.settings.selectedEcosystem
@@ -136,6 +152,22 @@ internal fun ProtocolWriteCard(
     val writable = !protocol.isReadOnlyOnStockFirmware
     val available = ProtocolAdapterRegistry.default.isRegistered(protocol)
     val editable = state.canSwitchConfigBeforeFirstWrite
+    val prompt = session.overwrite
+    if (prompt != null && session.armedAtNanos == null) {
+        AlertDialog(
+            onDismissRequest = { onOverwrite(session, false) },
+            title = { Text(stringResource(R.string.write_overwrite_title)) },
+            text = { Text(stringResource(R.string.protocol_overwrite_body, prompt.uidHex, prompt.existingSummary)) },
+            confirmButton = {
+                TextButton(onClick = { onOverwrite(session, true) }) {
+                    Text(stringResource(R.string.write_overwrite_confirm_arm), color = colors.warningText)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { onOverwrite(session, false) }) { Text(stringResource(R.string.common_cancel)) }
+            },
+        )
+    }
     Column {
         HarmonySubHeader(stringResource(protocol.displayNameRes))
         HarmonyCard {
@@ -172,6 +204,12 @@ internal fun ProtocolWriteCard(
                     state.stage == TapWriteStage.SPOOL_COMPLETE ->
                         HarmonyPrimaryButton(stringResource(R.string.common_done), onDone, Modifier.fillMaxWidth())
                     state.isWriteLocked -> Text(stringResource(R.string.write_writing_title))
+                    prompt != null -> {
+                        if (session.armedAtNanos != null) {
+                            Text(stringResource(R.string.protocol_overwrite_retap, prompt.uidHex), color = colors.warningText)
+                            TextButton(onClick = { onOverwrite(session, false) }) { Text(stringResource(R.string.common_cancel)) }
+                        }
+                    }
                     writable && session.validWeight -> Text(
                         stringResource(R.string.protocol_tap, session.uids.size + 1, session.count),
                         style = MaterialTheme.typography.titleSmall.tabular(), color = colors.infoText,

@@ -546,7 +546,7 @@
     <string name="desc_ace">Write material and color to an ACE Pro tag without MIFARE Classic.</string>
     <string name="desc_qidi">Use a Classic 1K or FM11RF08S tag with QIDI Box.</string>
     <string name="desc_elegoo">Read and write Elegoo filament data on NFC-A tags.</string>
-    <string name="desc_u1">Stock firmware verifies RSA signatures. You can inspect and back up tags. Custom writes require extended firmware.</string>
+    <string name="desc_u1">Stock U1 firmware checks RSA signatures. This app can read the tag and show the verification result.</string>
     <string name="desc_opt">Open standard for Prusa and compatible printers. Track how many grams remain.</string>
     <string name="desc_ot3d">Store filament data in a binary NDEF record.</string>
     <string name="desc_spool">Store filament data as JSON in an NDEF record.</string>
@@ -570,7 +570,14 @@
     <string name="protocol_min_hotend">Min. nozzle</string>
     <string name="protocol_max_hotend">Max. nozzle</string>
     <string name="protocol_bed">Bed</string>
-    <string name="protocol_read_only">Signed · Read only</string>
+    <string name="protocol_read_only">Stock firmware · Read only</string>
+    <string name="protocol_rsa_valid">RSA signature valid</string>
+    <string name="protocol_rsa_invalid">RSA signature invalid</string>
+    <string name="protocol_rsa_unsigned">Unsigned</string>
+    <string name="protocol_rsa_unknown">RSA status unknown</string>
+    <string name="protocol_overwrite_body">Tag %1$s (%2$s) contains data. Overwriting it may destroy existing records. Back up anything you need before continuing.</string>
+    <string name="protocol_overwrite_retap">Tap tag %s again within 10 seconds to overwrite it once.</string>
+    <string name="protocol_overwrite_mismatch">Different tag detected. Overwrite canceled. Nothing was written.</string>
     <string name="protocol_ledger_empty">Mark the spool empty and keep its tag history.</string>
     <string name="protocol_nfc_ready">NFC enabled</string>
     <string name="protocol_view">View</string>

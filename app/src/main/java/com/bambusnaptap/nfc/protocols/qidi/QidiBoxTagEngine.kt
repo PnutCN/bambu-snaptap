@@ -14,6 +14,7 @@ sealed interface QidiReadResult {
 }
 
 sealed interface QidiWriteResult {
+    data class RequiresOverwriteConfirmation(val uidHex: String) : QidiWriteResult
     data class Success(val uidHex: String, val data: QidiTagData) : QidiWriteResult
 }
 
@@ -27,10 +28,19 @@ object QidiBoxTagEngine {
         else QidiReadResult.Success(io.uid.toHexUpper(), QidiBoxCodec.decode(block))
     }
 
-    fun writeTag(io: MifareTagIo, data: QidiTagData): QidiWriteResult = session(io, { it }) {
+    fun writeTag(
+        io: MifareTagIo,
+        data: QidiTagData,
+        allowOverwriteNonBlank: Boolean = false,
+        beforeFirstWrite: () -> Unit = {},
+    ): QidiWriteResult = session(io, { it }) {
         val expected = QidiBoxCodec.encode(data)
         val before = io.readBlock(4)
-        if (!before.isBlankTag()) QidiBoxCodec.decode(before) // avoid overwriting CFS or NDEF
+        if (before.size != 16) throw IOException("Short QIDI block")
+        if (!allowOverwriteNonBlank && before.any { it != 0.toByte() }) {
+            return@session QidiWriteResult.RequiresOverwriteConfirmation(io.uid.toHexUpper())
+        }
+        beforeFirstWrite()
         io.writeBlock(4, expected.copyOf())
         if (io.readBlock(4).contentEquals(expected)) QidiWriteResult.Success(io.uid.toHexUpper(), data)
         else QidiError(QidiFailure.VERIFY_FAILED)

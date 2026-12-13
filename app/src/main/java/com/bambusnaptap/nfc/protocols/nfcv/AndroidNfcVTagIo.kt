@@ -20,17 +20,19 @@ class AndroidNfcVTagIo(private val tech: NfcV) : NfcVTagIo {
 }
 
 internal class Iso15693(private val uid: ByteArray, private val exchange: (ByteArray) -> ByteArray) {
-    private var flags = 0x22
+    private var readFlags = 0x22
+    private var writeFlags: Int? = null
     private var geometry: NfcVSystemInfo? = null
 
     init { require(uid.size == 8) }
 
     fun reset() {
-        flags = 0x22
+        readFlags = 0x22
+        writeFlags = null
         geometry = null
     }
 
-    private fun request(command: Int, args: ByteArray = byteArrayOf()): ByteArray {
+    private fun request(command: Int, args: ByteArray = byteArrayOf(), flags: Int = readFlags): ByteArray {
         val address = if (flags and 0x20 != 0) uid else byteArrayOf()
         val response = exchange(byteArrayOf(flags.toByte(), command.toByte()) + address + args)
         if (response.isEmpty() || response[0].toInt() and 1 != 0) {
@@ -42,10 +44,13 @@ internal class Iso15693(private val uid: ByteArray, private val exchange: (ByteA
     // Only negotiate mode with non-mutating commands. Never replay a timed-out write.
     private fun <T> negotiate(operation: () -> T): T {
         var last: IOException? = null
-        for (mode in listOf(flags, 0x22, 0x20, 0x02, 0).distinct()) {
-            flags = mode
+        for (mode in listOf(readFlags, 0x22, 0x20, 0x02, 0).distinct()) {
+            readFlags = mode
             try {
-                return operation()
+                val result = operation()
+                // Only a successful command sent to this UID authorizes addressed writes.
+                if (mode and 0x20 != 0) writeFlags = mode
+                return result
             } catch (e: IOException) {
                 last = e
             }
@@ -67,7 +72,7 @@ internal class Iso15693(private val uid: ByteArray, private val exchange: (ByteA
                 NfcVSystemInfo((bytes[offset].toInt() and 255) + 1, (bytes[offset + 1].toInt() and 31) + 1)
             }
         } catch (_: IOException) {
-            flags = 0x22
+            readFlags = 0x22
             val block = negotiate { request(0x20, byteArrayOf(0)) }
             // A formatted tag can advertise a safe lower bound even without GET_SYSTEM_INFO.
             if (block.size < 4 || block[0].toInt() and 255 != 0xe1 || block[2] == 0.toByte()) {
@@ -100,8 +105,9 @@ internal class Iso15693(private val uid: ByteArray, private val exchange: (ByteA
     }
 
     fun write(index: Int, data: ByteArray) {
+        val addressed = writeFlags ?: throw IOException("Tag requires addressed ISO 15693 mode for safe writing")
         val info = info()
         require(index in 0 until info.blockCount && data.size == info.blockSize)
-        request(0x21, byteArrayOf(index.toByte()) + data)
+        request(0x21, byteArrayOf(index.toByte()) + data, addressed)
     }
 }

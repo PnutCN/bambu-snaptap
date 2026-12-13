@@ -546,7 +546,7 @@
     <string name="desc_ace">写入 ACE Pro 耗材材质与颜色，无需 MIFARE Classic。</string>
     <string name="desc_qidi">为 QIDI Box 选择 Classic 1K 或 FM11RF08S 标签。</string>
     <string name="desc_elegoo">通过 NFC-A 标签读写 Elegoo 耗材信息。</string>
-    <string name="desc_u1">原厂固件校验 RSA 签名，仅支持查验和备份。自定义写入需要扩展固件。</string>
+    <string name="desc_u1">U1 原厂固件会校验 RSA 签名。本应用仅支持读取标签和查看验签结果。</string>
     <string name="desc_opt">适用于 Prusa 等兼容打印机的开放标准，可记录剩余克重。</string>
     <string name="desc_ot3d">通过 NDEF 二进制记录保存耗材信息。</string>
     <string name="desc_spool">通过 NDEF 记录以 JSON 格式保存耗材信息。</string>
@@ -570,7 +570,14 @@
     <string name="protocol_min_hotend">最低喷嘴温度</string>
     <string name="protocol_max_hotend">最高喷嘴温度</string>
     <string name="protocol_bed">热床温度</string>
-    <string name="protocol_read_only">签名保护 · 只读</string>
+    <string name="protocol_read_only">原厂固件 · 只读</string>
+    <string name="protocol_rsa_valid">RSA 签名有效</string>
+    <string name="protocol_rsa_invalid">RSA 签名无效</string>
+    <string name="protocol_rsa_unsigned">未签名</string>
+    <string name="protocol_rsa_unknown">RSA 验签结果未知</string>
+    <string name="protocol_overwrite_body">标签 %1$s（%2$s）已有数据。覆盖可能破坏原有记录，请先备份需要保留的内容。</string>
+    <string name="protocol_overwrite_retap">请在 10 秒内再次贴上标签 %s，仅授权覆盖一次。</string>
+    <string name="protocol_overwrite_mismatch">标签不同，已取消覆盖，未写入任何数据。</string>
     <string name="protocol_ledger_empty">将此卷标记为空卷，并保留标签记录。</string>
     <string name="protocol_nfc_ready">NFC 已开启</string>
     <string name="protocol_view">查看</string>

@@ -261,16 +261,43 @@ interface SpoolLedgerDao {
         return true
     }
 
+    // A physical protocol tag may have older allocations in multiple formats. AMS UIDs
+    // identify cloned dumps and must never be released by a physical-UID match here.
+    @Transaction
+    @Query(
+        """
+        SELECT * FROM spool_records
+        WHERE status = 'ACTIVE' AND protocolId != 'AMS_COMPATIBLE'
+          AND spoolId IN (
+              SELECT spoolId FROM tag_allocations WHERE uidHex = :uidHex AND state = 'WRITTEN'
+          )
+        """
+    )
+    suspend fun findActiveProtocolSpoolsByUid(uidHex: String): List<SpoolWithAllocations>
+
     /** Record each verified physical tag immediately, preserving side one if the user stops early. */
     @Transaction
     suspend fun recordProtocolTag(spool: SpoolRecordEntity, allocation: TagAllocationEntity) {
         require(spool.protocolId != "AMS_COMPATIBLE" && spool.spoolId == allocation.spoolId)
         require(allocation.state == AllocationState.WRITTEN && allocation.side in 1..2)
+        val now = requireNotNull(allocation.writtenAt)
+        for ((previous, allocations) in findActiveProtocolSpoolsByUid(allocation.uidHex)) {
+            check(previous.spoolId != spool.spoolId) { "Duplicate tag on the same spool" }
+            val written = allocations.filter { it.state == AllocationState.WRITTEN }
+            val replaced = written.filter { it.uidHex == allocation.uidHex }
+            for (old in replaced) {
+                insertAllocation(old.copy(state = AllocationState.RECLAIMED, reclaimedAt = now))
+            }
+            val remaining = written.size - replaced.size
+            updateSpoolTagCount(previous.spoolId, remaining)
+            if (remaining == 0) markSpoolEmpty(previous.spoolId, now)
+        }
         if (allocation.side == 1) {
             insertSpool(spool.copy(tagCount = 1))
         } else {
-            val current = checkNotNull(getSpoolRecord(spool.spoolId))
-            check(current.protocolId == spool.protocolId && current.status == SpoolStatus.ACTIVE)
+            val current = checkNotNull(getSpoolWithAllocations(spool.spoolId))
+            check(current.spool.protocolId == spool.protocolId && current.spool.status == SpoolStatus.ACTIVE)
+            check(current.allocations.any { it.side == 1 && it.state == AllocationState.WRITTEN })
             updateSpoolTagCount(spool.spoolId, 2)
         }
         insertAllocations(listOf(allocation))

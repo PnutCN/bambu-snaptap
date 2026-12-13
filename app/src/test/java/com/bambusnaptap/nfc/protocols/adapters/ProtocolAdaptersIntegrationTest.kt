@@ -29,6 +29,101 @@ class ProtocolAdaptersIntegrationTest {
     private fun classic() = FakeMifareTagIo(FakeMifareTagIo.SiliconProfile.STANDARD_BLANK_READONLY_BLOCK0)
     private fun config(adapter: ProtocolAdapter) = MultiProtocolWriteConfig(adapter.ecosystem, sampleVariant, 500)
 
+    private fun assertConfirmation(uid: String, result: MultiProtocolWriteOutcome) {
+        val pending = result as MultiProtocolWriteOutcome.RequiresOverwriteConfirmation
+        assertEquals(uid, pending.uidHex)
+        assertTrue(pending.existingSummary.isNotBlank())
+    }
+
+    @Test fun everyType2WriterProtectsForeignRecordsAndRequiresExplicitOverwrite() {
+        for (adapter in listOf(AnycubicAceProtocolAdapter, ElegooProtocolAdapter, OpenTag3DProtocolAdapter,
+            OpenSpoolProtocolAdapter, TigerTagProtocolAdapter)) {
+            val io = FakeNtagTagIo(NtagChipType.NTAG215)
+            val original = if (adapter == OpenTag3DProtocolAdapter) AnycubicAceProtocolAdapter else OpenTag3DProtocolAdapter
+            assertEquals(MultiProtocolWriteOutcome.Success(io.uidHex), original.writeIo(io, config(original)))
+            val snapshot = io.memory.copyOf()
+            io.writtenPages.clear()
+            assertConfirmation(io.uidHex, adapter.writeIo(io, config(adapter)))
+            assertEquals(0, io.writeCount)
+            assertArrayEquals(snapshot, io.memory)
+            val confirmed = config(adapter).copy(allowOverwriteNonBlank = true)
+            assertEquals(MultiProtocolWriteOutcome.Success(io.uidHex), adapter.writeIo(io, confirmed))
+            assertTrue(io.writeCount > 0)
+            assertEquals(adapter.ecosystem, adapter.inspectIo(io)?.ecosystem)
+        }
+    }
+
+    @Test fun nonzeroLastUserByteAndFailedPreflightPreventWrites() {
+        val io = FakeNtagTagIo(NtagChipType.NTAG216)
+        io.memory[16 + io.chip.userBytes - 1] = 1
+        val adapter = AnycubicAceProtocolAdapter
+        assertConfirmation(io.uidHex, adapter.writeIo(io, config(adapter)))
+        val broken = object : NtagTagIo by io {
+            override fun readUserMemory(startPage: Int, byteCount: Int): ByteArray = throw IOException("lost")
+        }
+        assertTrue(adapter.writeIo(broken, config(adapter)) is MultiProtocolWriteOutcome.Error)
+        assertEquals(0, io.writeCount)
+    }
+
+    @Test fun type5RefusesForeignNdefUntilConfirmed() {
+        val adapter = OpenPrintTagProtocolAdapter
+        val io = FakeNfcVTagIo()
+        io.use {
+            it.connect()
+            it.writeNdef(byteArrayOf(0xD1.toByte(), 1, 4, 0x54, 2, 0x65, 0x6E, 0x41))
+        }
+        io.writes.clear()
+        val snapshot = io.memory.copyOf()
+        assertConfirmation(io.uidHex, adapter.writeIo(io, config(adapter)))
+        assertTrue(io.writes.isEmpty())
+        assertArrayEquals(snapshot, io.memory)
+        assertEquals(MultiProtocolWriteOutcome.Success(io.uidHex),
+            adapter.writeIo(io, config(adapter).copy(allowOverwriteNonBlank = true)))
+        assertTrue(io.writes.isNotEmpty())
+        assertEquals("PLA", adapter.inspectIo(io)?.materialType)
+    }
+
+    @Test fun classicWritersCheckEveryTargetBlockBeforeChangingData() {
+        for (adapter in listOf(CrealityCfsProtocolAdapter, QidiBoxProtocolAdapter)) {
+            for (block in 4..(if (adapter == CrealityCfsProtocolAdapter) 6 else 4)) {
+                val io = classic()
+                io.connect()
+                assertTrue(io.authenticateSectorWithKeyA(1, ByteArray(6) { -1 }))
+                io.writeBlock(block, ByteArray(16) { -1 })
+                io.close()
+                io.clearHistoryAndFaults()
+                val uid = io.uid.toHexUpper()
+                assertConfirmation(uid, adapter.writeIo(io, config(adapter)))
+                assertEquals(0, io.writeAttemptCount)
+                assertEquals(MultiProtocolWriteOutcome.Success(uid),
+                    adapter.writeIo(io, config(adapter).copy(allowOverwriteNonBlank = true)))
+                assertTrue(io.writeAttemptCount > 0)
+                io.clearHistoryAndFaults()
+                assertConfirmation(uid, adapter.writeIo(io, config(adapter)))
+                assertEquals(0, io.writeAttemptCount)
+            }
+        }
+    }
+
+    @Test fun allEightWritersCheckSessionAgainAfterReadingAndBeforeWriting() {
+        fun cancelled(adapter: ProtocolAdapter) = config(adapter).copy(beforeFirstWrite = { error("closed") })
+        for (adapter in listOf(AnycubicAceProtocolAdapter, ElegooProtocolAdapter, OpenTag3DProtocolAdapter,
+            OpenSpoolProtocolAdapter, TigerTagProtocolAdapter)) {
+            val io = FakeNtagTagIo(NtagChipType.NTAG215)
+            assertEquals(MultiProtocolWriteOutcome.Error("closed"), adapter.writeIo(io, cancelled(adapter)))
+            assertEquals(0, io.writeCount)
+        }
+        for (adapter in listOf(CrealityCfsProtocolAdapter, QidiBoxProtocolAdapter)) {
+            val io = classic()
+            assertEquals(MultiProtocolWriteOutcome.Error("closed"), adapter.writeIo(io, cancelled(adapter)))
+            assertEquals(0, io.writeAttemptCount)
+        }
+        val io = FakeNfcVTagIo()
+        assertEquals(MultiProtocolWriteOutcome.Error("closed"),
+            OpenPrintTagProtocolAdapter.writeIo(io, cancelled(OpenPrintTagProtocolAdapter)))
+        assertTrue(io.writes.isEmpty())
+    }
+
     @Test fun unavailableSessionReportsInspectionMissAndWriteError() {
         val adapter = object : RawProtocolAdapter<Unit>(PrinterEcosystem.OPEN_PRINT_TAG, { Unit }) {
             override fun read(io: Unit): Nothing = error("disconnected")
@@ -249,7 +344,7 @@ class ProtocolAdaptersIntegrationTest {
         assertTrue(io.writeHistory.isEmpty())
     }
 
-    @Test fun snapmakerAlwaysReadOnlyAndIncludesBackupAndSignatureStatus() {
+    @Test fun snapmakerAlwaysReadOnlyAndReportsUnsignedTag() {
         val io = classic()
         io.connect()
         for (sector in 0..1) {
@@ -261,11 +356,10 @@ class ProtocolAdaptersIntegrationTest {
         io.clearHistoryAndFaults()
         val adapter = SnapmakerU1ProtocolAdapter
         val decoded = checkNotNull(adapter.inspectIo(io))
-        assertTrue(decoded.isReadOnlyStockSignature)
+        assertTrue(decoded.ecosystem.isReadOnlyOnStockFirmware)
         assertEquals("PLA Silk", decoded.detailedType)
         assertEquals("7", decoded.serialOrTrayId)
-        assertEquals("ABSENT", decoded.extraFields["rsaSignature"])
-        assertEquals("768", decoded.extraFields["backupBytes"])
+        assertEquals("UNSIGNED", decoded.extraFields["rsaSignature"])
         assertSame(MultiProtocolWriteOutcome.ReadOnlyStockProtocol, adapter.writeIo(io, config(adapter)))
         assertTrue(io.writeHistory.isEmpty())
     }
@@ -292,7 +386,7 @@ class ProtocolAdaptersIntegrationTest {
         val io = FakeNfcVTagIo()
         assertNull(adapter.inspectIo(io))
         for (remaining in listOf(375, 0, null)) {
-            val write = config(adapter).copy(remainingWeightG = remaining)
+            val write = config(adapter).copy(remainingWeightG = remaining, allowOverwriteNonBlank = io.writes.isNotEmpty())
             assertEquals(MultiProtocolWriteOutcome.Success(io.uidHex), adapter.writeIo(io, write))
             assertThrows(IllegalStateException::class.java) { io.getSystemInfo() }
             io.use {

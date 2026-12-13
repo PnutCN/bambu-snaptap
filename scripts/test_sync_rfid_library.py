@@ -4,6 +4,7 @@
 # Licensed under the GNU General Public License v3.0 (see LICENSE).
 """Unit tests for scripts/sync_rfid_library.py."""
 
+import io
 import json
 import struct
 import sys
@@ -11,6 +12,7 @@ import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sync_rfid_library as packer  # noqa: E402
@@ -101,6 +103,25 @@ def build_synthetic_dump(
 
 
 class TestSyncRfidLibrary(unittest.TestCase):
+    def test_cached_catalog_without_license_refreshes_both_at_same_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp)
+            sha = "ab" * 20
+            (cache / "metadata.json").write_text(json.dumps({"commit": sha}))
+            (cache / "filaments_color_codes.json").write_text("{}")
+            license_bytes = b"GNU AFFERO GENERAL PUBLIC LICENSE\nVersion 3"
+            with patch.object(packer.subprocess, "check_output", return_value=sha + " refs/heads/master"), \
+                    patch.object(packer.urllib.request, "urlopen", side_effect=[
+                        io.BytesIO(b'{"data":[{}]}'), io.BytesIO(license_bytes),
+                    ]) as fetch:
+                catalog, commit = packer.sync_official_catalog(cache, skip_fetch=False)
+                self.assertEqual(sha, commit)
+                self.assertIn(sha, fetch.call_args_list[0].args[0].full_url)
+                self.assertEqual(packer.OFFICIAL_LICENSE_URL.format(ref=sha), fetch.call_args_list[1].args[0])
+                self.assertEqual(license_bytes, (cache / "LICENSE").read_bytes())
+                self.assertEqual((catalog, sha), packer.sync_official_catalog(cache, skip_fetch=False))
+                self.assertEqual(2, fetch.call_count)
+
 
     def test_cielab_verified_vectors(self):
         # Verified IEC 61966-2-1 sRGB -> D65/2deg CIELAB for #FF6A13
@@ -402,6 +423,8 @@ class TestSyncRfidLibrary(unittest.TestCase):
                 encoding="utf-8",
             )
 
+            license_bytes = b"GNU AFFERO GENERAL PUBLIC LICENSE\nVersion 3\nTEST"
+            (official_json.parent / "LICENSE").write_bytes(license_bytes)
             stats = packer.pack_library(
                 repo, out, packer.DEFAULT_I18N_FILE,
                 upstream_commit="rfid11112222",
@@ -461,6 +484,15 @@ class TestSyncRfidLibrary(unittest.TestCase):
             self.assertIn("rfid11112222", notice)
             self.assertIn("studio99998888", notice)
             self.assertIn("BambuStudio", notice)
+            self.assertIn("Spool SnapTap", notice)
+            self.assertNotIn("Bambu SnapTap", notice)
+            self.assertIn("AGPL-3.0", notice)
+            self.assertIn(packer.STUDIO_LICENSE_NAME, notice)
+            self.assertEqual(license_bytes, (out / packer.STUDIO_LICENSE_NAME).read_bytes())
+            (official_json.parent / "LICENSE").unlink()
+            packer.pack_library(repo, out, packer.DEFAULT_I18N_FILE, "rfid11112222", official_json_path=official_json)
+            self.assertFalse((out / packer.STUDIO_LICENSE_NAME).exists())
+            self.assertIn("BambuStudio/master/LICENSE", (out / "UPSTREAM_NOTICE.txt").read_text())
 
 
 if __name__ == "__main__":

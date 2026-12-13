@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { LengthMetrics } from '@kit.ArkUI'
+import { deviceInfo } from '@kit.BasicServicesKit'
 import { useCenterSheet } from './BreakpointSystem'
 
 export class HarmonyDesignTokens {
@@ -48,7 +50,7 @@ export class HarmonyDesignTokens {
   static readonly cameraBrandOn: string = '#032612'
   static readonly cameraTabBarBg: string = '#EE0E1012'
 
-  // HarmonyOS NEXT spacing & geometry tokens (4/8vp grid)
+  // HarmonyOS spacing & geometry tokens (4/8vp grid)
   static readonly touch: number = 48
   static readonly compactTouch: number = 40
   static readonly header: number = 56
@@ -63,7 +65,7 @@ export class HarmonyDesignTokens {
   static readonly sheetRadius: number = 32
   static readonly pill: number = 999
 
-  // HarmonyOS NEXT typography scale
+  // HarmonyOS typography scale
   static readonly pageTitle: number = 24
   static readonly title: number = 20
   static readonly cardTitle: number = 16
@@ -76,23 +78,31 @@ export class HarmonyDesignTokens {
 /**
  * Multi-form-factor HarmonyOS SheetOptions:
  * - xs / sm (straight & wide-straight phone): native bottom half-modal sheet
- * - md / lg (wide-fold Pura X, dual-fold Mate X, tri-fold Mate XT, tablet): centered sheet
+ * - md / lg / xl (Pura X, Mate X, Mate XT, MatePad): centered sheet with API 14+ foldable hover-mode
+ *   and API 15+ explicit LengthMetrics corner radius.
  */
 export function sheetOptions(bp: string = 'sm'): SheetOptions {
-  if (useCenterSheet(bp)) {
-    return {
-      preferType: SheetType.CENTER,
-      dragBar: false,
-      showClose: false,
-      backgroundColor: HarmonyDesignTokens.canvas
-    }
+  const options: SheetOptions = useCenterSheet(bp)
+    ? {
+        preferType: SheetType.CENTER,
+        dragBar: false,
+        showClose: false,
+        backgroundColor: HarmonyDesignTokens.canvas
+      }
+    : {
+        preferType: SheetType.BOTTOM,
+        height: SheetSize.LARGE,
+        detents: [SheetSize.LARGE, SheetSize.MEDIUM],
+        dragBar: true,
+        showClose: false,
+        backgroundColor: HarmonyDesignTokens.canvas
+      }
+
+  if (deviceInfo.sdkApiVersion >= 14) {
+    options.enableHoverMode = true
   }
-  return {
-    preferType: SheetType.BOTTOM,
-    height: SheetSize.LARGE,
-    detents: [SheetSize.LARGE, SheetSize.MEDIUM],
-    dragBar: true,
-    showClose: false,
-    backgroundColor: HarmonyDesignTokens.canvas
+  if (deviceInfo.sdkApiVersion >= 15) {
+    options.radius = LengthMetrics.vp(HarmonyDesignTokens.sheetRadius)
   }
+  return options
 }

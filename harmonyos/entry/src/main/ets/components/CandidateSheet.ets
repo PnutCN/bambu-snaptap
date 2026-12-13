@@ -6,23 +6,29 @@ import { CatalogVariantCard, detail, Filters, SheetPanel, statusPill, StatusTone
 import { SnapFrozenPayload } from './SnapTab'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
 
-@Component
+@ComponentV2
 export struct CandidateSheet {
-  @Prop payload: SnapFrozenPayload = {
+  @Param payload: SnapFrozenPayload = {
     candidates: [], status: OcrStatus.Empty, primaryHex: '', secondaryHex: '', ocrText: '', ocrOnly: false, pills: []
   }
-  @Prop ecosystem: Eco = Eco.AMS_COMPATIBLE
-  @Prop catalogCount: number = 0
-  capacities: Map<string, VariantCapacity> = new Map<string, VariantCapacity>()
-  variantsById: Map<string, FilamentVariant> = new Map<string, FilamentVariant>()
-  pick: (variant: FilamentVariant) => void = () => {}
-  close: () => void = () => {}
-  manual: () => void = () => {}
+  @Param ecosystem: Eco = Eco.AMS_COMPATIBLE
+  @Param catalogCount: number = 0
+  @Param capacities: Map<string, VariantCapacity> = new Map<string, VariantCapacity>()
+  @Param variantsById: Map<string, FilamentVariant> = new Map<string, FilamentVariant>()
+  @Event pick: (variant: FilamentVariant) => void = () => {}
+  @Event close: () => void = () => {}
+  @Event manual: () => void = () => {}
 
-  @State private materialOverride: string = ''
-  @State private displayed: MatchCandidate[] = []
+  @Local private materialOverride: string = ''
+  @Local private displayed: MatchCandidate[] = []
 
   aboutToAppear(): void {
+    this.displayed = this.payload.candidates
+  }
+
+  @Monitor('payload')
+  onPayloadChanged(): void {
+    this.materialOverride = ''
     this.displayed = this.payload.candidates
   }
 
@@ -59,7 +65,7 @@ export struct CandidateSheet {
       subtitle: this.subtitleRes(),
       samplePrimaryHex: this.payload.primaryHex,
       sampleSecondaryHex: this.payload.secondaryHex,
-      close: this.close
+      close: () => this.close()
     }) {
       if (this.payload.pills.length > 0) {
         Scroll() {
@@ -114,7 +120,7 @@ export struct CandidateSheet {
               matchBadge: item.scorePercent + '% · ' + item.reasonBadge +
                 (item.deltaE !== null ? ' · ΔE ' + item.deltaE!.toFixed(1) : ''),
               matchStrong: item.scorePercent >= 80,
-              pick: this.pick
+              pick: (v: FilamentVariant) => this.pick(v)
             })
           }, (item: MatchCandidate) => item.variant.id + '-' + this.materialOverride)
         }.width('100%')
@@ -129,7 +135,7 @@ export struct CandidateSheet {
         .backgroundColor(D.card)
         .borderRadius(D.pill)
         .border({ width: 0.5, color: D.divider })
-        .onClick(this.manual)
+        .onClick(() => this.manual())
     }
   }
 }

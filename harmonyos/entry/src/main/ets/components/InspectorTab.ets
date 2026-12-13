@@ -1,33 +1,37 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { LengthMetrics } from '@kit.ArkUI'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { BreakpointKeys, pageHorizontalMargin, useSplitInspectorLayout } from '../theme/BreakpointSystem'
-import { AppSettings, FilamentVariant, PrinterEcosystem as Eco, TagAction, UiServices, UnifiedDecodedTag, WriteStatus } from './UiModels'
+import { pageHorizontalMargin, useSplitInspectorLayout } from '../theme/BreakpointSystem'
+import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
+import { AppSettings, defaults, FilamentVariant, PrinterEcosystem as Eco, TagAction, UiServices, UnifiedDecodedTag, WriteStatus } from './UiModels'
 import { bilingualTitle, detail, sectionHeader, statusPill, StatusTone } from './Shared'
 import { protocol } from './Ecosystems'
 import { FilamentSwatch } from './SwatchView'
 
-@Component
+@ComponentV2
 export struct InspectorTab {
-  @Link settings: AppSettings
-  @Prop @Watch('invalidate') active: boolean = false
-  @Prop @Watch('invalidate') ecosystem: Eco = Eco.AMS_COMPATIBLE
-  catalog: FilamentVariant[] = []
-  choose: () => void = () => {}
-  refresh: () => void = () => {}
-  cloneVariant: (variant: FilamentVariant) => void = () => {}
+  @Param settings: AppSettings = defaults()
+  @Param active: boolean = false
+  @Param ecosystem: Eco = Eco.AMS_COMPATIBLE
+  @Param catalog: FilamentVariant[] = []
+  @Event choose: () => void = () => {}
+  @Event refresh: () => void = () => {}
+  @Event cloneVariant: (variant: FilamentVariant) => void = () => {}
 
-  @StorageProp(BreakpointKeys.WIDTH_BP) bp: string = 'sm'
-  @StorageProp(BreakpointKeys.WIN_WIDTH_VP) winWidthVp: number = 390
-
-  @State private decoded?: UnifiedDecodedTag = undefined
-  @State private notice: Resource = $r('app.string.inspect_hint')
-  @State private noticeIsError: boolean = false
-  @State private busy: boolean = false
-  @State private pulse: boolean = false
-  @State private backups: string[] = []
-  @State private viewing: boolean = false
+  @Local layout: WindowLayoutState = connectWindowLayout()
+  @Local private decoded: UnifiedDecodedTag | undefined = undefined
+  @Local private notice: Resource = $r('app.string.inspect_hint')
+  @Local private noticeIsError: boolean = false
+  @Local private busy: boolean = false
+  @Local private pulse: boolean = false
+  @Local private backups: string[] = []
+  @Local private viewing: boolean = false
   private generation: number = 0
+
+  @Monitor('active', 'ecosystem')
+  onScopeChanged(): void {
+    this.invalidate()
+  }
 
   private invalidate(): void {
     this.generation++
@@ -132,7 +136,7 @@ export struct InspectorTab {
   }
 
   private confirm(tag: UnifiedDecodedTag, action: TagAction): void {
-    AlertDialog.show({
+    this.getUIContext().showAlertDialog({
       title: action === TagAction.Wipe ? $r('app.string.wipe') : $r('app.string.restore'),
       message: $r('app.string.confirm_recovery', tag.uidHex.slice(-4)),
       primaryButton: { value: $r('app.string.cancel'), action: () => {} },
@@ -181,10 +185,11 @@ export struct InspectorTab {
     Column({ space: 14 }) {
       Row({ space: 12 }) {
         Stack() {
-          Circle()
+          Column()
             .width(52)
             .height(52)
-            .fill(this.busy ? D.brandTint : D.brandTint)
+            .borderRadius(26)
+            .backgroundColor(D.brandTint)
             .scale({ x: this.busy && this.pulse ? 1.08 : 0.94, y: this.busy && this.pulse ? 1.08 : 0.94 })
             .opacity(this.busy && this.pulse ? 0.55 : 1)
             .animation({ duration: 1000, iterations: -1, playMode: PlayMode.Alternate, curve: Curve.EaseInOut })
@@ -224,7 +229,7 @@ export struct InspectorTab {
         .backgroundColor(D.infoTint)
         .borderRadius(D.pill)
         .responseRegion({ x: 0, y: -7, width: '100%', height: 48 })
-        .onClick(this.choose)
+        .onClick(() => this.choose())
       }.width('100%').alignItems(VerticalAlign.Center)
 
       Divider().color(D.divider).strokeWidth(0.5)
@@ -523,8 +528,8 @@ export struct InspectorTab {
 
   build() {
     Scroll() {
-      if (useSplitInspectorLayout(this.bp)) {
-        // Split Layout (分栏布局) on md / lg foldables & tablets
+      if (useSplitInspectorLayout(this.layout.widthBp)) {
+        // Split Layout (分栏布局) on md / lg / xl foldables & tablets
         Row({ space: 16 }) {
           Column({ space: 14 }) {
             this.scanHeaderCard()
@@ -548,8 +553,8 @@ export struct InspectorTab {
         .constraintSize({ maxWidth: 1120 })
         .alignItems(VerticalAlign.Top)
         .padding({
-          left: pageHorizontalMargin(this.bp, this.winWidthVp),
-          right: pageHorizontalMargin(this.bp, this.winWidthVp),
+          left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
+          right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
           top: 8,
           bottom: 24
         })
@@ -568,8 +573,8 @@ export struct InspectorTab {
         }
         .width('100%')
         .padding({
-          left: pageHorizontalMargin(this.bp, this.winWidthVp),
-          right: pageHorizontalMargin(this.bp, this.winWidthVp),
+          left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
+          right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
           top: 8,
           bottom: 24
         })

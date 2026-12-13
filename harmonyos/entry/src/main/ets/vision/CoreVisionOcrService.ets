@@ -163,6 +163,10 @@ export class CameraPreview {
       // Ignore on virtual or fixed-focus cameras.
     }
   }
+
+  previewSize(): image.Size {
+    return { width: this.size.width, height: this.size.height }
+  }
 }
 
 export async function centerRgb(map: image.PixelMap): Promise<RgbColor> {

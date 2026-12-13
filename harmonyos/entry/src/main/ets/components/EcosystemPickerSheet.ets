@@ -4,11 +4,11 @@ import { chipLabel, Protocol, protocols } from './Ecosystems'
 import { detail, sectionHeader, SheetPanel, statusPill, StatusTone } from './Shared'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
 
-@Component
+@ComponentV2
 export struct EcosystemPickerSheet {
-  @Prop active: Eco = Eco.AMS_COMPATIBLE
-  select: (value: Eco) => void = () => {}
-  close: () => void = () => {}
+  @Param active: Eco = Eco.AMS_COMPATIBLE
+  @Event select: (value: Eco) => void = () => {}
+  @Event close: () => void = () => {}
 
   @Builder
   group(open: boolean) {
@@ -63,7 +63,7 @@ export struct EcosystemPickerSheet {
   }
 
   build() {
-    SheetPanel({ title: $r('app.string.ecosystem'), close: this.close }) {
+    SheetPanel({ title: $r('app.string.ecosystem'), close: () => this.close() }) {
       this.group(false)
       this.group(true)
     }

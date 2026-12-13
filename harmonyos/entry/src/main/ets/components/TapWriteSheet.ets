@@ -7,29 +7,29 @@ import { playConfirmation, SliderFeedback } from './WriteFeedback'
 import { protocol } from './Ecosystems'
 import { bilingualTitle, detail, localizedName, SegmentedToggle, SheetPanel, statusPill, StatusTone } from './Shared'
 
-@Component
+@ComponentV2
 export struct TapWriteSheet {
-  @Require @Prop variant: FilamentVariant
-  @Prop settings: AppSettings = defaults()
-  onUpdateSettings: (next: AppSettings) => void = () => {}
-  chooseEcosystem: () => void = () => {}
-  close: () => void = () => {}
-  refresh: () => void = () => {}
-  save: (weight: number, remaining: number) => Promise<boolean> = async () => false
+  @Require @Param variant: FilamentVariant
+  @Param settings: AppSettings = defaults()
+  @Event onUpdateSettings: (next: AppSettings) => void = () => {}
+  @Event chooseEcosystem: () => void = () => {}
+  @Event close: () => void = () => {}
+  @Event refresh: () => void = () => {}
+  @Param save: (weight: number, remaining: number) => Promise<boolean> = async () => false
 
-  @State private count: number = 2
-  @State private weight: number = 1000
-  @State private remaining: number = 1000
-  @State private completed: number = 0
-  @State private writtenUids: string[] = []
-  @State private busy: boolean = false
-  @State private stopped: boolean = false
-  @State private overwriteUid: string = ''
-  @State private resuming: boolean = false
-  @State private saving: boolean = false
-  @State private showQuickMode: boolean = false
-  @State private pulse: boolean = false
-  @State private notice: Resource = $r('app.string.write_prompt')
+  @Local private count: number = 2
+  @Local private weight: number = 1000
+  @Local private remaining: number = 1000
+  @Local private completed: number = 0
+  @Local private writtenUids: string[] = []
+  @Local private busy: boolean = false
+  @Local private stopped: boolean = false
+  @Local private overwriteUid: string = ''
+  @Local private resuming: boolean = false
+  @Local private saving: boolean = false
+  @Local private showQuickMode: boolean = false
+  @Local private pulse: boolean = false
+  @Local private notice: Resource = $r('app.string.write_prompt')
   private firstUid?: string
   private disposed: boolean = false
 
@@ -56,7 +56,7 @@ export struct TapWriteSheet {
 
   private confirmOverwrite(): void {
     const uid = this.overwriteUid
-    AlertDialog.show({
+    this.getUIContext().showAlertDialog({
       title: $r('app.string.overwrite'),
       message: $r('app.string.confirm_overwrite', uid.slice(-4)),
       primaryButton: { value: $r('app.string.cancel'), action: () => {} },
@@ -243,7 +243,7 @@ export struct TapWriteSheet {
       swatchFinish: this.variant.finish,
       swatchAlpha: this.variant.alpha,
       closeEnabled: !this.busy,
-      close: this.close
+      close: () => this.close()
     }) {
       // 1. Ecosystem & AMS medium quick chips
       Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
@@ -423,10 +423,11 @@ export struct TapWriteSheet {
         } else {
           Column({ space: 12 }) {
             Stack() {
-              Circle()
+              Column()
                 .width(88)
                 .height(88)
-                .fill(this.completed === this.count ? D.safeTint : D.brandTint)
+                .borderRadius(44)
+                .backgroundColor(this.completed === this.count ? D.safeTint : D.brandTint)
                 .scale({ x: this.busy && this.pulse ? 1.05 : 0.82, y: this.busy && this.pulse ? 1.05 : 0.82 })
                 .opacity(this.busy && this.pulse ? 0.45 : 1)
                 .animation({ duration: 1100, iterations: -1, playMode: PlayMode.Alternate, curve: Curve.EaseInOut })
@@ -491,7 +492,7 @@ export struct TapWriteSheet {
                 .fontColor(D.brandOn)
                 .backgroundColor(D.brand)
                 .borderRadius(D.pill)
-                .onClick(this.close)
+                .onClick(() => this.close())
             }
           }
           .width('100%')

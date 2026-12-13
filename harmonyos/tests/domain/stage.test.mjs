@@ -19,8 +19,13 @@ test('Stage product targets API 12 and requests only NFC tag and in-use camera a
     const { string } = config('AppScope/resources/' + locale + '/element/string.json')
     assert.equal(string.find(s => s.name === 'app_name').value, expectedNames[locale])
   }
-  assert.equal(config('build-profile.json5').app.products[0].compatibleSdkVersion, '5.0.0(12)')
+  const product = config('build-profile.json5').app.products[0]
+  assert.equal(product.compatibleSdkVersion, '5.0.0(12)')
+  assert.equal(product.targetSdkVersion, '26.0.1')
   const manifest = config('entry/src/main/module.json5').module
+  assert.deepEqual(manifest.metadata, [
+    { name: 'ohos.arkui.UIMaterial.state', value: 'enable' }
+  ])
   assert.deepEqual(manifest.requestPermissions, [
     { name: 'ohos.permission.NFC_TAG' },
     { name: 'ohos.permission.CAMERA', reason: '$string:reason_camera',

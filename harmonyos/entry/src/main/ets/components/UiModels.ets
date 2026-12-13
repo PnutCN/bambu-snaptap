@@ -4,6 +4,7 @@ import type { FilamentVariant, LabColor } from '../domain/CatalogModels'
 import type { MatchCandidate, MatchResult, SnapQuery } from '../domain/FilamentMatcher'
 import type { AppSettings as DomainSettings } from '../domain/SettingsModels'
 import type { VariantCapacity } from '../domain/UidAllocator'
+import type { WindowLayoutMetrics } from '../theme/BreakpointSystem'
 
 export { PrinterEcosystem, TagChipFamily } from '../nfc/PrinterEcosystem'
 export type { FilamentVariant, LabColor } from '../domain/CatalogModels'
@@ -143,6 +144,8 @@ export interface SpoolActions {
 export class UiServices {
   static hardwareChanged?: () => void
   static setStatusBarDarkContent?: (darkContent: boolean) => void
+  static windowLayout?: WindowLayoutMetrics
+  static onWindowLayoutChanged?: (metrics: WindowLayoutMetrics) => void
   static actions?: SpoolActions
   static match?: (sample: LabColor, text: string) => MatchCandidate[]
   static matchQuery?: (query: SnapQuery) => MatchResult

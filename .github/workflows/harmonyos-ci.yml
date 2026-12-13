@@ -83,13 +83,13 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
       - uses: ErBWs/setup-ohos@v2
         with:
-          version: '6.1.1.280'
+          version: '26.0.1.450'
           cache: true
       - name: Assemble HarmonyOS entry HAP
         working-directory: harmonyos

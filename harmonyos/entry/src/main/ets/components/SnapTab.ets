@@ -2,7 +2,8 @@
 import { abilityAccessCtrl, common } from '@kit.AbilityKit'
 import { CameraPreview, centerRgb, CoreVisionOcrService, OcrStatus } from '../vision/CoreVisionOcrService'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { BreakpointKeys, useSplitSnapLayout } from '../theme/BreakpointSystem'
+import { computeCameraSurfaceRect, useSplitSnapLayout } from '../theme/BreakpointSystem'
+import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
 import { FilamentVariant, HardwareState, LabColor, MatchCandidate, PrinterEcosystem as Eco, TagChipFamily, UiServices } from './UiModels'
 import { rgbToLab } from '../domain/ColorMath'
 import { extractFrameTokens } from '../domain/OcrNormalizer'
@@ -24,33 +25,29 @@ export interface SnapFrozenPayload {
   pills: string[]
 }
 
-@Component
+@ComponentV2
 export struct SnapTab {
-  @Prop @Watch('visibilityChanged') active: boolean = false
-  @Prop ecosystem: Eco = Eco.AMS_COMPATIBLE
-  @Prop hardware: HardwareState = HardwareState.Unknown
-  matches: (payload: SnapFrozenPayload) => void = () => {}
-  quickWrite: (variant: FilamentVariant) => void = () => {}
-  manual: () => void = () => {}
-  chooseEcosystem: () => void = () => {}
-  openSettings: () => void = () => {}
+  @Param active: boolean = false
+  @Param ecosystem: Eco = Eco.AMS_COMPATIBLE
+  @Param hardware: HardwareState = HardwareState.Unknown
+  @Event matches: (payload: SnapFrozenPayload) => void = () => {}
+  @Event quickWrite: (variant: FilamentVariant) => void = () => {}
+  @Event manual: () => void = () => {}
+  @Event chooseEcosystem: () => void = () => {}
+  @Event openSettings: () => void = () => {}
 
-  @StorageProp(BreakpointKeys.WIDTH_BP) bp: string = 'sm'
-  @StorageProp(BreakpointKeys.WIN_WIDTH_VP) winWidthVp: number = 390
-  @StorageProp(BreakpointKeys.WIN_HEIGHT_VP) winHeightVp: number = 844
-  @StorageProp(BreakpointKeys.SAFE_TOP_VP) safeTopVp: number = 36
-
-  @State private state: PreviewState = PreviewState.Idle
-  @State private rgb: number[] = []
-  @State private secondRgb: number[] = []
-  @State private torchOn: boolean = false
-  @State private hasFlash: boolean = false
-  @State private ocrOnly: boolean = false
-  @State private ocrText: string = ''
-  @State private ocrPills: string[] = []
-  @State private dismissedPills: string[] = []
-  @State private liveTop: MatchCandidate[] = []
-  @State private busy: boolean = false
+  @Local layout: WindowLayoutState = connectWindowLayout()
+  @Local private state: PreviewState = PreviewState.Idle
+  @Local private rgb: number[] = []
+  @Local private secondRgb: number[] = []
+  @Local private torchOn: boolean = false
+  @Local private hasFlash: boolean = false
+  @Local private ocrOnly: boolean = false
+  @Local private ocrText: string = ''
+  @Local private ocrPills: string[] = []
+  @Local private dismissedPills: string[] = []
+  @Local private liveTop: MatchCandidate[] = []
+  @Local private busy: boolean = false
 
   private surface: XComponentController = new XComponentController()
   private camera: CameraPreview = new CameraPreview()
@@ -60,8 +57,11 @@ export struct SnapTab {
   private sampling: boolean = false
   private ocrTick: number = 0
   private pending: Promise<void> = Promise.resolve()
+  private surfaceWidthVp: number = 0
+  private surfaceHeightVp: number = 0
 
-  private visibilityChanged(): void {
+  @Monitor('active')
+  onActiveChanged(): void {
     if (!this.active) {
       this.stop()
     }
@@ -83,13 +83,43 @@ export struct SnapTab {
     })
   }
 
+  private syncSurfaceAspectRect(): void {
+    if (this.state !== PreviewState.Ready || this.surfaceWidthVp <= 0 || this.surfaceHeightVp <= 0) {
+      return
+    }
+    const stream = this.camera.previewSize()
+    if (stream.width <= 0 || stream.height <= 0) {
+      return
+    }
+    try {
+      const uiContext = this.getUIContext()
+      const containerW = uiContext.vp2px(this.surfaceWidthVp)
+      const containerH = uiContext.vp2px(this.surfaceHeightVp)
+      const rect = computeCameraSurfaceRect(containerW, containerH, stream.width, stream.height)
+      if (rect) {
+        this.surface.setXComponentSurfaceRect({
+          offsetX: rect.offsetX,
+          offsetY: rect.offsetY,
+          surfaceWidth: rect.surfaceWidth,
+          surfaceHeight: rect.surfaceHeight
+        })
+      }
+    } catch {
+      // Fall back to default XComponent fill if surface rect is unavailable.
+    }
+  }
+
   private async enable(): Promise<void> {
     const token = ++this.generation
     this.state = PreviewState.Starting
-    const context = getContext(this) as common.UIAbilityContext
+    const hostContext = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined
+    if (!hostContext) {
+      this.state = PreviewState.Unavailable
+      return
+    }
     try {
       const permission = await abilityAccessCtrl.createAtManager()
-        .requestPermissionsFromUser(context, ['ohos.permission.CAMERA'])
+        .requestPermissionsFromUser(hostContext, ['ohos.permission.CAMERA'])
       if (token !== this.generation || !this.active) {
         return
       }
@@ -102,11 +132,12 @@ export struct SnapTab {
         if (token !== this.generation) {
           return
         }
-        const ok = await this.camera.start(context, id)
+        const ok = await this.camera.start(hostContext, id)
         if (token === this.generation) {
           this.state = ok ? PreviewState.Ready : PreviewState.Unavailable
           this.hasFlash = ok ? this.camera.hasFlash() : false
           if (ok) {
+            this.syncSurfaceAspectRect()
             this.timer = setInterval(() => this.sample(false), 550)
           }
         }
@@ -335,6 +366,7 @@ export struct SnapTab {
           .height(38)
           .padding({ left: 14, right: 14 })
           .backgroundColor(D.cameraGlass)
+          .backgroundBlurStyle(BlurStyle.Thin)
           .borderRadius(D.pill)
           .border({ width: 0.5, color: D.cameraGlassBorder })
         }
@@ -354,10 +386,11 @@ export struct SnapTab {
         .height(38)
         .padding({ left: 12, right: 10 })
         .backgroundColor(D.cameraGlass)
+        .backgroundBlurStyle(BlurStyle.Thin)
         .borderRadius(D.pill)
         .border({ width: 0.5, color: D.cameraGlassBorder })
         .responseRegion({ x: 0, y: -5, width: '100%', height: 48 })
-        .onClick(this.chooseEcosystem)
+        .onClick(() => this.chooseEcosystem())
 
         CircularIconBtn({
           icon: $r('app.media.settings'),
@@ -367,7 +400,8 @@ export struct SnapTab {
           label: $r('app.string.settings'),
           btnSize: 38,
           iconSize: 20,
-          action: this.openSettings
+          frosted: true,
+          action: () => this.openSettings()
         })
       }.width('100%').alignItems(VerticalAlign.Center)
 
@@ -384,6 +418,7 @@ export struct SnapTab {
         .width('100%')
         .padding({ left: 12, right: 12, top: 8, bottom: 8 })
         .backgroundColor(D.cameraGlassStrong)
+        .backgroundBlurStyle(BlurStyle.Thin)
         .borderRadius(12)
         .border({ width: 0.5, color: '#66FF9642' })
         .onClick(() => {
@@ -394,32 +429,32 @@ export struct SnapTab {
       }
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: Math.max(12, this.safeTopVp + 6) })
+    .padding({ left: 16, right: 16, top: Math.max(12, this.layout.safeTopVp + 6) })
   }
 
   @Builder
   reticleOverlay() {
     Column({ space: 12 }) {
       Stack() {
-        Circle()
+        Column()
           .width(96)
           .height(96)
-          .fill(Color.Transparent)
-          .stroke('#D9FFFFFF')
-          .strokeWidth(2.5)
-        Circle()
+          .borderRadius(48)
+          .backgroundColor(Color.Transparent)
+          .border({ width: 2.5, color: '#D9FFFFFF' })
+        Column()
           .width(84)
           .height(84)
-          .fill(Color.Transparent)
-          .stroke(this.rgb.length === 3 ? this.hex(this.rgb) : D.cameraBrand)
-          .strokeWidth(4)
+          .borderRadius(42)
+          .backgroundColor(Color.Transparent)
+          .border({ width: 4, color: this.rgb.length === 3 ? this.hex(this.rgb) : D.cameraBrand })
         // Crosshair tick center dot
-        Circle()
+        Column()
           .width(8)
           .height(8)
-          .fill(this.rgb.length === 3 ? this.hex(this.rgb) : '#FFFFFF')
-          .stroke('#88000000')
-          .strokeWidth(1)
+          .borderRadius(4)
+          .backgroundColor(this.rgb.length === 3 ? this.hex(this.rgb) : '#FFFFFF')
+          .border({ width: 1, color: '#88000000' })
       }
       .onClick(() => {
         this.camera.focusCenter()
@@ -436,16 +471,17 @@ export struct SnapTab {
         }
         .padding({ left: 12, right: 12, top: 6, bottom: 6 })
         .backgroundColor(D.cameraGlassStrong)
+        .backgroundBlurStyle(BlurStyle.Thin)
         .borderRadius(D.pill)
         .border({ width: 0.5, color: D.cameraGlassBorder })
       } else if (this.rgb.length === 3) {
         Row({ space: 8 }) {
-          Circle()
+          Column()
             .width(12)
             .height(12)
-            .fill(this.hex(this.rgb))
-            .stroke('#CCFFFFFF')
-            .strokeWidth(1)
+            .borderRadius(6)
+            .backgroundColor(this.hex(this.rgb))
+            .border({ width: 1, color: '#CCFFFFFF' })
           Text($r('app.string.snap_color_locked', this.hex(this.rgb)))
             .fontSize(12)
             .fontWeight(600)
@@ -455,6 +491,7 @@ export struct SnapTab {
         }
         .padding({ left: 12, right: 12, top: 6, bottom: 6 })
         .backgroundColor(D.cameraGlassStrong)
+        .backgroundBlurStyle(BlurStyle.Thin)
         .borderRadius(D.pill)
         .border({ width: 0.5, color: D.cameraGlassBorder })
       }
@@ -466,7 +503,12 @@ export struct SnapTab {
   toolPill(icon: Resource, label: Resource, active: boolean, dotHex: string, onTap: () => void) {
     Row({ space: 6 }) {
       if (dotHex) {
-        Circle().width(12).height(12).fill(dotHex).stroke('#80000000').strokeWidth(1)
+        Column()
+          .width(12)
+          .height(12)
+          .borderRadius(6)
+          .backgroundColor(dotHex)
+          .border({ width: 1, color: '#80000000' })
       } else {
         Image(icon)
           .width(15)
@@ -482,6 +524,7 @@ export struct SnapTab {
     .height(36)
     .padding({ left: 12, right: 12 })
     .backgroundColor(active ? D.cameraBrand : D.cameraGlass)
+    .backgroundBlurStyle(active ? BlurStyle.NONE : BlurStyle.Thin)
     .borderRadius(D.pill)
     .border({ width: 0.5, color: active ? D.cameraBrand : D.cameraGlassBorder })
     .responseRegion({ x: 0, y: -6, width: '100%', height: 48 })
@@ -550,6 +593,7 @@ export struct SnapTab {
       .width('100%')
       .padding({ left: 12, right: 10, top: 10, bottom: 10 })
       .backgroundColor(D.cameraCardBg)
+      .backgroundBlurStyle(BlurStyle.Thin)
       .borderRadius(D.cardRadius)
       .border({ width: 0.5, color: D.cameraGlassBorder })
       .onClick(() => this.sample(true))
@@ -560,12 +604,13 @@ export struct SnapTab {
   sideAction(icon: Resource, label: Resource, onTap: () => void) {
     Column({ space: 4 }) {
       Stack() {
-        Circle()
+        Column()
           .width(42)
           .height(42)
-          .fill(D.cameraGlass)
-          .stroke(D.cameraGlassBorder)
-          .strokeWidth(0.5)
+          .borderRadius(21)
+          .backgroundColor(D.cameraGlass)
+          .backgroundBlurStyle(BlurStyle.Thin)
+          .border({ width: 0.5, color: D.cameraGlassBorder })
         Image(icon).width(20).height(20).fillColor('#FFFFFF')
       }
       Text(label)
@@ -628,16 +673,17 @@ export struct SnapTab {
         Blank()
 
         Stack() {
-          Circle()
+          Column()
             .width(72)
             .height(72)
-            .fill(Color.Transparent)
-            .stroke(this.busy ? '#73FFFFFF' : '#FFFFFF')
-            .strokeWidth(3)
-          Circle()
+            .borderRadius(36)
+            .backgroundColor(Color.Transparent)
+            .border({ width: 3, color: this.busy ? '#73FFFFFF' : '#FFFFFF' })
+          Column()
             .width(58)
             .height(58)
-            .fill(this.busy ? D.cameraGlass : D.cameraBrand)
+            .borderRadius(29)
+            .backgroundColor(this.busy ? D.cameraGlass : D.cameraBrand)
           if (this.busy) {
             LoadingProgress().width(24).height(24).color('#FFFFFF')
           } else {
@@ -658,7 +704,7 @@ export struct SnapTab {
 
         Blank()
 
-        this.sideAction($r('app.media.catalog'), $r('app.string.snap_browse_catalog'), this.manual)
+        this.sideAction($r('app.media.catalog'), $r('app.string.snap_browse_catalog'), () => this.manual())
       }
       .width('100%')
       .padding({ left: 8, right: 8 })
@@ -671,7 +717,7 @@ export struct SnapTab {
   cameraPlaceholder() {
     Column({ space: 16 }) {
       Stack() {
-        Circle().width(76).height(76).fill('#1F2BD468')
+        Column().width(76).height(76).borderRadius(38).backgroundColor('#1F2BD468')
         Image($r('app.media.snap')).width(36).height(36).fillColor(D.cameraBrand)
       }
 
@@ -709,7 +755,7 @@ export struct SnapTab {
             .backgroundColor(D.cameraGlass)
             .borderRadius(D.pill)
             .border({ width: 0.5, color: D.cameraGlassBorder })
-            .onClick(this.manual)
+            .onClick(() => this.manual())
         }
         .width('100%')
         .constraintSize({ maxWidth: 300 })
@@ -730,6 +776,15 @@ export struct SnapTab {
       XComponent({ id: 'filamentPreview', type: XComponentType.SURFACE, controller: this.surface })
         .width('100%')
         .height('100%')
+        .onAreaChange((_oldArea: Area, newArea: Area) => {
+          const w = Number(newArea.width)
+          const h = Number(newArea.height)
+          if (w > 0 && h > 0) {
+            this.surfaceWidthVp = w
+            this.surfaceHeightVp = h
+            this.syncSurfaceAspectRect()
+          }
+        })
       if (this.state === PreviewState.Ready) {
         this.reticleOverlay()
       } else {
@@ -738,12 +793,13 @@ export struct SnapTab {
     }
     .width('100%')
     .height('100%')
+    .clip(true)
     .backgroundColor('#000000')
   }
 
   build() {
-    if (useSplitSnapLayout(this.bp, this.winWidthVp, this.winHeightVp)) {
-      // Shift Layout (挪移布局) for md/lg foldables, Pura X wide-fold, Mate XT, tablets & landscape
+    if (useSplitSnapLayout(this.layout.widthBp, this.layout.winWidthVp, this.layout.winHeightVp, this.layout.heightBp)) {
+      // Shift Layout (挪移布局) for md/lg/xl foldables, Pura X wide-fold, Mate XT, tablets & landscape
       Row() {
         Stack({ alignContent: Alignment.Top }) {
           this.cameraSurface()

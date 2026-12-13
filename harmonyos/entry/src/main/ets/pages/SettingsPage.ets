@@ -1,22 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { util } from '@kit.ArkTS'
 import { HarmonyDesignTokens as D, sheetOptions } from '../theme/HarmonyDesignTokens'
-import { BreakpointKeys, contentMaxWidth, pageHorizontalMargin } from '../theme/BreakpointSystem'
-import { AppSettings, cloneSettings, mediaLabel, MODES } from '../components/UiModels'
+import { contentMaxWidth, pageHorizontalMargin } from '../theme/BreakpointSystem'
+import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
+import { AppSettings, cloneSettings, defaults, mediaLabel, MODES } from '../components/UiModels'
 import { sliderHapticsAvailable } from '../components/WriteFeedback'
 import { chipLabel, protocol } from '../components/Ecosystems'
 import { CircularIconBtn, detail, sectionHeader, SheetPanel, statusPill, StatusTone } from '../components/Shared'
 
-@Component
+@ComponentV2
 struct PrivacyLicenseSheet {
-  license: boolean = false
-  close: () => void = () => {}
-  @State private fullText: string = ''
+  @Param license: boolean = false
+  @Event close: () => void = () => {}
+  @Local private fullText: string = ''
 
   async aboutToAppear(): Promise<void> {
     if (this.license) {
       try {
-        const manager = getContext(this).resourceManager
+        const hostContext = this.getUIContext().getHostContext()
+        if (!hostContext) {
+          this.fullText = 'https://www.gnu.org/licenses/gpl-3.0.html'
+          return
+        }
+        const manager = hostContext.resourceManager
         const notice = await manager.getRawFileContent('rfid/UPSTREAM_NOTICE.txt')
         const agpl = await manager.getRawFileContent('LICENSE-BambuStudio-AGPLv3.txt')
         const gpl = await manager.getRawFileContent('rfid/LICENSE-RFID-LIBRARY-GPLv3.txt')
@@ -29,7 +35,7 @@ struct PrivacyLicenseSheet {
   }
 
   build() {
-    SheetPanel({ title: this.license ? $r('app.string.license') : $r('app.string.privacy'), close: this.close }) {
+    SheetPanel({ title: this.license ? $r('app.string.license') : $r('app.string.privacy'), close: () => this.close() }) {
       if (this.license) {
         statusPill('GPL-3.0 · AGPL-3.0', StatusTone.Brand)
         detail($r('app.string.license_body'))
@@ -62,20 +68,16 @@ struct PrivacyLicenseSheet {
 }
 
 // Nested in Index so the camera never stays active behind Settings.
-@Component
+@ComponentV2
 export struct SettingsPage {
-  @Link settings: AppSettings
-  save: () => void = () => {}
-  back: () => void = () => {}
-  choose: () => void = () => {}
+  @Param settings: AppSettings = defaults()
+  @Event onUpdateSettings: (next: AppSettings) => void = () => {}
+  @Event back: () => void = () => {}
+  @Event choose: () => void = () => {}
 
-  @StorageProp(BreakpointKeys.WIDTH_BP) bp: string = 'sm'
-  @StorageProp(BreakpointKeys.WIN_WIDTH_VP) winWidthVp: number = 390
-  @StorageProp(BreakpointKeys.SAFE_TOP_VP) safeTopVp: number = 36
-  @StorageProp(BreakpointKeys.SAFE_BOTTOM_VP) safeBottomVp: number = 16
-
-  @State private showNotice: boolean = false
-  @State private license: boolean = false
+  @Local layout: WindowLayoutState = connectWindowLayout()
+  @Local private showNotice: boolean = false
+  @Local private license: boolean = false
 
   private modeDesc(index: number): Resource {
     if (index === 0) return $r('app.string.mode_desc_fuid')
@@ -133,7 +135,7 @@ export struct SettingsPage {
           label: $r('app.string.back'),
           btnSize: 40,
           iconSize: 20,
-          action: this.back
+          action: () => this.back()
         })
         Text($r('app.string.settings'))
           .fontSize(D.pageTitle)
@@ -143,9 +145,9 @@ export struct SettingsPage {
       }
       .width('100%')
       .padding({
-        left: pageHorizontalMargin(this.bp, this.winWidthVp),
-        right: pageHorizontalMargin(this.bp, this.winWidthVp),
-        top: Math.max(12, this.safeTopVp + 6),
+        left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
+        right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
+        top: Math.max(12, this.layout.safeTopVp + 6),
         bottom: 10
       })
 
@@ -171,7 +173,7 @@ export struct SettingsPage {
               .width('100%')
               .padding(16)
               .accessibilityGroup(true)
-              .onClick(this.choose)
+              .onClick(() => this.choose())
             }
             .width('100%')
             .backgroundColor(D.card)
@@ -209,11 +211,11 @@ export struct SettingsPage {
                   .constraintSize({ minHeight: 56 })
                   .accessibilityGroup(true)
                   .onClick(() => {
-                    this.settings = cloneSettings(this.settings, {
+                    const next = cloneSettings(this.settings, {
                       tagType: mode === MODES[0] ? 'FUID' : 'CUID',
                       cuidAccessMode: mode === MODES[2] ? 'ORIGINAL_878787' : 'REUSABLE_8F0787'
                     })
-                    this.save()
+                    this.onUpdateSettings(next)
                   })
                 }
               }, (mode: string) => mode)
@@ -235,14 +237,12 @@ export struct SettingsPage {
             Column() {
               if (sliderHapticsAvailable()) {
                 this.toggleRow($r('app.string.haptics'), this.settings.hapticsEnabled, (value: boolean) => {
-                  this.settings = cloneSettings(this.settings, { hapticsEnabled: value })
-                  this.save()
+                  this.onUpdateSettings(cloneSettings(this.settings, { hapticsEnabled: value }))
                 })
                 Divider().color(D.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
               }
               this.toggleRow($r('app.string.sound'), this.settings.soundEnabled, (value: boolean) => {
-                this.settings = cloneSettings(this.settings, { soundEnabled: value })
-                this.save()
+                this.onUpdateSettings(cloneSettings(this.settings, { soundEnabled: value }))
               })
             }
             .width('100%')
@@ -277,19 +277,19 @@ export struct SettingsPage {
               .fontSize(13)
               .fontWeight(600)
               .fontColor(D.muted)
-            Text('v1.0.0 · 100% Offline · HarmonyOS NEXT')
+            Text('v1.0.0 · 100% Offline · HarmonyOS')
               .fontSize(11)
               .fontColor(D.tertiary)
           }
           .width('100%')
           .alignItems(HorizontalAlign.Center)
-          .padding({ top: 10, bottom: Math.max(24, this.safeBottomVp + 16) })
+          .padding({ top: 10, bottom: Math.max(24, this.layout.safeBottomVp + 16) })
         }
         .width('100%')
-        .constraintSize({ maxWidth: contentMaxWidth(this.bp) })
+        .constraintSize({ maxWidth: contentMaxWidth(this.layout.widthBp) })
         .padding({
-          left: pageHorizontalMargin(this.bp, this.winWidthVp),
-          right: pageHorizontalMargin(this.bp, this.winWidthVp),
+          left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
+          right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
           top: 4
         })
       }
@@ -302,6 +302,6 @@ export struct SettingsPage {
     .width('100%')
     .height('100%')
     .backgroundColor(D.canvas)
-    .bindSheet($$this.showNotice, this.notice(), sheetOptions(this.bp))
+    .bindSheet(this.showNotice!!, this.notice(), sheetOptions(this.layout.widthBp))
   }
 }

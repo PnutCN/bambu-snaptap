@@ -2,16 +2,16 @@
 import { HardwareState, PrinterEcosystem, TagChipFamily } from './UiModels'
 import { protocol } from './Ecosystems'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { BreakpointKeys, pageHorizontalMargin } from '../theme/BreakpointSystem'
+import { pageHorizontalMargin } from '../theme/BreakpointSystem'
+import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
 
-@Component
+@ComponentV2
 export struct NfcHardwareGuardBanner {
-  @Prop hardware: HardwareState = HardwareState.Unknown
-  @Prop active: PrinterEcosystem = PrinterEcosystem.AMS_COMPATIBLE
-  choose: () => void = () => {}
+  @Param hardware: HardwareState = HardwareState.Unknown
+  @Param active: PrinterEcosystem = PrinterEcosystem.AMS_COMPATIBLE
+  @Event choose: () => void = () => {}
 
-  @StorageProp(BreakpointKeys.WIDTH_BP) bp: string = 'sm'
-  @StorageProp(BreakpointKeys.WIN_WIDTH_VP) winWidthVp: number = 390
+  @Local layout: WindowLayoutState = connectWindowLayout()
 
   build() {
     Column() {
@@ -32,11 +32,11 @@ export struct NfcHardwareGuardBanner {
         .borderRadius(12)
         .border({ width: 0.5, color: D.warning })
         .margin({
-          left: pageHorizontalMargin(this.bp, this.winWidthVp),
-          right: pageHorizontalMargin(this.bp, this.winWidthVp),
+          left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
+          right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
           bottom: 6
         })
-        .onClick(this.choose)
+        .onClick(() => this.choose())
       } else if (this.hardware === HardwareState.Disabled || this.hardware === HardwareState.NoHardware) {
         Row({ space: 10 }) {
           Image($r('app.media.warning')).width(18).height(18).fillColor(D.warning)
@@ -52,8 +52,8 @@ export struct NfcHardwareGuardBanner {
         .borderRadius(12)
         .border({ width: 0.5, color: D.warning })
         .margin({
-          left: pageHorizontalMargin(this.bp, this.winWidthVp),
-          right: pageHorizontalMargin(this.bp, this.winWidthVp),
+          left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
+          right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
           bottom: 6
         })
       }

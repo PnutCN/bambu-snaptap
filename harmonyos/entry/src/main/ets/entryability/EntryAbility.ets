@@ -1,13 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { UIAbility } from '@kit.AbilityKit'
 import type { bundleManager, Want } from '@kit.AbilityKit'
-import { window } from '@kit.ArkUI'
+import { display, window } from '@kit.ArkUI'
+import { deviceInfo } from '@kit.BasicServicesKit'
 import type { BusinessError } from '@kit.BasicServicesKit'
 import { nfcController, tag } from '@kit.ConnectivityKit'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import { UiServices } from '../components/UiModels'
 import { SpoolSnapTapRuntime } from '../app/SpoolSnapTapRuntime'
-import { BreakpointKeys, classifyWidthBreakpoint } from '../theme/BreakpointSystem'
+import {
+  classifyHeightBreakpoint,
+  classifyWidthBreakpoint,
+  defaultWindowLayoutMetrics,
+  mapSystemHeightBreakpoint,
+  mapSystemWidthBreakpoint
+} from '../theme/BreakpointSystem'
+import type {
+  HeightBreakpointKind,
+  WidthBreakpoint,
+  WindowLayoutMetrics
+} from '../theme/BreakpointSystem'
 
 const DOMAIN: number = 0x0001
 const LOG_TAG: string = 'EntryAbility'
@@ -20,11 +32,22 @@ export default class EntryAbility extends UIAbility {
   private watching: boolean = false
   private foreground: boolean = false
   private mainWindow?: window.Window
+  private watchingFold: boolean = false
+  private layoutMetrics: WindowLayoutMetrics = defaultWindowLayoutMetrics()
+
   private readonly onWindowResize = (size: window.Size): void => {
     this.updateWindowMetrics(size.width, size.height)
   }
   private readonly onAvoidAreaChange = (): void => {
     this.syncSafeArea()
+    this.publishWindowLayout()
+  }
+  private readonly onFoldStatusChange = (status: display.FoldStatus): void => {
+    this.layoutMetrics.foldStatus = Number(status)
+    this.refreshMainWindowMetrics()
+  }
+  private readonly onFoldDisplayModeChange = (): void => {
+    this.refreshMainWindowMetrics()
   }
   private readonly onNfcState = (state: nfcController.NfcState): void => {
     if (!this.foreground) return
@@ -85,9 +108,8 @@ export default class EntryAbility extends UIAbility {
       win.setWindowLayoutFullScreen(true).catch(() => {
         hilog.warn(DOMAIN, LOG_TAG, 'Full-screen immersive layout unavailable')
       })
-      const rect = win.getWindowProperties().windowRect
-      this.updateWindowMetrics(rect.width, rect.height)
-      this.syncSafeArea()
+      this.attachFoldListeners()
+      this.refreshMainWindowMetrics()
       win.on('windowSizeChange', this.onWindowResize)
       win.on('avoidAreaChange', this.onAvoidAreaChange)
       UiServices.setStatusBarDarkContent = (darkContent: boolean) => {
@@ -98,8 +120,37 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
+  private attachFoldListeners(): void {
+    if (this.watchingFold) {
+      return
+    }
+    try {
+      if (canIUse('SystemCapability.Window.SessionManager') && typeof display.isFoldable === 'function') {
+        const foldable = display.isFoldable()
+        this.layoutMetrics.isFoldable = foldable
+        if (foldable) {
+          this.layoutMetrics.foldStatus = Number(display.getFoldStatus())
+          display.on('foldStatusChange', this.onFoldStatusChange)
+          display.on('foldDisplayModeChange', this.onFoldDisplayModeChange)
+          this.watchingFold = true
+        }
+      }
+    } catch {
+      hilog.warn(DOMAIN, LOG_TAG, 'Foldable display hooks unavailable')
+    }
+  }
+
   private detachWindowMetrics(): void {
     UiServices.setStatusBarDarkContent = undefined
+    if (this.watchingFold) {
+      this.watchingFold = false
+      try {
+        display.off('foldStatusChange', this.onFoldStatusChange)
+        display.off('foldDisplayModeChange', this.onFoldDisplayModeChange)
+      } catch {
+        hilog.warn(DOMAIN, LOG_TAG, 'Fold listener cleanup failed')
+      }
+    }
     const win = this.mainWindow
     this.mainWindow = undefined
     if (!win) {
@@ -110,6 +161,19 @@ export default class EntryAbility extends UIAbility {
       win.off('avoidAreaChange', this.onAvoidAreaChange)
     } catch {
       hilog.warn(DOMAIN, LOG_TAG, 'Window listener cleanup failed')
+    }
+  }
+
+  private refreshMainWindowMetrics(): void {
+    const win = this.mainWindow
+    if (!win) {
+      return
+    }
+    try {
+      const rect = win.getWindowProperties().windowRect
+      this.updateWindowMetrics(rect.width, rect.height)
+    } catch {
+      hilog.warn(DOMAIN, LOG_TAG, 'Window metrics refresh failed')
     }
   }
 
@@ -124,17 +188,43 @@ export default class EntryAbility extends UIAbility {
     return Math.round(px / 3)
   }
 
+  private resolveWidthBreakpoint(widthVp: number): WidthBreakpoint {
+    if (deviceInfo.sdkApiVersion >= 13 && this.mainWindow) {
+      try {
+        const uiContext = this.mainWindow.getUIContext()
+        return mapSystemWidthBreakpoint(Number(uiContext.getWindowWidthBreakpoint()), widthVp)
+      } catch {
+        // Fallback to pure width classification below.
+      }
+    }
+    return classifyWidthBreakpoint(widthVp)
+  }
+
+  private resolveHeightBreakpoint(widthVp: number, heightVp: number): HeightBreakpointKind {
+    if (deviceInfo.sdkApiVersion >= 13 && this.mainWindow) {
+      try {
+        const uiContext = this.mainWindow.getUIContext()
+        return mapSystemHeightBreakpoint(Number(uiContext.getWindowHeightBreakpoint()), widthVp, heightVp)
+      } catch {
+        // Fallback to aspect-ratio classification below.
+      }
+    }
+    return classifyHeightBreakpoint(widthVp, heightVp)
+  }
+
   private updateWindowMetrics(widthPx: number, heightPx: number): void {
     if (widthPx <= 0 || heightPx <= 0) {
       return
     }
     const widthVp = this.pxToVp(widthPx)
     const heightVp = this.pxToVp(heightPx)
-    AppStorage.setOrCreate<string>(BreakpointKeys.WIDTH_BP, classifyWidthBreakpoint(widthVp))
-    AppStorage.setOrCreate<number>(BreakpointKeys.WIN_WIDTH_VP, widthVp)
-    AppStorage.setOrCreate<number>(BreakpointKeys.WIN_HEIGHT_VP, heightVp)
-    AppStorage.setOrCreate<boolean>(BreakpointKeys.IS_LANDSCAPE, widthVp > heightVp)
+    this.layoutMetrics.widthBp = this.resolveWidthBreakpoint(widthVp)
+    this.layoutMetrics.heightBp = this.resolveHeightBreakpoint(widthVp, heightVp)
+    this.layoutMetrics.winWidthVp = widthVp
+    this.layoutMetrics.winHeightVp = heightVp
+    this.layoutMetrics.isLandscape = widthVp > heightVp
     this.syncSafeArea()
+    this.publishWindowLayout()
   }
 
   private syncSafeArea(): void {
@@ -148,11 +238,27 @@ export default class EntryAbility extends UIAbility {
       const navArea = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR)
       const topPx = Math.max(sysArea.topRect.height, cutArea.topRect.height)
       const bottomPx = Math.max(navArea.bottomRect.height, sysArea.bottomRect.height)
-      AppStorage.setOrCreate<number>(BreakpointKeys.SAFE_TOP_VP, Math.max(0, this.pxToVp(topPx)))
-      AppStorage.setOrCreate<number>(BreakpointKeys.SAFE_BOTTOM_VP, Math.max(0, this.pxToVp(bottomPx)))
+      this.layoutMetrics.safeTopVp = Math.max(0, this.pxToVp(topPx))
+      this.layoutMetrics.safeBottomVp = Math.max(0, this.pxToVp(bottomPx))
     } catch {
       hilog.warn(DOMAIN, LOG_TAG, 'Avoid area unavailable')
     }
+  }
+
+  private publishWindowLayout(): void {
+    const snapshot: WindowLayoutMetrics = {
+      widthBp: this.layoutMetrics.widthBp,
+      heightBp: this.layoutMetrics.heightBp,
+      winWidthVp: this.layoutMetrics.winWidthVp,
+      winHeightVp: this.layoutMetrics.winHeightVp,
+      isLandscape: this.layoutMetrics.isLandscape,
+      isFoldable: this.layoutMetrics.isFoldable,
+      foldStatus: this.layoutMetrics.foldStatus,
+      safeTopVp: this.layoutMetrics.safeTopVp,
+      safeBottomVp: this.layoutMetrics.safeBottomVp
+    }
+    UiServices.windowLayout = snapshot
+    UiServices.onWindowLayoutChanged?.(snapshot)
   }
 
   private applyStatusBarContentColor(darkContent: boolean): void {

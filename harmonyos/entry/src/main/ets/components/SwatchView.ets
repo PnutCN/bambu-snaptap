@@ -37,18 +37,23 @@ function swatchBadgeResource(colorType: string, finish: string): Resource | unde
  * - Diagonal specular sheen for silk, metal, sparkle, and galaxy finishes
  * - Compact micro-badge at bottom when boxSize >= 44vp
  */
-@Component
+@ComponentV2
 export struct FilamentSwatch {
-  @Prop @Watch('redraw') colorsHex: string[] = ['9CA3AFFF']
-  @Prop @Watch('redraw') colorType: string = 'solid'
-  @Prop @Watch('redraw') finish: string = 'basic'
-  @Prop @Watch('redraw') alphaValue: number = 255
-  boxSize: number = 48
-  cornerRadius: number = D.swatchRadius
-  showFinishTag: boolean = true
+  @Param colorsHex: string[] = ['9CA3AFFF']
+  @Param colorType: string = 'solid'
+  @Param finish: string = 'basic'
+  @Param alphaValue: number = 255
+  @Param boxSize: number = 48
+  @Param cornerRadius: number = D.swatchRadius
+  @Param showFinishTag: boolean = true
   private settings: RenderingContextSettings = new RenderingContextSettings(true)
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.settings)
   private canvasReady: boolean = false
+
+  @Monitor('colorsHex', 'colorType', 'finish', 'alphaValue', 'boxSize')
+  onSwatchParamsChanged(): void {
+    this.redraw()
+  }
 
   private redraw(): void {
     if (!this.canvasReady) return

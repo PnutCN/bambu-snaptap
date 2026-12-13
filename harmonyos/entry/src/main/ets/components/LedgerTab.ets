@@ -1,34 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { LengthMetrics } from '@kit.ArkUI'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { BreakpointKeys, cardListLanes, pageHorizontalMargin, useInlineToolbar } from '../theme/BreakpointSystem'
+import { cardListLanes, pageHorizontalMargin, useInlineToolbar } from '../theme/BreakpointSystem'
+import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
 import { FilamentVariant, PrinterEcosystem as Eco, SpoolRecord } from './UiModels'
 import { protocol } from './Ecosystems'
 import { bilingualTitle, CircularIconBtn, detail, Filters, formatSpoolTime, SegmentedToggle, statusPill, StatusTone } from './Shared'
 import { FilamentSwatch } from './SwatchView'
 
-@Component
+@ComponentV2
 export struct LedgerTab {
-  @Link records: SpoolRecord[]
-  catalog: FilamentVariant[] = []
-  empty: (record: SpoolRecord) => void = () => {}
-  editNote: (record: SpoolRecord, note: string) => void = () => {}
-  writeAgain: (variant: FilamentVariant, record: SpoolRecord) => void = () => {}
+  @Param records: SpoolRecord[] = []
+  @Param catalog: FilamentVariant[] = []
+  @Event empty: (record: SpoolRecord) => void = () => {}
+  @Event editNote: (record: SpoolRecord, note: string) => void = () => {}
+  @Event writeAgain: (variant: FilamentVariant, record: SpoolRecord) => void = () => {}
 
-  @StorageProp(BreakpointKeys.WIDTH_BP) bp: string = 'sm'
-  @StorageProp(BreakpointKeys.WIN_WIDTH_VP) winWidthVp: number = 390
-
-  @State private statusTab: number = 0
-  @State private searchQuery: string = ''
-  @State private ecosystemFilter: string = ''
-  @State private editingRecord?: SpoolRecord = undefined
-  @State private noteDraft: string = ''
+  @Local layout: WindowLayoutState = connectWindowLayout()
+  @Local private statusTab: number = 0
+  @Local private searchQuery: string = ''
+  @Local private ecosystemFilter: string = ''
+  @Local private editingRecord: SpoolRecord | undefined = undefined
+  @Local private noteDraft: string = ''
 
   private variantFor(record: SpoolRecord): FilamentVariant | undefined {
     return this.catalog.find((v: FilamentVariant) => v.id === record.variantId)
   }
 
-  private activeSpoolCount(): number {
+  @Computed
+  get activeSpoolCount(): number {
     let n = 0
     for (const r of this.records) {
       if (r.status === 'ACTIVE') n++
@@ -36,7 +36,8 @@ export struct LedgerTab {
     return n
   }
 
-  private activeTagCount(): number {
+  @Computed
+  get activeTagCount(): number {
     let n = 0
     for (const r of this.records) {
       if (r.status === 'ACTIVE') n += r.tagCount
@@ -44,7 +45,8 @@ export struct LedgerTab {
     return n
   }
 
-  private emptySpoolCount(): number {
+  @Computed
+  get emptySpoolCount(): number {
     let n = 0
     for (const r of this.records) {
       if (r.status !== 'ACTIVE') n++
@@ -52,7 +54,8 @@ export struct LedgerTab {
     return n
   }
 
-  private distinctBadges(): string[] {
+  @Computed
+  get distinctBadges(): string[] {
     const badges: string[] = []
     for (const r of this.records) {
       const b = protocol(r.protocolId).badge
@@ -61,7 +64,8 @@ export struct LedgerTab {
     return badges.length > 1 ? [''].concat(badges) : []
   }
 
-  private filtered(): SpoolRecord[] {
+  @Computed
+  get filtered(): SpoolRecord[] {
     const wantActive = this.statusTab === 0
     const q = this.searchQuery.trim().toLowerCase()
     return this.records.filter((r: SpoolRecord) => {
@@ -97,11 +101,11 @@ export struct LedgerTab {
   @Builder
   kpiSummaryCard() {
     Row() {
-      this.metricCol(this.activeSpoolCount().toString(), $r('app.string.ledger_metric_active'), true)
+      this.metricCol(this.activeSpoolCount.toString(), $r('app.string.ledger_metric_active'), true)
       Divider().vertical(true).height(28).color(D.divider).strokeWidth(0.5)
-      this.metricCol(this.activeTagCount().toString(), $r('app.string.ledger_metric_tags'), false)
+      this.metricCol(this.activeTagCount.toString(), $r('app.string.ledger_metric_tags'), false)
       Divider().vertical(true).height(28).color(D.divider).strokeWidth(0.5)
-      this.metricCol(this.emptySpoolCount().toString(), $r('app.string.ledger_metric_reclaimed'), false)
+      this.metricCol(this.emptySpoolCount.toString(), $r('app.string.ledger_metric_reclaimed'), false)
     }
     .width('100%')
     .padding({ top: 14, bottom: 14, left: 8, right: 8 })
@@ -284,7 +288,7 @@ export struct LedgerTab {
               .borderRadius(D.pill)
               .border({ width: 0.5, color: D.divider })
               .onClick(() => {
-                AlertDialog.show({
+                this.getUIContext().showAlertDialog({
                   title: $r('app.string.mark_empty'),
                   message: $r('app.string.confirm_empty'),
                   primaryButton: { value: $r('app.string.cancel'), action: () => {} },
@@ -320,12 +324,12 @@ export struct LedgerTab {
     Column({ space: 10 }) {
       this.kpiSummaryCard()
 
-      if (useInlineToolbar(this.bp)) {
+      if (useInlineToolbar(this.layout.widthBp)) {
         Row({ space: 12 }) {
           Column() {
             SegmentedToggle({
-              leftLabel: $r('app.string.ledger_filter_active', this.activeSpoolCount()),
-              rightLabel: $r('app.string.ledger_filter_empty', this.emptySpoolCount()),
+              leftLabel: $r('app.string.ledger_filter_active', this.activeSpoolCount),
+              rightLabel: $r('app.string.ledger_filter_empty', this.emptySpoolCount),
               selectedIndex: this.statusTab,
               onSelect: (idx: number) => {
                 this.statusTab = idx
@@ -345,8 +349,8 @@ export struct LedgerTab {
         }.width('100%').alignItems(VerticalAlign.Center)
       } else {
         SegmentedToggle({
-          leftLabel: $r('app.string.ledger_filter_active', this.activeSpoolCount()),
-          rightLabel: $r('app.string.ledger_filter_empty', this.emptySpoolCount()),
+          leftLabel: $r('app.string.ledger_filter_active', this.activeSpoolCount),
+          rightLabel: $r('app.string.ledger_filter_empty', this.emptySpoolCount),
           selectedIndex: this.statusTab,
           onSelect: (idx: number) => {
             this.statusTab = idx
@@ -363,9 +367,9 @@ export struct LedgerTab {
           })
       }
 
-      if (this.distinctBadges().length > 0) {
+      if (this.distinctBadges.length > 0) {
         Filters({
-          options: this.distinctBadges(),
+          options: this.distinctBadges,
           selected: this.ecosystemFilter,
           choose: (b: string) => {
             this.ecosystemFilter = this.ecosystemFilter === b ? '' : b
@@ -375,7 +379,7 @@ export struct LedgerTab {
 
       this.noteEditorCard()
 
-      if (this.filtered().length === 0) {
+      if (this.filtered.length === 0) {
         Column({ space: 10 }) {
           detail(this.searchQuery ? $r('app.string.no_results') :
             (this.statusTab === 0 ? $r('app.string.empty_ledger') : $r('app.string.ledger_empty_reclaimed')))
@@ -400,13 +404,13 @@ export struct LedgerTab {
         .alignItems(HorizontalAlign.Center)
       } else {
         List({ space: D.gap }) {
-          ForEach(this.filtered(), (record: SpoolRecord) => {
+          ForEach(this.filtered, (record: SpoolRecord) => {
             ListItem() {
               this.spoolCard(record)
             }
           }, (r: SpoolRecord) => r.spoolId + '-' + r.status + '-' + (r.note ?? '') + '-' + (r.pendingUids ?? '') + '-' + r.tagCount)
         }
-        .lanes(cardListLanes(this.bp, this.winWidthVp), D.gap)
+        .lanes(cardListLanes(this.layout.widthBp, this.layout.winWidthVp), D.gap)
         .width('100%')
         .layoutWeight(1)
         .scrollBar(BarState.Off)
@@ -417,8 +421,8 @@ export struct LedgerTab {
     .width('100%')
     .height('100%')
     .padding({
-      left: pageHorizontalMargin(this.bp, this.winWidthVp),
-      right: pageHorizontalMargin(this.bp, this.winWidthVp),
+      left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
+      right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
       top: 6
     })
   }

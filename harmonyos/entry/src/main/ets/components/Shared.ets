@@ -2,7 +2,8 @@
 import { i18n } from '@kit.LocalizationKit'
 import { LengthMetrics } from '@kit.ArkUI'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { BreakpointKeys, pageHorizontalMargin } from '../theme/BreakpointSystem'
+import { pageHorizontalMargin } from '../theme/BreakpointSystem'
+import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
 import { FilamentVariant, PrinterEcosystem as Eco, VariantCapacity } from './UiModels'
 import { protocol } from './Ecosystems'
 import { rgbHex } from './CatalogData'
@@ -112,7 +113,12 @@ export function sectionHeader(text: ResourceStr) {
 export function dots(colors: string[]) {
   Row({ space: 4 }) {
     ForEach(colors.slice(0, 4), (color: string) => {
-      Circle().width(24).height(24).fill(rgbHex(color)).stroke(D.divider).strokeWidth(0.5)
+      Column()
+        .width(24)
+        .height(24)
+        .borderRadius(12)
+        .backgroundColor(rgbHex(color))
+        .border({ width: 0.5, color: D.divider })
     }, (color: string, index: number) => color + index)
   }
 }
@@ -132,16 +138,17 @@ export function capacityPill(variant: FilamentVariant, capacity?: VariantCapacit
   }
 }
 
-@Component
+@ComponentV2
 export struct CircularIconBtn {
-  @Require icon: Resource
-  iconColor: ResourceColor = D.ink
-  bgColor: ResourceColor = D.card
-  ringColor: ResourceColor = Color.Transparent
-  label: Resource = $r('app.string.close')
-  btnSize: number = 40
-  iconSize: number = 20
-  action: () => void = () => {}
+  @Require @Param icon: Resource
+  @Param iconColor: ResourceColor = D.ink
+  @Param bgColor: ResourceColor = D.card
+  @Param ringColor: ResourceColor = Color.Transparent
+  @Param label: Resource = $r('app.string.close')
+  @Param btnSize: number = 40
+  @Param iconSize: number = 20
+  @Param frosted: boolean = false
+  @Event action: () => void = () => {}
 
   build() {
     Button({ type: ButtonType.Circle }) {
@@ -150,20 +157,21 @@ export struct CircularIconBtn {
     .width(this.btnSize)
     .height(this.btnSize)
     .backgroundColor(this.bgColor)
+    .backgroundBlurStyle(this.frosted ? BlurStyle.Thin : BlurStyle.NONE)
     .border({ width: this.ringColor === Color.Transparent ? 0 : 0.5, color: this.ringColor })
     .responseRegion({ x: -4, y: -4, width: Math.max(48, this.btnSize + 8), height: Math.max(48, this.btnSize + 8) })
     .accessibilityText(this.label)
-    .onClick(this.action)
+    .onClick(() => this.action())
   }
 }
 
-@Component
+@ComponentV2
 export struct SegmentedToggle {
-  leftLabel: ResourceStr = ''
-  rightLabel: ResourceStr = ''
-  @Prop selectedIndex: number = 0
-  enabledControl: boolean = true
-  onSelect: (index: number) => void = () => {}
+  @Param leftLabel: ResourceStr = ''
+  @Param rightLabel: ResourceStr = ''
+  @Param selectedIndex: number = 0
+  @Param enabledControl: boolean = true
+  @Event onSelect: (index: number) => void = () => {}
 
   build() {
     Row({ space: 4 }) {
@@ -203,21 +211,20 @@ export struct SegmentedToggle {
 @Builder
 function defaultContent() {}
 
-@Component
+@ComponentV2
 export struct SheetPanel {
-  title: ResourceStr = $r('app.string.entry_ability_label')
-  subtitle: ResourceStr = ''
-  swatchHexes: string[] = []
-  swatchColorType: string = 'solid'
-  swatchFinish: string = 'basic'
-  swatchAlpha: number = 255
-  samplePrimaryHex: string = ''
-  sampleSecondaryHex: string = ''
-  closeEnabled: boolean = true
-  close: () => void = () => {}
+  @Param title: ResourceStr = $r('app.string.entry_ability_label')
+  @Param subtitle: ResourceStr = ''
+  @Param swatchHexes: string[] = []
+  @Param swatchColorType: string = 'solid'
+  @Param swatchFinish: string = 'basic'
+  @Param swatchAlpha: number = 255
+  @Param samplePrimaryHex: string = ''
+  @Param sampleSecondaryHex: string = ''
+  @Param closeEnabled: boolean = true
+  @Event close: () => void = () => {}
   @BuilderParam content: () => void = defaultContent
-  @StorageProp(BreakpointKeys.WIDTH_BP) bp: string = 'sm'
-  @StorageProp(BreakpointKeys.WIN_WIDTH_VP) winWidthVp: number = 390
+  @Local layout: WindowLayoutState = connectWindowLayout()
 
   build() {
     Column({ space: D.gap }) {
@@ -294,8 +301,8 @@ export struct SheetPanel {
     .width('100%')
     .height('100%')
     .padding({
-      left: Math.min(20, pageHorizontalMargin(this.bp, this.winWidthVp)),
-      right: Math.min(20, pageHorizontalMargin(this.bp, this.winWidthVp)),
+      left: Math.min(20, pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp)),
+      right: Math.min(20, pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp)),
       top: 16,
       bottom: 8
     })
@@ -303,11 +310,11 @@ export struct SheetPanel {
   }
 }
 
-@Component
+@ComponentV2
 export struct Filters {
-  @Prop options: string[] = []
-  @Prop selected: string = ''
-  choose: (value: string) => void = () => {}
+  @Param options: string[] = []
+  @Param selected: string = ''
+  @Event choose: (value: string) => void = () => {}
 
   build() {
     Scroll() {
@@ -336,16 +343,16 @@ export struct Filters {
   }
 }
 
-@Component
+@ComponentV2
 export struct CatalogVariantCard {
-  @Require @Prop variant: FilamentVariant
-  @Prop ecosystem: Eco = Eco.AMS_COMPATIBLE
-  capacity?: VariantCapacity = undefined
-  closestWritable?: FilamentVariant = undefined
-  highlightTop: boolean = false
-  matchBadge: string = ''
-  matchStrong: boolean = true
-  pick: (variant: FilamentVariant) => void = () => {}
+  @Require @Param variant: FilamentVariant
+  @Param ecosystem: Eco = Eco.AMS_COMPATIBLE
+  @Param capacity: VariantCapacity | undefined = undefined
+  @Param closestWritable: FilamentVariant | undefined = undefined
+  @Param highlightTop: boolean = false
+  @Param matchBadge: string = ''
+  @Param matchStrong: boolean = true
+  @Event pick: (variant: FilamentVariant) => void = () => {}
 
   private isAms(): boolean {
     return this.ecosystem === Eco.AMS_COMPATIBLE

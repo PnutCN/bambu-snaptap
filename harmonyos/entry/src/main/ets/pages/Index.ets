@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { preferences } from '@kit.ArkData'
 import { HarmonyDesignTokens as D, sheetOptions } from '../theme/HarmonyDesignTokens'
-import { BreakpointKeys, pageHorizontalMargin, useSideRailTabs } from '../theme/BreakpointSystem'
+import { pageHorizontalMargin, useSideRailTabs } from '../theme/BreakpointSystem'
+import type { WindowLayoutMetrics } from '../theme/BreakpointSystem'
+import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
 import { AppSettings, cloneSettings, defaults, FilamentVariant, HardwareState, PrinterEcosystem as Eco,
   SpoolRecord, UiServices, VariantCapacity } from '../components/UiModels'
 import { protocol } from '../components/Ecosystems'
@@ -20,25 +22,22 @@ import { SettingsPage } from './SettingsPage'
 enum SpoolPanelKind { Ecosystems, Matches, Spool }
 
 @Entry
-@Component
+@ComponentV2
 struct Index {
-  @StorageProp(BreakpointKeys.WIDTH_BP) bp: string = 'sm'
-  @StorageProp(BreakpointKeys.WIN_WIDTH_VP) winWidthVp: number = 390
-  @StorageProp(BreakpointKeys.SAFE_TOP_VP) safeTopVp: number = 36
-  @StorageProp(BreakpointKeys.SAFE_BOTTOM_VP) safeBottomVp: number = 16
+  @Local layout: WindowLayoutState = connectWindowLayout()
 
-  @State private settings: AppSettings = defaults()
-  @State private catalog: FilamentVariant[] = []
-  @State private records: SpoolRecord[] = []
-  @State private hardware: HardwareState = HardwareState.Unknown
-  @State private tab: number = 0
-  @State private foreground: boolean = true
-  @State private configuring: boolean = false
-  @State private showPanel: boolean = false
-  @State private panel: SpoolPanelKind = SpoolPanelKind.Ecosystems
-  @State private loadFailed: boolean = false
-  @State private storageError: boolean = false
-  @State private capacities: Map<string, VariantCapacity> = new Map<string, VariantCapacity>()
+  @Local private settings: AppSettings = defaults()
+  @Local private catalog: FilamentVariant[] = []
+  @Local private records: SpoolRecord[] = []
+  @Local private hardware: HardwareState = HardwareState.Unknown
+  @Local private tab: number = 0
+  @Local private foreground: boolean = true
+  @Local private configuring: boolean = false
+  @Local private showPanel: boolean = false
+  @Local private panel: SpoolPanelKind = SpoolPanelKind.Ecosystems
+  @Local private loadFailed: boolean = false
+  @Local private storageError: boolean = false
+  @Local private capacities: Map<string, VariantCapacity> = new Map<string, VariantCapacity>()
 
   private selection?: FilamentVariant
   private frozenPayload: SnapFrozenPayload = {
@@ -50,21 +49,31 @@ struct Index {
 
   aboutToDisappear(): void {
     UiServices.hardwareChanged = undefined
+    UiServices.onWindowLayoutChanged = undefined
   }
 
   aboutToAppear(): void {
+    if (UiServices.windowLayout) {
+      this.layout.apply(UiServices.windowLayout)
+    }
+    UiServices.onWindowLayoutChanged = (metrics: WindowLayoutMetrics) => {
+      this.layout.apply(metrics)
+    }
     UiServices.hardwareChanged = () => this.checkHardware()
     this.settings = UiServices.actions?.settings() ?? defaults()
     this.catalog = UiServices.actions?.catalog() ?? []
     this.loadFailed = this.catalog.length === 0
     try {
-      this.store = preferences.getPreferencesSync(getContext(this), { name: 'spool_manual_records' })
-      const rows = this.store.getSync('manual', []) as string[]
-      this.manualRecords = rows.map((s: string) => {
-        const r = JSON.parse(s) as SpoolRecord
-        if (!r.category) r.category = this.catalog.find((v: FilamentVariant) => v.id === r.variantId)?.category ?? ''
-        return r
-      })
+      const hostContext = this.getUIContext().getHostContext()
+      if (hostContext) {
+        this.store = preferences.getPreferencesSync(hostContext, { name: 'spool_manual_records' })
+        const rows = this.store.getSync('manual', []) as string[]
+        this.manualRecords = rows.map((s: string) => {
+          const r = JSON.parse(s) as SpoolRecord
+          if (!r.category) r.category = this.catalog.find((v: FilamentVariant) => v.id === r.variantId)?.category ?? ''
+          return r
+        })
+      }
     } catch {
       this.storageError = true
     }
@@ -278,7 +287,7 @@ struct Index {
   structuredHeaderBar() {
     Row({ space: 10 }) {
       Text(this.currentPageTitle())
-        .fontSize(this.bp === 'xs' ? 18 : D.pageTitle)
+        .fontSize(this.layout.widthBp === 'xs' ? 18 : D.pageTitle)
         .fontWeight(FontWeight.Bold)
         .fontColor(D.ink)
         .layoutWeight(1)
@@ -316,9 +325,9 @@ struct Index {
     }
     .width('100%')
     .padding({
-      left: pageHorizontalMargin(this.bp, this.winWidthVp),
-      right: pageHorizontalMargin(this.bp, this.winWidthVp),
-      top: Math.max(12, this.safeTopVp + 6),
+      left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
+      right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
+      top: Math.max(12, this.layout.safeTopVp + 6),
       bottom: 8
     })
   }
@@ -341,16 +350,16 @@ struct Index {
         .maxLines(1)
     }
     .width('100%')
-    .height(useSideRailTabs(this.bp) ? 68 : (this.bp === 'xs' ? 48 : 56))
+    .height(useSideRailTabs(this.layout.widthBp) ? 68 : (this.layout.widthBp === 'xs' ? 48 : 56))
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
-    .padding({ bottom: useSideRailTabs(this.bp) ? 0 : Math.min(12, Math.floor(this.safeBottomVp / 3)) })
+    .padding({ bottom: useSideRailTabs(this.layout.widthBp) ? 0 : Math.min(12, Math.floor(this.layout.safeBottomVp / 3)) })
   }
 
   @Builder
   tabBody() {
     Tabs({
-      barPosition: useSideRailTabs(this.bp) ? BarPosition.Start : BarPosition.End,
+      barPosition: useSideRailTabs(this.layout.widthBp) ? BarPosition.Start : BarPosition.End,
       controller: this.tabs,
       index: this.tab
     }) {
@@ -386,7 +395,7 @@ struct Index {
               .padding({ left: 16, right: 16, bottom: 8 })
           }
           CatalogTab({
-            catalog: $catalog,
+            catalog: this.catalog,
             ecosystem: this.settings.selectedEcosystemId,
             capacities: this.capacities,
             pick: (v: FilamentVariant) => this.pick(v)
@@ -399,7 +408,7 @@ struct Index {
           this.structuredHeaderBar()
           NfcHardwareGuardBanner({ hardware: this.hardware, active: this.settings.selectedEcosystemId, choose: () => this.choose() })
           InspectorTab({
-            settings: $settings,
+            settings: this.settings,
             ecosystem: this.settings.selectedEcosystemId,
             catalog: this.catalog,
             active: this.foreground && this.tab === 2 && !this.showPanel && !this.configuring,
@@ -420,7 +429,7 @@ struct Index {
               .padding({ left: 16, right: 16, bottom: 6 })
           }
           LedgerTab({
-            records: $records,
+            records: this.records,
             catalog: this.catalog,
             empty: (r: SpoolRecord) => this.markEmpty(r),
             editNote: (r: SpoolRecord, note: string) => this.updateRecordNote(r, note),
@@ -435,10 +444,11 @@ struct Index {
         }.width('100%').height('100%').backgroundColor(D.canvas)
       }.tabBar(this.tabLabel(3, $r('app.media.ledger'), $r('app.string.tab_ledger')))
     }
-    .vertical(useSideRailTabs(this.bp))
-    .barWidth(useSideRailTabs(this.bp) ? 84 : '100%')
-    .barHeight(useSideRailTabs(this.bp) ? '100%' : ((this.bp === 'xs' ? 48 : 56) + Math.min(24, this.safeBottomVp)))
+    .vertical(useSideRailTabs(this.layout.widthBp))
+    .barWidth(useSideRailTabs(this.layout.widthBp) ? 84 : '100%')
+    .barHeight(useSideRailTabs(this.layout.widthBp) ? '100%' : ((this.layout.widthBp === 'xs' ? 48 : 56) + Math.min(24, this.layout.safeBottomVp)))
     .barBackgroundColor(this.isImmersiveTab() ? D.cameraTabBarBg : D.card)
+    .barBackgroundBlurStyle(this.isImmersiveTab() ? BlurStyle.NONE : BlurStyle.Thin)
     .scrollable(false)
     .layoutWeight(1)
     .width('100%')
@@ -457,12 +467,15 @@ struct Index {
     Navigation() {
       if (this.configuring) {
         SettingsPage({
-          settings: $settings,
+          settings: this.settings,
+          onUpdateSettings: (next: AppSettings) => {
+            this.settings = next
+            this.saveSettings()
+          },
           back: () => {
             this.configuring = false
             this.syncStatusBar()
           },
-          save: () => this.saveSettings(),
           choose: () => this.choose()
         })
       } else {
@@ -472,6 +485,6 @@ struct Index {
     .mode(NavigationMode.Stack)
     .hideTitleBar(true)
     .backgroundColor(this.isImmersiveTab() && !this.configuring ? '#000000' : D.canvas)
-    .bindSheet($$this.showPanel, this.sheet(), sheetOptions(this.bp))
+    .bindSheet(this.showPanel!!, this.sheet(), sheetOptions(this.layout.widthBp))
   }
 }

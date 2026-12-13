@@ -19,3 +19,10 @@ export const common = {}
 export const window = {
   AvoidAreaType: { TYPE_SYSTEM: 0, TYPE_CUTOUT: 1, TYPE_NAVIGATION_INDICATOR: 4 }
 }
+export const display = {
+  isFoldable() { return false },
+  getFoldStatus() { return 0 },
+  on() {},
+  off() {}
+}
+export const deviceInfo = { sdkApiVersion: 26 }

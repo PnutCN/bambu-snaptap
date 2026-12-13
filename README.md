@@ -22,7 +22,7 @@
 
 ## Overview
 
-**Spool SnapTap** is a **100% offline**, open-source **Android & HarmonyOS NEXT** utility designed for 3D printing filament color matching, multi-brand NFC tag inspection, and local spool inventory management — with **AMS-compatible workflows as the default mode** and full support for **10 printer ecosystems & open filament tag standards**. Point your phone's camera at any unlabeled or refill spool to match its printed label text and coil color against a 348-color offline filament catalog using on-device bilingual OCR and perceptual `CIELAB ΔE2000` color sampling, inspect existing filament tags across MIFARE Classic 1K, NTAG21x, and ISO 15693 media, and track active spools and UIDs in a local ledger.
+**Spool SnapTap** *(Chinese name: **耗材拍碰**)* is a **100% offline**, open-source **Android & HarmonyOS NEXT** utility designed for 3D printing filament color matching, multi-brand NFC tag inspection, and local spool inventory management — with **AMS-compatible workflows as the default mode** and full support for **10 printer ecosystems & open filament tag standards**. Point your phone's camera at any unlabeled or refill spool to match its printed label text and coil color against a 348-color offline filament catalog using on-device bilingual OCR and perceptual `CIELAB ΔE2000` color sampling, inspect existing filament tags across MIFARE Classic 1K, NTAG21x, and ISO 15693 media, and track active spools and UIDs in a local ledger.
 
 When managing reusable spools, Spool SnapTap also supports backing up, migrating, and syncing compatible NFC tag profiles on device — with zero internet permissions on HarmonyOS NEXT, zero cloud calls, zero telemetry, and no Google Play Services runtime requirement.
 

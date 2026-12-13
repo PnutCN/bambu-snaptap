@@ -42,6 +42,9 @@ def arguments(value: str) -> list[tuple[int, str]]:
     return sorted(args)
 
 
+EXPECTED_APP_NAMES = {"EN": "Spool SnapTap", "ZH": "耗材拍碰"}
+
+
 def read_strings(path: Path, locale: str, issues: list[str]) -> dict[str, tuple[str, bool]]:
     root = ET.parse(path).getroot()
     if root.tag != "resources":
@@ -58,10 +61,11 @@ def read_strings(path: Path, locale: str, issues: list[str]) -> dict[str, tuple[
         if not value or (value.startswith('"') and value.endswith('"') and not value[1:-1].strip()):
             issues.append(f"{locale}: empty value for {key}")
         strings[key] = (value, node.get("formatted", "true") != "false")
+    expected_brand = EXPECTED_APP_NAMES[locale]
     if "app_name" not in strings:
         issues.append(f"{locale}: missing app_name")
-    elif strings["app_name"][0] != "Spool SnapTap":
-        issues.append(f"{locale}: expected app_name 'Spool SnapTap'")
+    elif strings["app_name"][0] != expected_brand:
+        issues.append(f"{locale}: expected app_name {expected_brand!r}")
     return strings
 
 
@@ -76,8 +80,6 @@ def check(en_path: Path, zh_path: Path) -> tuple[int, list[str]]:
     for key in sorted(en.keys() & zh.keys()):
         english, en_formatted = en[key]
         chinese, zh_formatted = zh[key]
-        if key == "app_name" and english != chinese:
-            issues.append(f"app_name mismatch: EN={english!r}, ZH={chinese!r}")
         if en_formatted != zh_formatted:
             issues.append(f"{key}: formatted attribute differs between EN and ZH")
         elif en_formatted:
@@ -107,7 +109,10 @@ def main(argv=None) -> int:
         for issue in issues:
             print(f"  - {issue}")
         return 1
-    print(f"EN/ZH parity OK: {count} non-empty strings, app_name='Spool SnapTap', matching format arguments.")
+    print(
+        f"EN/ZH parity OK: {count} non-empty strings, "
+        f"app_name=EN:{EXPECTED_APP_NAMES['EN']!r}/ZH:{EXPECTED_APP_NAMES['ZH']!r}, matching format arguments."
+    )
     return 0
 
 

@@ -11,7 +11,8 @@ from pathlib import Path
 import check_i18n_parity as parity
 
 
-LABEL = '<string name="app_name">Spool SnapTap</string>'
+EN_LABEL = '<string name="app_name">Spool SnapTap</string>'
+ZH_LABEL = '<string name="app_name">耗材拍碰</string>'
 
 
 class ParityTests(unittest.TestCase):
@@ -21,9 +22,9 @@ class ParityTests(unittest.TestCase):
         self.en = Path(tmp.name) / "en.xml"
         self.zh = Path(tmp.name) / "zh.xml"
 
-    def run_gate(self, en, zh, label=LABEL):
-        self.en.write_text(f"<resources>{label}{en}</resources>", encoding="utf-8")
-        self.zh.write_text(f"<resources>{label}{zh}</resources>", encoding="utf-8")
+    def run_gate(self, en, zh, en_label=EN_LABEL, zh_label=ZH_LABEL):
+        self.en.write_text(f"<resources>{en_label}{en}</resources>", encoding="utf-8")
+        self.zh.write_text(f"<resources>{zh_label}{zh}</resources>", encoding="utf-8")
         out = io.StringIO()
         with redirect_stdout(out):
             status = parity.main(["--en", str(self.en), "--zh", str(self.zh)])
@@ -52,15 +53,18 @@ class ParityTests(unittest.TestCase):
                       "empty value for b", "empty value for z", "missing string name"]:
             self.assertIn(issue, report)
 
-    def test_app_name_required_and_identical(self):
-        self.assertIn("missing app_name", self.run_gate("", "", label="")[1])
-        self.assertIn("app_name mismatch", self.run_gate(LABEL, LABEL.replace("Spool", "Other"), "")[1])
-
-    def test_matching_but_wrong_brand_is_rejected(self):
-        status, report = self.run_gate("", "", label=LABEL.replace("Spool", "Other"))
+    def test_app_name_required_and_localized(self):
+        self.assertIn("missing app_name", self.run_gate("", "", en_label="", zh_label="")[1])
+        status, report = self.run_gate("", "", en_label=EN_LABEL, zh_label=EN_LABEL)
         self.assertEqual(status, 1)
-        for locale in ("EN", "ZH"):
-            self.assertIn(f"{locale}: expected app_name 'Spool SnapTap'", report)
+        self.assertIn("ZH: expected app_name '耗材拍碰'", report)
+
+    def test_wrong_brand_is_rejected_per_locale(self):
+        wrong = '<string name="app_name">Other SnapTap</string>'
+        status, report = self.run_gate("", "", en_label=wrong, zh_label=wrong)
+        self.assertEqual(status, 1)
+        self.assertIn("EN: expected app_name 'Spool SnapTap'", report)
+        self.assertIn("ZH: expected app_name '耗材拍碰'", report)
 
     def test_empty_quoted_android_text(self):
         status, report = self.compare('""', '"  "')

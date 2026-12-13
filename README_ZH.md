@@ -1,6 +1,6 @@
 <div align="center">
 
-# Spool SnapTap
+# 耗材拍碰 · Spool SnapTap
 
 **面向 3D 打印耗材的 100% 离线拍照识色、多品牌 NFC 标签读取查验与本地耗材台账工具（Android & HarmonyOS NEXT 原生双端 · 默认兼容 AMS）**
 
@@ -22,7 +22,7 @@
 
 ## 项目简介
 
-**Spool SnapTap** 是一款面向 3D 打印耗材的 **100% 纯离线** 开源 **Android & HarmonyOS NEXT** 实用工具，集 **离线拍照识色、多品牌 NFC 标签读取查验、348 色离线目录与本地耗材台账** 于一体——**默认模式保持 AMS 兼容（AMS / AMS Lite）**，并全面兼容 **10 大主流打印机生态与开源耗材标签协议**。将手机镜头对准无标签或补充装耗材，即可通过端侧中英文 OCR 与 `CIELAB ΔE2000` 感知色差计算快速匹配 **AMS 兼容耗材色卡库**；轻触已有耗材标签即可跨 MIFARE Classic 1K、NTAG21x 与 ISO 15693 读取参数并在本地台账中统一管理料卷与 UID 状态。
+**耗材拍碰（Spool SnapTap）** 是一款面向 3D 打印耗材的 **100% 纯离线** 开源 **Android & HarmonyOS NEXT** 实用工具，集 **离线拍照识色、多品牌 NFC 标签读取查验、348 色离线目录与本地耗材台账** 于一体——**默认模式保持 AMS 兼容（AMS / AMS Lite）**，并全面兼容 **10 大主流打印机生态与开源耗材标签协议**。将手机镜头对准无标签或补充装耗材，即可通过端侧中英文 OCR 与 `CIELAB ΔE2000` 感知色差计算快速匹配 **AMS 兼容耗材色卡库**；轻触已有耗材标签即可跨 MIFARE Classic 1K、NTAG21x 与 ISO 15693 读取参数并在本地台账中统一管理料卷与 UID 状态。
 
 在管理可复用料盘时，应用还提供端侧 `HKDF-SHA256` 扇区密钥派生、个人已有标签的本地备份、迁移与防误覆写同步能力；全部功能均在设备本地完成，鸿蒙版零 `INTERNET` 网络权限、无任何云端请求、无遥测上报，且不依赖 Google Play 服务（GMS）。
 
@@ -211,7 +211,7 @@
   ```
 - **硬件与升级说明**：
   - **Android**：需 **Android 8.0+**（API 26+）。AMS / CFS / QIDI / U1 需要 MIFARE Classic 1K 硬件支持；**NTAG21x**（ACE / Elegoo / OpenTag3D / OpenSpool / TigerTag）与 **ISO 15693**（OpenPrintTag）在普通支持 NFC 的 Android 手机上均可直接使用，无需 MIFARE Classic 芯片。
-  - **旧版 `Bambu SnapTap`（`com.bambusnaptap`）用户提示**：`Spool SnapTap` 使用新包名 `com.spoolsnaptap`，会与旧版并行安装，不会覆盖旧版应用沙箱里的台账数据；请在确认迁移或核对完旧版记录后再卸载旧应用。
+  - **旧版 `Bambu SnapTap`（`com.bambusnaptap`）用户提示**：`耗材拍碰 / Spool SnapTap` 使用新包名 `com.spoolsnaptap`，会与旧版并行安装，不会覆盖旧版应用沙箱里的台账数据；请在确认迁移或核对完旧版记录后再卸载旧应用。
 
 ---
 
@@ -279,7 +279,7 @@ cd harmonyos && ohpm install --all && hvigorw assembleHap --no-daemon
 
 ### 用途说明与免责声明
 
-**Spool SnapTap** 是由社区独立开发的开源工具，与 Bambu Lab、创想三维（Creality）、纵维立方（Anycubic）、启迪（QIDI）、智能派（Elegoo）、Snapmaker 及 Prusa Research 等厂商**不存在**任何隶属、官方认可或赞助关系，文中提及的品牌与生态名称均为其各自权利人的商标。本项目仅用于个人 3D 打印耗材色彩匹配、本地台账管理，以及个人已有耗材 NFC 标签的读取、备份与可复用料盘迁移，请勿用于任何商业用途。请合理合规使用 NFC 标签，因硬件兼容性或操作不当产生的风险由使用者自行承担。*（以上为合规使用指引，不构成对下文 GPL-3.0 开源许可证权利条款的额外限制。）*
+**耗材拍碰（Spool SnapTap）** 是由社区独立开发的开源工具，与 Bambu Lab、创想三维（Creality）、纵维立方（Anycubic）、启迪（QIDI）、智能派（Elegoo）、Snapmaker 及 Prusa Research 等厂商**不存在**任何隶属、官方认可或赞助关系，文中提及的品牌与生态名称均为其各自权利人的商标。本项目仅用于个人 3D 打印耗材色彩匹配、本地台账管理，以及个人已有耗材 NFC 标签的读取、备份与可复用料盘迁移，请勿用于任何商业用途。请合理合规使用 NFC 标签，因硬件兼容性或操作不当产生的风险由使用者自行承担。*（以上为合规使用指引，不构成对下文 GPL-3.0 开源许可证权利条款的额外限制。）*
 
 ### 开源许可
 

@@ -11,6 +11,7 @@ from pathlib import Path
 MAIN = Path(__file__).resolve().parents[1] / "entry/src/main"
 LOCALES = ("base", "zh_CN", "en_US")
 BRAND = "Spool SnapTap"
+BRAND_BY_LOCALE = {"base": "耗材拍碰", "zh_CN": "耗材拍碰", "en_US": "Spool SnapTap"}
 PLACEHOLDER = re.compile(r"%%|%(?:(\d+)\$)?([sd])")
 REFERENCE = re.compile(r"""\$r\(['"]app\.string\.(\w+)['"]""")
 INTERNET = "ohos.permission.INTERNET"
@@ -26,7 +27,12 @@ def signature(value: str) -> list[tuple[int, str]]:
     return sorted(result)
 
 
-def read_strings(path: Path, errors: list[str], brand_key: str = "entry_ability_label") -> dict[str, str]:
+def read_strings(
+    path: Path,
+    errors: list[str],
+    brand_key: str = "entry_ability_label",
+    locale: str = "en_US",
+) -> dict[str, str]:
     values: dict[str, str] = {}
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -49,10 +55,11 @@ def read_strings(path: Path, errors: list[str], brand_key: str = "entry_ability_
             errors.append(f"{path}: empty or invalid value for {name}")
             continue
         values[name] = value
+    expected_brand = BRAND_BY_LOCALE.get(locale, BRAND)
     if brand_key == "entry_ability_label" and "app_name" in values:
         errors.append(f"{path}: app_name belongs in AppScope")
-    if values.get(brand_key) != BRAND:
-        errors.append(f"{path}: {brand_key} must be {BRAND}")
+    if values.get(brand_key) != expected_brand:
+        errors.append(f"{path}: {brand_key} must be {expected_brand}")
     return values
 
 
@@ -91,7 +98,7 @@ def check_resources(scope: Path, sources: list[Path]) -> list[str]:
 
 def check(main: Path = MAIN) -> tuple[int, list[str]]:
     errors: list[str] = []
-    tables = {locale: read_strings(main / "resources" / locale / "element/string.json", errors)
+    tables = {locale: read_strings(main / "resources" / locale / "element/string.json", errors, locale=locale)
               for locale in LOCALES}
     base = tables["base"]
     for locale in LOCALES[1:]:
@@ -119,7 +126,7 @@ def check(main: Path = MAIN) -> tuple[int, list[str]]:
         root = main.parents[2]
         app = root / "AppScope"
         for locale in LOCALES:
-            read_strings(app / "resources" / locale / "element/string.json", errors, "app_name")
+            read_strings(app / "resources" / locale / "element/string.json", errors, "app_name", locale=locale)
         errors.extend(check_native_ocr(root))
         errors.extend(check_resources(app, [app / "app.json5"]))
         errors.extend(check_resources(main, [manifest, *(main / "ets").rglob("*.ets")]))

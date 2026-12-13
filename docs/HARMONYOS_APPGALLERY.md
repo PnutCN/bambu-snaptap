@@ -1,4 +1,4 @@
-# Spool SnapTap · HarmonyOS NEXT 上架指南 / AppGallery release guide
+# 耗材拍碰（Spool SnapTap）· HarmonyOS NEXT 上架指南 / AppGallery release guide
 
 适用中国大陆个人开发者，HarmonyOS 5+、API 12+。提交前按当日控制台、属地通信管理局及审核反馈复核。
 
@@ -7,7 +7,7 @@ For individual developers in mainland China targeting HarmonyOS 5+ (API 12+). Re
 ## 1. 注册与打包 / Register and package
 
 1. 在[华为开发者联盟](https://developer.huawei.com/consumer/cn/)注册个人开发者并完成实名认证。在 HarmonyOS 开发者中心创建免费工具应用。常规自助注册和免费应用发布按 **0 元**预算，另计自选云资源、设备和代理费用。核对[发布自检表](https://developer.huawei.com/consumer/cn/doc/app/50170/)及[开发者社区费用说明](https://developer.huawei.com/consumer/cn/forum/topic/0203228743570406186)。
-2. 中英文名称统一为 **Spool SnapTap**。核对 AppScope 包名、版本、签名证书和发布 Profile。用 DevEco Studio 生成签名的发布 APP 包，保管好密钥。CI 的调试 HAP 用来验收，商店提交使用发布包。
+2. 中文应用名称为 **耗材拍碰**（英文 `en_US` 为 **Spool SnapTap**；软著登记全称建议使用如《耗材拍碰耗材管理软件 V1.0》）。核对 AppScope 包名、版本、签名证书和发布 Profile。用 DevEco Studio 生成签名的发布 APP 包，保管好密钥。CI 的调试 HAP 用来验收，商店提交使用发布包。
 3. Register and verify an individual Huawei developer account. Create a free utility, budgeting RMB 0 for standard self-service publishing. Check any optional service charges. Match the display name, bundle name, version, certificate and release profile. Submit a signed release APP built in DevEco Studio. Keep signing keys out of CI artifacts.
 
 ## 2. 单机 APP 与备案 / Offline declaration

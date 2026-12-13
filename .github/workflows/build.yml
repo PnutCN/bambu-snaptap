@@ -226,7 +226,8 @@ jobs:
               (d for d in (sdk / "build-tools").iterdir() if d.name.replace(".", "").isdigit()),
               key=lambda d: tuple(map(int, d.name.split("."))),
           )
-          label = "Spool SnapTap"
+          label_en = "Spool SnapTap"
+          label_zh = "耗材拍碰"
           abis = {"arm64-v8a", "armeabi-v7a", "x86_64", "x86"}
           assets = ("catalog.json", "dumps.bin", "LICENSE-RFID-LIBRARY-GPLv3.txt", "UPSTREAM_NOTICE.txt")
 
@@ -282,9 +283,9 @@ jobs:
                   code = 100000 + int(os.environ["GITHUB_RUN_NUMBER"])
                   check(any(line.startswith("package: ") and f"versionCode='{code}'" in line for line in badging),
                         f"expected versionCode {code}")
-              for key in ("application-label", "application-label-zh"):
-                  check(f"{key}:'{label}'" in badging, f"expected {key} '{label}'")
-              print(f"Verified {apk.name} ({size} bytes, {size / 1024**2:.2f} MiB) — application-label:'{label}' / application-label-zh:'{label}'")
+              for key, expected_label in (("application-label", label_en), ("application-label-zh", label_zh)):
+                  check(f"{key}:'{expected_label}'" in badging, f"expected {key} '{expected_label}'")
+              print(f"Verified {apk.name} ({size} bytes, {size / 1024**2:.2f} MiB) — application-label:'{label_en}' / application-label-zh:'{label_zh}'")
 
       - name: Stage Release APKs, SHA256SUMS & Job Summary
         env:

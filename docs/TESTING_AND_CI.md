@@ -26,7 +26,7 @@ flowchart TD
 
 1. **`python-and-i18n-checks`** checks both `values/strings.xml` and
    `values-zh/strings.xml` under `app/src/main/res`. Each key must appear once per
-   locale with non-empty text. Both launcher names must be `Spool SnapTap`. The checker compares
+   locale with non-empty text. Launcher names must be `Spool SnapTap` (EN) and `耗材拍碰` (ZH). The checker compares
    argument positions, counts, conversions, flags, widths and precision, including
    text inside markup. Translators can change `%1$s · %2$d` to `%2$d · %1$s`.
    Changing `%.1f` to `%d` fails. `%%` and `%n` consume no argument. Use
@@ -72,7 +72,7 @@ flowchart TD
    | Native code / 原生库 | Each split contains only its ABI and the OCR pipeline. Universal has all of `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`. No barcode libraries, barcode models or DataTransport artifacts. |
    | Offline data / 离线资源 | Non-empty `catalog.json`, `dumps.bin`, `LICENSE-RFID-LIBRARY-GPLv3.txt` and `UPSTREAM_NOTICE.txt` under `assets/rfid/` match the sync output byte for byte. Fresh sync also downloads BambuStudio `LICENSE` at the catalog commit. Verify `LICENSE-BAMBUSTUDIO-AGPLv3.txt` byte for byte and check both notices when present. Older offline caches may lack the fifth file. |
    | Manifest / 清单 | `aapt2` finds `android:localeConfig` and no `TransportBackendDiscovery`, `JobInfoSchedulerService` or `AlarmManagerSchedulerBroadcastReceiver`. |
-   | Launcher / 桌面名称 | Package `com.spoolsnaptap` has both `application-label` and `application-label-zh` set to `Spool SnapTap`. |
+   | Launcher / 桌面名称 | Package `com.spoolsnaptap` has `application-label` set to `Spool SnapTap` and `application-label-zh` set to `耗材拍碰`. |
 
    The job stages `Spool-SnapTap-<version>-<variant>.apk` using Gradle's output
    metadata, generates and checks `SHA256SUMS.txt`, posts sizes and hashes to the

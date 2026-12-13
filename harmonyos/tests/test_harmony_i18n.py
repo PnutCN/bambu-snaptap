@@ -6,7 +6,17 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from harmonyos.scripts.check_harmony_i18n import BRAND, INTERNET, LOCALES, MAIN, check, check_native_ocr, check_resources, read_strings
+from harmonyos.scripts.check_harmony_i18n import (
+    BRAND,
+    BRAND_BY_LOCALE,
+    INTERNET,
+    LOCALES,
+    MAIN,
+    check,
+    check_native_ocr,
+    check_resources,
+    read_strings,
+)
 
 
 class HarmonyResourceTests(unittest.TestCase):
@@ -21,7 +31,13 @@ class HarmonyResourceTests(unittest.TestCase):
             {"name": "message", "value": "%s %d %%"},
         ]
         for locale in LOCALES:
-            self.write(locale, self.rows)
+            self.write(locale, self.rows_for(locale))
+
+    def rows_for(self, locale):
+        return [
+            {"name": "entry_ability_label", "value": BRAND_BY_LOCALE[locale]},
+            *self.rows[1:],
+        ]
 
     def path(self, locale):
         return self.root / "resources" / locale / "element/string.json"
@@ -60,46 +76,52 @@ class HarmonyResourceTests(unittest.TestCase):
         self.assertGreater(count, 0)
 
     def test_missing_manifest_and_indexed_reordering(self):
-        self.rows[-1]["value"] = "%2$d %1$s %%"
-        self.write("zh_CN", self.rows)
+        rows = self.rows_for("zh_CN")
+        rows[-1] = {"name": "message", "value": "%2$d %1$s %%"}
+        self.write("zh_CN", rows)
         self.assertEqual(check(self.root), (4, []))
 
     def test_placeholders(self):
         for value in ("%s", "%d %s", "%d %d", "%s %d %d", "%2$s %1$d", "%%s %d"):
             with self.subTest(value=value):
-                self.rows[-1]["value"] = value
-                self.write("en_US", self.rows)
+                rows = self.rows_for("en_US")
+                rows[-1] = {"name": "message", "value": value}
+                self.write("en_US", rows)
                 self.rejected("placeholder mismatch")
 
     def test_missing_extra_and_duplicate_keys(self):
-        self.write("zh_CN", self.rows[:-1])
+        rows = self.rows_for("zh_CN")
+        self.write("zh_CN", rows[:-1])
         self.rejected("missing key message")
-        self.write("zh_CN", self.rows + [{"name": "extra", "value": "x"}])
+        self.write("zh_CN", rows + [{"name": "extra", "value": "x"}])
         self.rejected("extra key extra")
-        self.write("zh_CN", self.rows * 2)
+        self.write("zh_CN", rows * 2)
         self.rejected("duplicate key")
 
     def test_invalid_value(self):
         for value in ("  ", None, 9):
             with self.subTest(value=value):
-                self.rows[-1]["value"] = value
-                self.write("base", self.rows)
+                rows = self.rows_for("base")
+                rows[-1] = {"name": "message", "value": value}
+                self.write("base", rows)
                 self.rejected("empty or invalid")
 
     def test_brand_in_every_locale(self):
-        self.rows[0]["value"] = "Other"
         for locale in LOCALES:
             with self.subTest(locale=locale):
-                self.write(locale, self.rows)
-                self.rejected(f"{locale}/element/string.json: entry_ability_label")
+                bad = self.rows_for(locale)
+                bad[0] = {"name": "entry_ability_label", "value": "Other"}
+                self.write(locale, bad)
+                self.rejected(f"{locale}/element/string.json: entry_ability_label must be {BRAND_BY_LOCALE[locale]}")
+                self.write(locale, self.rows_for(locale))
 
     def test_appscope_brand_and_duplicate_entry_name(self):
         for locale in LOCALES:
             self.write(locale, [{"name": "app_name", "value": "Other"}])
             errors = []
-            read_strings(self.path(locale), errors, "app_name")
-            self.assertIn("app_name must be Spool SnapTap", errors[0])
-            self.write(locale, self.rows + [{"name": "app_name", "value": BRAND}])
+            read_strings(self.path(locale), errors, "app_name", locale=locale)
+            self.assertIn(f"app_name must be {BRAND_BY_LOCALE[locale]}", errors[0])
+            self.write(locale, self.rows_for(locale) + [{"name": "app_name", "value": BRAND_BY_LOCALE[locale]}])
         self.rejected("app_name belongs in AppScope")
 
     def test_launcher_pngs_match(self):
@@ -133,7 +155,7 @@ class HarmonyResourceTests(unittest.TestCase):
 
     def test_referenced_and_required_resources(self):
         for locale in LOCALES:
-            self.write(locale, self.rows[:1])
+            self.write(locale, self.rows_for(locale)[:1])
         (self.root / "ets").mkdir()
         (self.root / "ets/Example.ets").write_text("Text($r('app.string.unbound'))", encoding="utf-8")
         for name in ("reason_camera", "reason_nfc_tag", "unbound"):

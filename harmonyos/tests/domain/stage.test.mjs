@@ -14,9 +14,10 @@ test('Stage product targets API 12 and requests only NFC tag and in-use camera a
   assert.equal(app.versionCode, 1000000)
   assert.equal(app.versionName, '1.0.0')
   assert.equal(app.label, '$string:app_name')
+  const expectedNames = { base: '耗材拍碰', zh_CN: '耗材拍碰', en_US: 'Spool SnapTap' }
   for (const locale of ['base', 'zh_CN', 'en_US']) {
     const { string } = config('AppScope/resources/' + locale + '/element/string.json')
-    assert.equal(string.find(s => s.name === 'app_name').value, 'Spool SnapTap')
+    assert.equal(string.find(s => s.name === 'app_name').value, expectedNames[locale])
   }
   assert.equal(config('build-profile.json5').app.products[0].compatibleSdkVersion, '5.0.0(12)')
   const manifest = config('entry/src/main/module.json5').module

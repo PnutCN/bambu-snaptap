@@ -46,8 +46,12 @@ import com.bambusnaptap.R
 import com.bambusnaptap.data.CuidAccessMode
 import com.bambusnaptap.data.TargetTagType
 import com.bambusnaptap.nfc.NfcHardwareSupport
+import com.bambusnaptap.nfc.protocols.PrinterEcosystem
+import com.bambusnaptap.ui.components.EcosystemPicker
+import com.bambusnaptap.ui.components.EcosystemSetting
 import com.bambusnaptap.ui.components.BadgeTone
 import com.bambusnaptap.ui.components.HarmonyCard
+import com.bambusnaptap.ui.components.HarmonySheetHeader
 import com.bambusnaptap.ui.components.HarmonyHairlineDivider
 import com.bambusnaptap.ui.components.HarmonySecondaryButton
 import com.bambusnaptap.ui.components.HarmonySubHeader
@@ -74,6 +78,18 @@ fun SettingsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val s = state.settings
     val colors = HarmonyTheme.colors
+    val ams = s.selectedEcosystem == PrinterEcosystem.AMS_COMPATIBLE
+    var choosingProtocol by rememberSaveable { mutableStateOf(false) }
+    if (choosingProtocol) {
+        EcosystemPicker(
+            selected = s.selectedEcosystem,
+            onSelect = {
+                viewModel.setSelectedEcosystem(it)
+                choosingProtocol = false
+            },
+            onDismiss = { choosingProtocol = false },
+        )
+    }
     var legalDialogKind by rememberSaveable { mutableStateOf<String?>(null) }
 
     Column(
@@ -84,65 +100,68 @@ fun SettingsScreen(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Section 1: NFC Tag Target & Access-Bit Mode
-        Column {
-            HarmonySubHeader(stringResource(R.string.settings_section_tag_type))
-            HarmonyCard(contentPadding = PaddingValues(vertical = 4.dp)) {
-                TagTypeSettingRow(
-                    selected = s.tagType == TargetTagType.FUID,
-                    title = stringResource(R.string.settings_fuid_title),
-                    badgeText = stringResource(R.string.settings_fuid_badge),
-                    badgeTone = BadgeTone.SAFE,
-                    subtitle = stringResource(R.string.settings_fuid_sub),
-                    onClick = { viewModel.setTagType(TargetTagType.FUID) },
-                )
-                HarmonyHairlineDivider()
-                TagTypeSettingRow(
-                    selected = s.tagType == TargetTagType.CUID,
-                    title = stringResource(R.string.settings_cuid_title),
-                    badgeText = stringResource(R.string.settings_cuid_badge),
-                    badgeTone = BadgeTone.WARN,
-                    subtitle = stringResource(R.string.settings_cuid_sub),
-                    onClick = { viewModel.setTagType(TargetTagType.CUID) },
-                )
-            }
-        }
-
-        if (s.tagType == TargetTagType.CUID) {
+        EcosystemSetting(s.selectedEcosystem) { choosingProtocol = true }
+        if (ams) {
+            // Section 1: NFC Tag Target & Access-Bit Mode
             Column {
-                HarmonySubHeader(stringResource(R.string.settings_section_cuid_acl))
+                HarmonySubHeader(stringResource(R.string.settings_section_tag_type))
                 HarmonyCard(contentPadding = PaddingValues(vertical = 4.dp)) {
-                    CuidModeRow(
-                        selected = s.cuidAccessMode == CuidAccessMode.REUSABLE_8F0787,
-                        title = stringResource(R.string.settings_cuid_8f_title),
-                        subtitle = stringResource(R.string.settings_cuid_8f_sub),
-                        accent = colors.alertText,
-                        onClick = { viewModel.setCuidAccessMode(CuidAccessMode.REUSABLE_8F0787) },
+                    TagTypeSettingRow(
+                        selected = s.tagType == TargetTagType.FUID,
+                        title = stringResource(R.string.settings_fuid_title),
+                        badgeText = stringResource(R.string.settings_fuid_badge),
+                        badgeTone = BadgeTone.SAFE,
+                        subtitle = stringResource(R.string.settings_fuid_sub),
+                        onClick = { viewModel.setTagType(TargetTagType.FUID) },
                     )
                     HarmonyHairlineDivider()
-                    CuidModeRow(
-                        selected = s.cuidAccessMode == CuidAccessMode.FULL_LOCK_07878F,
-                        title = stringResource(R.string.settings_cuid_07_title),
-                        subtitle = stringResource(R.string.settings_cuid_07_sub),
-                        accent = colors.warningText,
-                        onClick = { viewModel.setCuidAccessMode(CuidAccessMode.FULL_LOCK_07878F) },
+                    TagTypeSettingRow(
+                        selected = s.tagType == TargetTagType.CUID,
+                        title = stringResource(R.string.settings_cuid_title),
+                        badgeText = stringResource(R.string.settings_cuid_badge),
+                        badgeTone = BadgeTone.WARN,
+                        subtitle = stringResource(R.string.settings_cuid_sub),
+                        onClick = { viewModel.setTagType(TargetTagType.CUID) },
                     )
-                    HarmonyHairlineDivider()
-                    CuidModeRow(
-                        selected = s.cuidAccessMode == CuidAccessMode.ORIGINAL_878787,
-                        title = stringResource(R.string.settings_cuid_87_title),
-                        subtitle = stringResource(R.string.settings_cuid_87_sub),
-                        accent = colors.confirmText,
-                        onClick = { viewModel.setCuidAccessMode(CuidAccessMode.ORIGINAL_878787) },
-                    )
-                    if (s.cuidAccessMode == CuidAccessMode.FULL_LOCK_07878F) {
-                        HarmonyHairlineDivider()
-                        HarmonySwitchRow(
-                            title = stringResource(R.string.settings_cuid_07_guard_title),
-                            subtitle = stringResource(R.string.settings_cuid_07_guard_sub),
-                            checked = s.confirmFullLockCuid,
-                            onCheckedChange = viewModel::setConfirmFullLockCuid,
+                }
+            }
+
+            if (s.tagType == TargetTagType.CUID) {
+                Column {
+                    HarmonySubHeader(stringResource(R.string.settings_section_cuid_acl))
+                    HarmonyCard(contentPadding = PaddingValues(vertical = 4.dp)) {
+                        CuidModeRow(
+                            selected = s.cuidAccessMode == CuidAccessMode.REUSABLE_8F0787,
+                            title = stringResource(R.string.settings_cuid_8f_title),
+                            subtitle = stringResource(R.string.settings_cuid_8f_sub),
+                            accent = colors.alertText,
+                            onClick = { viewModel.setCuidAccessMode(CuidAccessMode.REUSABLE_8F0787) },
                         )
+                        HarmonyHairlineDivider()
+                        CuidModeRow(
+                            selected = s.cuidAccessMode == CuidAccessMode.FULL_LOCK_07878F,
+                            title = stringResource(R.string.settings_cuid_07_title),
+                            subtitle = stringResource(R.string.settings_cuid_07_sub),
+                            accent = colors.warningText,
+                            onClick = { viewModel.setCuidAccessMode(CuidAccessMode.FULL_LOCK_07878F) },
+                        )
+                        HarmonyHairlineDivider()
+                        CuidModeRow(
+                            selected = s.cuidAccessMode == CuidAccessMode.ORIGINAL_878787,
+                            title = stringResource(R.string.settings_cuid_87_title),
+                            subtitle = stringResource(R.string.settings_cuid_87_sub),
+                            accent = colors.confirmText,
+                            onClick = { viewModel.setCuidAccessMode(CuidAccessMode.ORIGINAL_878787) },
+                        )
+                        if (s.cuidAccessMode == CuidAccessMode.FULL_LOCK_07878F) {
+                            HarmonyHairlineDivider()
+                            HarmonySwitchRow(
+                                title = stringResource(R.string.settings_cuid_07_guard_title),
+                                subtitle = stringResource(R.string.settings_cuid_07_guard_sub),
+                                checked = s.confirmFullLockCuid,
+                                onCheckedChange = viewModel::setConfirmFullLockCuid,
+                            )
+                        }
                     }
                 }
             }
@@ -152,34 +171,36 @@ fun SettingsScreen(
         Column {
             HarmonySubHeader(stringResource(R.string.settings_section_workflow))
             HarmonyCard(contentPadding = PaddingValues(vertical = 4.dp)) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_default_tag_count),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = colors.textPrimary,
+                if (ams) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_default_tag_count),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = colors.textPrimary,
+                        )
+                        SegmentedPillToggle(
+                            options = listOf(
+                                2 to stringResource(R.string.settings_tag_count_dual),
+                                1 to stringResource(R.string.settings_tag_count_single),
+                            ),
+                            selected = s.defaultTagCount,
+                            onSelect = viewModel::setDefaultTagCount,
+                        )
+                    }
+                    HarmonyHairlineDivider()
+                    HarmonySwitchRow(
+                        title = stringResource(R.string.settings_mirror_title),
+                        subtitle = stringResource(R.string.settings_mirror_sub),
+                        checked = s.allowSameSpoolMirror,
+                        onCheckedChange = viewModel::setAllowSameSpoolMirror,
                     )
-                    SegmentedPillToggle(
-                        options = listOf(
-                            2 to stringResource(R.string.settings_tag_count_dual),
-                            1 to stringResource(R.string.settings_tag_count_single),
-                        ),
-                        selected = s.defaultTagCount,
-                        onSelect = viewModel::setDefaultTagCount,
-                    )
+                    HarmonyHairlineDivider()
                 }
-                HarmonyHairlineDivider()
-                HarmonySwitchRow(
-                    title = stringResource(R.string.settings_mirror_title),
-                    subtitle = stringResource(R.string.settings_mirror_sub),
-                    checked = s.allowSameSpoolMirror,
-                    onCheckedChange = viewModel::setAllowSameSpoolMirror,
-                )
-                HarmonyHairlineDivider()
                 HarmonySwitchRow(
                     title = stringResource(R.string.settings_haptics_title),
                     subtitle = stringResource(R.string.settings_haptics_sub),
@@ -207,7 +228,10 @@ fun SettingsScreen(
         Column {
             HarmonySubHeader(stringResource(R.string.settings_section_diag))
             HarmonyCard(contentPadding = PaddingValues(16.dp)) {
-                val (hwLabelRes, hwTone) = NfcStrings.hardwareStatusBadge(nfcHardwareSupport)
+                val (hwLabelRes, hwTone) = if (!s.selectedEcosystem.requiresMifareClassic &&
+                    nfcHardwareSupport != NfcHardwareSupport.NO_NFC_HARDWARE &&
+                    nfcHardwareSupport != NfcHardwareSupport.NFC_DISABLED
+                ) R.string.protocol_nfc_ready to BadgeTone.SAFE else NfcStrings.hardwareStatusBadge(nfcHardwareSupport)
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -263,7 +287,7 @@ fun SettingsScreen(
                     Text(
                         text = stringResource(R.string.settings_catalog_commit, st.upstreamCommit, st.builtAt),
                         style = MaterialTheme.typography.bodySmall.tabular(monospace = true),
-                        color = colors.textTertiary,
+                        color = colors.textSecondary,
                     )
                     Spacer(Modifier.height(8.dp))
                 }
@@ -303,9 +327,11 @@ fun SettingsScreen(
             else R.string.settings_dialog_gpl_title,
         )
         val body = if (kind == "notice") {
-            state.upstreamNotice.ifBlank { "Data sourced from Bambu-Lab-RFID-Library (GPLv3) and BambuStudio color codes." }
+            // Older generated datasets embed the previous application name in the notice.
+            state.upstreamNotice.replace("Bambu SnapTap", stringResource(R.string.app_name))
+                .ifBlank { stringResource(R.string.settings_license_summary) }
         } else {
-            state.rfidLicenseText.ifBlank { "GNU GENERAL PUBLIC LICENSE Version 3 — see upstream repository." }
+            state.rfidLicenseText.ifBlank { stringResource(R.string.settings_dialog_gpl_title) }
         }
         val paragraphs = remember(body) {
             body.split("\n\n").map { it.trim() }.filter { it.isNotEmpty() }
@@ -315,10 +341,9 @@ fun SettingsScreen(
             shape = RoundedCornerShape(32.dp),
             containerColor = colors.card,
             title = {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = colors.textPrimary,
+                HarmonySheetHeader(
+                    title = title,
+                    onClose = { legalDialogKind = null },
                 )
             },
             text = {

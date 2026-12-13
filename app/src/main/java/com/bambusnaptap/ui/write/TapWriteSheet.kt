@@ -61,7 +61,10 @@ import com.bambusnaptap.nfc.CuidBlock0SelfTestResult
 import com.bambusnaptap.nfc.TagTargetType
 import com.bambusnaptap.nfc.WritePhase
 import com.bambusnaptap.nfc.WriteProgress
+import com.bambusnaptap.nfc.protocols.PrinterEcosystem
 import com.bambusnaptap.ui.components.BadgeTone
+import com.bambusnaptap.ui.components.EcosystemChip
+import com.bambusnaptap.ui.components.EcosystemPicker
 import com.bambusnaptap.ui.components.DualTagPlacementGraphic
 import com.bambusnaptap.ui.components.HarmonyCard
 import com.bambusnaptap.ui.components.HarmonyHairlineDivider
@@ -185,12 +188,25 @@ fun TapWriteSheet(
                 },
             )
 
+            val chooseProtocol: (() -> Unit)? = if (state.canSwitchConfigBeforeFirstWrite) {
+                {
+                    showQuickModePicker = false
+                    viewModel.showEcosystemPicker(true)
+                }
+            } else null
+            if (state.settings.selectedEcosystem != PrinterEcosystem.AMS_COMPATIBLE) {
+                EcosystemChip(state.settings.selectedEcosystem, chooseProtocol)
+                ProtocolWriteCard(state, viewModel::editProtocolWrite, handleDismissAttempt)
+                return@Column
+            }
+
             // 2. Mode & Tag-Count Bar (editable before Tag 1 is written)
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                EcosystemChip(state.settings.selectedEcosystem, chooseProtocol)
                 val modeTone = when {
                     state.hasAnyLeakyCuid -> BadgeTone.DANGER
                     state.effectiveTagType == TagTargetType.FUID -> BadgeTone.SAFE
@@ -199,7 +215,8 @@ fun TapWriteSheet(
                 }
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
+                        .defaultMinSize(minHeight = 40.dp)
+                        .clip(RoundedCornerShape(20.dp))
                         .clickable(enabled = state.canSwitchConfigBeforeFirstWrite) {
                             showQuickModePicker = !showQuickModePicker
                         }
@@ -226,6 +243,8 @@ fun TapWriteSheet(
                             ),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             color = colors.brand,
                         )
                     }
@@ -448,6 +467,14 @@ fun TapWriteSheet(
         }
     }
 
+    if (state.choosingEcosystem) {
+        EcosystemPicker(
+            selected = state.settings.selectedEcosystem,
+            onSelect = viewModel::selectEcosystem,
+            onDismiss = { viewModel.showEcosystemPicker(false) },
+        )
+    }
+
     // Bug #4 Fix: Explicit 32dp HarmonyOS confirmation AlertDialog before abandoning tear/re-tap recovery
     if (showAbandonConfirmDialog) {
         AlertDialog(
@@ -455,10 +482,9 @@ fun TapWriteSheet(
             shape = RoundedCornerShape(32.dp),
             containerColor = colors.card,
             title = {
-                Text(
-                    text = stringResource(R.string.write_abandon_dialog_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = colors.textPrimary,
+                HarmonySheetHeader(
+                    title = stringResource(R.string.write_abandon_dialog_title),
+                    onClose = { showAbandonConfirmDialog = false },
                 )
             },
             text = {
@@ -1032,7 +1058,7 @@ private fun ExhaustedPoolCard(
 
 /**
  * WCAG-AA (`>= 4.8:1`) crimson container fill for solid danger buttons with `contentColor = Color.White`:
- * - Light: `#C52814` (`colors.warningText`) -> 5.69:1 with White
+ * - Light: warningText with White
  * - Dark: `#D13222` -> 5.01:1 with White (and >= 3.49:1 against dark sheet/card surfaces)
  */
 private fun dangerFilledButtonColor(colors: HarmonyColors): Color =

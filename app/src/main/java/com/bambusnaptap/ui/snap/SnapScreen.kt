@@ -63,6 +63,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bambusnaptap.R
+import com.bambusnaptap.nfc.protocols.PrinterEcosystem
 import com.bambusnaptap.data.FilamentVariant
 import com.bambusnaptap.ui.components.HarmonyCircularIconButton
 import com.bambusnaptap.ui.components.HarmonyPrimaryButton
@@ -90,6 +91,7 @@ import java.util.concurrent.TimeUnit
  */
 @Composable
 fun SnapScreen(
+    ecosystem: PrinterEcosystem,
     viewModel: SnapViewModel,
     hasCameraPermission: Boolean,
     isCameraPermissionPermanentlyDenied: Boolean,
@@ -506,7 +508,7 @@ fun SnapScreen(
             if (topCandidates.isNotEmpty()) {
                 val top1 = topCandidates.first()
                 val top1Cap = uiState.capacities[top1.variant.id]
-                val top1IsWritable = (top1Cap?.totalDumps ?: top1.variant.dumps.size) > 0
+                val top1IsWritable = ecosystem != PrinterEcosystem.AMS_COMPATIBLE || (top1Cap?.totalDumps ?: top1.variant.dumps.size) > 0
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -594,7 +596,7 @@ fun SnapScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = stringResource(if (top1IsWritable) R.string.snap_quick_write else R.string.snap_quick_view),
+                            text = stringResource(if (top1IsWritable && !ecosystem.isReadOnlyOnStockFirmware) R.string.snap_quick_write else R.string.snap_quick_view),
                             color = HarmonyDarkColors.brandOnColor,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
@@ -669,6 +671,7 @@ fun SnapScreen(
     // 5. Frozen Candidate Confirmation Sheet (Top 3–5 Swatches)
     if (uiState.showCandidateSheet) {
         CandidateSheet(
+            ecosystem = ecosystem,
             uiState = uiState,
             onSelectMaterialOverride = viewModel::selectMaterialOverride,
             onSelectVariant = { variant ->

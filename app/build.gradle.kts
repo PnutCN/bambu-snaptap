@@ -19,7 +19,7 @@ android {
     val resolvedVersionCode = System.getenv("ANDROID_VERSION_CODE")?.trim()?.toIntOrNull() ?: 1
 
     defaultConfig {
-        applicationId = "com.bambusnaptap"
+        applicationId = "com.spoolsnaptap"
         minSdk = 26
         targetSdk = 35
         versionCode = resolvedVersionCode
@@ -161,5 +161,6 @@ dependencies {
 
     // JVM Unit Tests
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.xerial:sqlite-jdbc:3.41.2.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
 }

@@ -8,6 +8,7 @@ import com.bambusnaptap.data.AppSettings
 import com.bambusnaptap.data.CatalogStats
 import com.bambusnaptap.data.CuidAccessMode
 import com.bambusnaptap.data.TargetTagType
+import com.bambusnaptap.nfc.protocols.PrinterEcosystem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,6 +57,10 @@ class SettingsViewModel(
                 )
             }
         }
+    }
+
+    fun setSelectedEcosystem(ecosystem: PrinterEcosystem) {
+        viewModelScope.launch { container.settingsDataStore.setSelectedEcosystem(ecosystem) }
     }
 
     fun setTagType(type: TargetTagType) {

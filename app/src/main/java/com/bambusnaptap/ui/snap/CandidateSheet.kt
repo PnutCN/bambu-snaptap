@@ -34,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.bambusnaptap.R
+import com.bambusnaptap.nfc.protocols.PrinterEcosystem
 import com.bambusnaptap.data.FilamentVariant
 import com.bambusnaptap.domain.MatchCandidate
 import com.bambusnaptap.domain.MatchMode
@@ -64,6 +65,7 @@ import com.bambusnaptap.ui.theme.tabular
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CandidateSheet(
+    ecosystem: PrinterEcosystem,
     uiState: SnapUiState,
     onSelectMaterialOverride: (String?) -> Unit,
     onSelectVariant: (FilamentVariant) -> Unit,
@@ -233,6 +235,7 @@ fun CandidateSheet(
                             rank = index + 1,
                             candidate = candidate,
                             isZh = isZh,
+                            ecosystem = ecosystem,
                             capacity = capacity,
                             sampleWeightOnlyG = uiState.sampleWeightByVariant[candidate.variant.id],
                             closestWritable = closestWritable,
@@ -259,6 +262,7 @@ private fun CandidateSwatchCard(
     rank: Int,
     candidate: MatchCandidate,
     isZh: Boolean,
+    ecosystem: PrinterEcosystem,
     capacity: VariantCapacity?,
     sampleWeightOnlyG: Int?,
     closestWritable: FilamentVariant?,
@@ -268,7 +272,8 @@ private fun CandidateSwatchCard(
     val colors = HarmonyTheme.colors
     val isTop = rank == 1
     val totalDumps = capacity?.totalDumps ?: variant.dumps.size
-    val isWritable = totalDumps > 0
+    val ams = ecosystem == PrinterEcosystem.AMS_COMPATIBLE
+    val canSelect = !ams || totalDumps > 0
     val primaryName = variant.primaryDisplayName(isZh)
     val secondaryName = variant.secondaryDisplayName(isZh)
     val reasonLabel = MatchStrings.matchReason(candidate).asString()
@@ -276,7 +281,7 @@ private fun CandidateSwatchCard(
     HarmonyCard(
         containerColor = if (isTop) colors.brandTint else colors.card,
         border = if (isTop) BorderStroke(1.dp, colors.brand.copy(alpha = 0.55f)) else null,
-        onClick = if (isWritable) {
+        onClick = if (canSelect) {
             { onSelectVariant(variant) }
         } else {
             null
@@ -355,7 +360,7 @@ private fun CandidateSwatchCard(
                         text = "${candidate.scorePercent}% · $reasonLabel",
                         tone = if (candidate.scorePercent >= 80) BadgeTone.SAFE else BadgeTone.INFO,
                     )
-                    if (capacity != null) {
+                    if (ams && capacity != null) {
                         SpoolCapacityBadge(
                             maxNewDualTagSpools = capacity.maxNewDualTagSpools,
                             maxNewSingleTagSpools = capacity.maxNewSingleTagSpools,
@@ -366,9 +371,9 @@ private fun CandidateSwatchCard(
                 }
             }
 
-            if (isWritable) {
+            if (canSelect) {
                 Text(
-                    text = stringResource(R.string.candidate_action_write),
+                    text = stringResource(if (ecosystem.isReadOnlyOnStockFirmware) R.string.protocol_view else R.string.candidate_action_write),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.brand,
@@ -378,7 +383,7 @@ private fun CandidateSwatchCard(
         }
 
         // Official-only (0-dump) variant helper: 1-tap same-material closest writable substitute
-        if (!isWritable) {
+        if (!canSelect) {
             Spacer(Modifier.height(10.dp))
             HarmonyHairlineDivider(horizontalInset = 0.dp)
             Spacer(Modifier.height(8.dp))

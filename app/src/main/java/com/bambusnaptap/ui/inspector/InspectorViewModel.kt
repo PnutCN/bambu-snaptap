@@ -1,5 +1,6 @@
 package com.bambusnaptap.ui.inspector
 
+import android.nfc.Tag
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -16,6 +17,9 @@ import com.bambusnaptap.nfc.TagClassification
 import com.bambusnaptap.nfc.TagProbe
 import com.bambusnaptap.nfc.TagProbeResult
 import com.bambusnaptap.nfc.WipeOutcome
+import com.bambusnaptap.nfc.protocols.PrinterEcosystem
+import com.bambusnaptap.nfc.protocols.ProtocolAdapterRegistry
+import com.bambusnaptap.nfc.protocols.UnifiedDecodedTag
 import com.bambusnaptap.ui.i18n.MatchStrings
 import com.bambusnaptap.ui.i18n.NfcStrings
 import com.bambusnaptap.ui.i18n.UiText
@@ -44,6 +48,8 @@ data class InspectorBanner(
 )
 
 data class InspectorUiState(
+    val ecosystem: PrinterEcosystem = PrinterEcosystem.AMS_COMPATIBLE,
+    val decodedTag: UnifiedDecodedTag? = null,
     val isBusy: Boolean = false,
     val runBlock0SelfTestOnScan: Boolean = true,
     val pendingAction: PendingInspectorAction = PendingInspectorAction.INSPECT_ONLY,
@@ -77,8 +83,38 @@ class InspectorViewModel(
     init {
         viewModelScope.launch {
             container.settingsDataStore.settingsFlow.collectLatest { s ->
+                if (settings.selectedEcosystem != s.selectedEcosystem) {
+                    lastScannedRawData48 = null
+                    _uiState.update {
+                        InspectorUiState(ecosystem = s.selectedEcosystem, runBlock0SelfTestOnScan = it.runBlock0SelfTestOnScan)
+                    }
+                }
                 settings = s
             }
+        }
+    }
+
+    fun onProtocolTag(ecosystem: PrinterEcosystem, tag: Tag) {
+        val state = _uiState.value
+        val reading = state.copy(isBusy = true, decodedTag = null, banner = null)
+        if (state.ecosystem != ecosystem || state.isBusy || !_uiState.compareAndSet(state, reading)) return
+        viewModelScope.launch(container.nfcController.nfcDispatcher) {
+            container.feedbackController.onTagContact(settings.hapticsEnabled)
+            val decoded = try {
+                ProtocolAdapterRegistry.default.inspect(ecosystem, tag)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            val error = if (decoded == null) {
+                InspectorBanner(
+                    title = UiText.Res(R.string.inspector_banner_err_title),
+                    body = UiText.Res(R.string.protocol_unrecognized),
+                    isError = true,
+                )
+            } else null
+            _uiState.compareAndSet(reading, reading.copy(isBusy = false, decodedTag = decoded, banner = error))
         }
     }
 
@@ -256,6 +292,10 @@ class InspectorViewModel(
      * Executed directly on `nfcController.nfcDispatcher` (single-threaded background I/O).
      */
     suspend fun onTagEvent(event: NfcTagEvent) {
+        if (settings.selectedEcosystem != PrinterEcosystem.AMS_COMPATIBLE) {
+            if (event is NfcTagEvent.MifareTagDiscovered) runCatching { event.io.close() }
+            return
+        }
         val haptics = settings.hapticsEnabled
         val sound = settings.soundEnabled
 

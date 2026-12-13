@@ -4,7 +4,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 
 /**
- * Official HarmonyOS NEXT Color Token palette mapped for Bambu SnapTap.
+ * Official HarmonyOS NEXT Color Token palette mapped for Spool SnapTap.
  * Follows the HarmonyOS NEXT Design System Color & Dark Mode specification.
  *
  * APP-P1-8 & P2 Contrast Fixes (HarmonyOS 2.1.4.1 / WCAG AA >= 4.5:1):
@@ -15,7 +15,7 @@ import androidx.compose.ui.graphics.Color
 @Immutable
 data class HarmonyColors(
     val isDark: Boolean,
-    // Custom App Brand (Bambu Jade) + 10% / 20% emphasize tints
+    // Custom App Brand (Jade) + 10% / 20% emphasize tints
     val brand: Color,
     val brandOnColor: Color,
     val brandTint: Color,
@@ -54,21 +54,21 @@ data class HarmonyColors(
 
 val HarmonyLightColors = HarmonyColors(
     isDark = false,
-    brand = Color(0xFF009E3D),
+    brand = Color(0xFF006728),
     brandOnColor = Color.White,
     brandTint = Color(0x19009E3D),
     brandTintStrong = Color(0x33009E3D),
     info = Color(0xFF0A59F7),
-    infoText = Color(0xFF0A59F7),     // 5.14:1 on infoTint
+    infoText = Color(0xFF094CD4),
     infoTint = Color(0x190A59F7),
     confirm = Color(0xFF64BB5C),
-    confirmText = Color(0xFF1F7A36),  // 5.10:1 on confirmTint
+    confirmText = Color(0xFF18692D),
     confirmTint = Color(0x1F64BB5C),
     alert = Color(0xFFED6F21),
-    alertText = Color(0xFFAD4700),    // 4.99:1 on alertTint (#FDEDE4) — fixes 2.67:1 failure
+    alertText = Color(0xFF993C00),
     alertTint = Color(0x1FED6F21),
     warning = Color(0xFFE84026),
-    warningText = Color(0xFFC52814),  // 4.83:1 on warningTint (#FCE8E5)
+    warningText = Color(0xFFAC2012),
     warningTint = Color(0x1FE84026),
     canvas = Color(0xFFF1F3F5), // 雪域灰 background_secondary
     card = Color(0xFFFFFFFF),   // comp_background_primary

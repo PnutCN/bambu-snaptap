@@ -21,6 +21,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bambusnaptap.R
+import com.bambusnaptap.nfc.protocols.PrinterEcosystem
 import com.bambusnaptap.data.FilamentVariant
 import com.bambusnaptap.domain.VariantCapacity
 import com.bambusnaptap.ui.components.BadgeTone
@@ -60,11 +62,15 @@ import com.bambusnaptap.ui.theme.tabular
  */
 @Composable
 fun CatalogScreen(
+    ecosystem: PrinterEcosystem,
     viewModel: CatalogViewModel,
     onSelectVariant: (FilamentVariant) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(ecosystem) {
+        if (ecosystem != PrinterEcosystem.AMS_COMPATIBLE) viewModel.setFilterMode(CatalogFilterMode.ALL_OFFICIAL)
+    }
     val colors = HarmonyTheme.colors
     val isZh = isChineseLocale()
 
@@ -82,7 +88,7 @@ fun CatalogScreen(
         )
 
         // All Official (348) vs Writable Built-in + Imported Segmented Toggle
-        if (state.totalVariantCount > 0) {
+        if (ecosystem == PrinterEcosystem.AMS_COMPATIBLE && state.totalVariantCount > 0) {
             SegmentedPillToggle(
                 options = listOf(
                     CatalogFilterMode.ALL_OFFICIAL to stringResource(R.string.catalog_filter_all, state.totalVariantCount),
@@ -228,6 +234,7 @@ fun CatalogScreen(
                         CatalogVariantCard(
                             variant = variant,
                             isZh = isZh,
+                            ecosystem = ecosystem,
                             capacity = capacity,
                             sampleWeightOnlyG = state.sampleWeightByVariant[variant.id],
                             closestWritable = closestWritable,
@@ -245,6 +252,7 @@ fun CatalogScreen(
 private fun CatalogVariantCard(
     variant: FilamentVariant,
     isZh: Boolean,
+    ecosystem: PrinterEcosystem,
     capacity: VariantCapacity?,
     sampleWeightOnlyG: Int?,
     closestWritable: FilamentVariant?,
@@ -252,12 +260,13 @@ private fun CatalogVariantCard(
 ) {
     val colors = HarmonyTheme.colors
     val totalDumps = capacity?.totalDumps ?: variant.dumps.size
-    val isWritable = totalDumps > 0
+    val ams = ecosystem == PrinterEcosystem.AMS_COMPATIBLE
+    val canSelect = !ams || totalDumps > 0
     val primaryName = variant.primaryDisplayName(isZh)
     val secondaryName = variant.secondaryDisplayName(isZh)
 
     HarmonyCard(
-        onClick = if (isWritable) {
+        onClick = if (canSelect) {
             { onSelectVariant(variant) }
         } else {
             null
@@ -318,7 +327,9 @@ private fun CatalogVariantCard(
                             modifier = Modifier.align(Alignment.CenterVertically),
                         )
                     }
-                    val meta = if (variant.minHotendC > 0 && variant.maxHotendC > 0) {
+                    val meta = if (!ams) {
+                        stringResource(ecosystem.badgeRes)
+                    } else if (variant.minHotendC > 0 && variant.maxHotendC > 0) {
                         stringResource(
                             R.string.catalog_hotend_and_dumps,
                             variant.minHotendC,
@@ -336,7 +347,7 @@ private fun CatalogVariantCard(
                     )
                 }
 
-                if (capacity != null) {
+                if (ams && capacity != null) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -357,9 +368,9 @@ private fun CatalogVariantCard(
                 }
             }
 
-            if (isWritable) {
+            if (canSelect) {
                 Text(
-                    text = stringResource(R.string.catalog_action_write),
+                    text = stringResource(if (ecosystem.isReadOnlyOnStockFirmware) R.string.protocol_view else R.string.catalog_action_write),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = colors.brand,
@@ -368,7 +379,7 @@ private fun CatalogVariantCard(
             }
         }
 
-        if (!isWritable) {
+        if (!canSelect) {
             Spacer(Modifier.height(10.dp))
             HarmonyHairlineDivider(horizontalInset = 0.dp)
             Spacer(Modifier.height(8.dp))

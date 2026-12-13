@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- App & Navigation -->
-    <string name="app_name">Bambu SnapTap</string>
+    <string name="app_name">Spool SnapTap</string>
     <string name="tab_snap">一拍</string>
     <string name="tab_catalog">色卡</string>
     <string name="tab_inspector">读卡</string>
@@ -29,7 +29,7 @@
     <!-- Global NFC Hardware Banners -->
     <string name="nfc_banner_disabled">NFC 未开启 · 点此前往系统设置打开</string>
     <string name="nfc_banner_open_action">去打开 →</string>
-    <string name="nfc_banner_unsupported_mifare">当前手机硬件不支持 MIFARE Classic 1K 写卡（仅可浏览目录与拍照识别）</string>
+    <string name="nfc_banner_unsupported_mifare">手机不支持 MIFARE Classic，可在设置中切换到 NTAG21x 或 ISO 15693。</string>
     <string name="nfc_banner_no_hardware">当前设备无 NFC 模块（仅可浏览色卡与拍照识别）</string>
 
     <!-- Capacity Badges & Dual-Tag Diagram -->
@@ -85,7 +85,7 @@
     <string name="snap_browse_catalog">色卡库</string>
     <string name="snap_perm_title">开启相机，体验「一拍一碰」</string>
     <string name="snap_perm_body_permanent">相机权限已被系统禁止询问，请前往应用权限设置开启相机，或直接使用离线色卡库写卡。</string>
-    <string name="snap_perm_body_normal">纯离线 OCR 文字识别 + 准星取色匹配官方耗材，所有识别均在本地完成，不上传任何图片。</string>
+    <string name="snap_perm_body_normal">通过离线文字识别和准星取色匹配耗材色卡，照片仅保留在本机。</string>
     <string name="snap_perm_open_settings">前往系统设置开启相机</string>
     <string name="snap_perm_grant">授予相机权限</string>
     <string name="snap_perm_skip_catalog">暂不开相机，浏览离线色卡库</string>
@@ -116,7 +116,7 @@
     <string name="match_reason_fallback">色卡库热门</string>
 
     <!-- Candidate Confirmation Sheet -->
-    <string name="candidate_sheet_title">选择匹配的拓竹色卡</string>
+    <string name="candidate_sheet_title">选择匹配的耗材色卡</string>
     <string name="candidate_subtitle_sticker">检测到贴纸表面 · 已按标签文字优先匹配</string>
     <string name="candidate_subtitle_fusion">OCR 文字 + CIELAB 色彩融合匹配</string>
     <string name="candidate_subtitle_color_only">纯色差 ΔE2000 匹配（可点下方材质快速筛选）</string>
@@ -158,7 +158,7 @@
     <string name="write_quick_mode_collapse">收起</string>
     <string name="write_quick_mode_switch">切换模式</string>
     <string name="write_mode_fuid_title">FUID · 87 87 87（默认推荐）</string>
-    <string name="write_mode_fuid_sub">硬件写死 UID + 拓竹原厂权限位，AMS 最稳定</string>
+    <string name="write_mode_fuid_sub">硬件写死 UID + AMS 原厂权限位，AMS 最稳定</string>
     <string name="write_mode_cuid_8f_title">CUID · 8F 07 87（实验可复写）</string>
     <string name="write_mode_cuid_8f_sub">实验性 · 建议先用单卡实测 AMS，支持擦除复用</string>
     <string name="write_mode_cuid_07_title">CUID · 07 87 8F（逻辑全锁 · 不可逆）</string>
@@ -217,7 +217,7 @@
 
     <string name="write_overwrite_title">检测到已写入的标签</string>
     <string name="write_overwrite_perm_suffix"> · 权限 %s</string>
-    <string name="write_overwrite_body">确认后将先对扇区 0 执行无损 Block 0 探测；若该卡为拓竹原厂标签或已锁 FUID，将自动回滚原权限位，零损保留原卡。</string>
+    <string name="write_overwrite_body">确认后将先对扇区 0 执行无损 Block 0 探测；若该卡为 AMS 原厂标签或已锁 FUID，将自动回滚原权限位，零损保留原卡。</string>
     <string name="write_overwrite_use_blank">换空白卡</string>
     <string name="write_overwrite_confirm_arm">擦除覆盖 (10秒)</string>
 
@@ -250,7 +250,7 @@
     <string name="write_selftest_inconclusive">⚠️ Block-0 自检通信波动，建议用读卡器复查</string>
     <string name="write_leaky_stop_title">高危拦截：第 1 片为漏写 CUID · 已暂停第 2 片</string>
     <string name="write_leaky_stop_tag_badge">第 1 片 · UID %1$s · %2$s</string>
-    <string name="write_leaky_stop_body">第 1 片写入权限位后，自检发现 Block 0 仍可被改写。装入拓竹 AMS 会触发防拷贝覆写导致标签损坏！已自动暂停第 2 片写入，避免继续浪费同批次漏写标签。</string>
+    <string name="write_leaky_stop_body">第 1 片写入权限位后，自检发现 Block 0 仍可被改写。装入 AMS 会触发防拷贝覆写导致标签损坏！已自动暂停第 2 片写入，避免继续浪费同批次漏写标签。</string>
     <string name="write_leaky_stop_locked_note">第 1 片已写入不可逆的 07 87 8F 模式（无法擦除），切勿装入 AMS！请直接报废此卡并改用 FUID。</string>
     <string name="write_leaky_stop_wipe_cta">擦除此卡并停止</string>
     <string name="write_leaky_stop_skip2_cta">停止并放弃第 2 片</string>
@@ -265,13 +265,13 @@
     <string name="write_leaky_wiped_body_reclaimed">旧 UID %1$s 已擦除还原为空白卡（新 UID %2$s · FF 07 80），台账中的 UID 也已自动回收归还可用池。建议更换 FUID 或合规 CUID 批次后再写入。</string>
     <string name="write_leaky_wiped_body_only">旧 UID %1$s 已擦除还原为空白卡（新 UID %2$s · FF 07 80）。建议更换 FUID 或合规 CUID 批次后再写入。</string>
     <string name="write_complete_leaky_danger_title">高危：检出漏写 CUID · 切勿装入 AMS</string>
-    <string name="write_complete_leaky_danger_body">尽管已写入扇区权限位，自检仍发现 Block 0 可被改写。装入拓竹 AMS 会触发防拷贝校验，直接覆写 Block 0 导致标签损坏！请切勿装入 AMS，改用 FUID 或合规 CUID 批次。</string>
+    <string name="write_complete_leaky_danger_body">尽管已写入扇区权限位，自检仍发现 Block 0 可被改写。装入 AMS 会触发防拷贝校验，直接覆写 Block 0 导致标签损坏！请切勿装入 AMS，改用 FUID 或合规 CUID 批次。</string>
     <string name="write_complete_leaky_close_cta">我已知晓，不会装入 AMS</string>
     <string name="write_complete_leaky_wipe_cta">擦除此漏写卡并回收 UID</string>
     <string name="write_complete_leaky_inspect_hint">提示：可复写 CUID（8F 07 87 / 87 87 87）也可随时前往「读卡」页擦除还原为空白卡并回收台账 UID。</string>
     <string name="write_complete_leaky_locked_hint">提示：07 87 8F 模式下扇区已锁死无法擦除，请直接报废此漏写标签并更换 FUID。</string>
     <string name="write_notice_leaky_override_title">高危警告：第 1 片为漏写 CUID</string>
-    <string name="write_notice_leaky_override_body">第 1 片（%s）未通过 Block-0 防改写自检，第 2 片极可能属于同一漏写批次。写完后切勿装入拓竹 AMS！</string>
+    <string name="write_notice_leaky_override_body">第 1 片（%s）未通过 Block-0 防改写自检，第 2 片极可能属于同一漏写批次。写完后切勿装入 AMS！</string>
     <string name="write_stock_dual_left">余 %d 卷双标</string>
     <string name="write_stock_single_left">余 %d 卷单标</string>
     <string name="write_stock_need_reclaim">需先回收空卷</string>
@@ -296,9 +296,9 @@
     <string name="write_notice_finished_early_title">已按单标完成并释放第 2 片预占 UID</string>
     <string name="write_notice_finished_early_body">后续可在台账中随时为此卷补写第 2 片标签。</string>
     <string name="write_notice_unsupported_hw_title">当前手机硬件不支持 MIFARE Classic 1K</string>
-    <string name="write_notice_unsupported_hw_body">检测到标准 1K 标签 (ATQA %1$s / SAK %2$s)，但手机 NFC 芯片缺少 Crypto-1 授权，无法写卡。</string>
+    <string name="write_notice_unsupported_hw_body">检测到 Classic 1K（ATQA %1$s / SAK %2$s）。手机不支持 Crypto-1，可改用 NTAG21x 或 ISO 15693 协议。</string>
     <string name="write_notice_unsupported_tag_title">非 MIFARE Classic 1K 标签</string>
-    <string name="write_notice_unsupported_tag_body">检测到标签技术: %s。拓竹 AMS 仅支持 13.56MHz MIFARE Classic 1K FUID/CUID 标签。</string>
+    <string name="write_notice_unsupported_tag_body">检测到标签技术: %s。AMS 仅支持 13.56MHz MIFARE Classic 1K FUID/CUID 标签。</string>
     <string name="write_notice_fulllock_required_title">请先勾选确认 07 87 8F 永久锁定</string>
     <string name="write_notice_fulllock_required_body">该模式会永久锁死 CUID 标签，勾选下方确认按钮后再贴卡。</string>
     <string name="write_notice_same_tag1_title">这是刚写完的第 1 片 (UID: %s)</string>
@@ -325,9 +325,9 @@
     <string name="nfc_err_body_perm_locked">该标签全部扇区已按 07 87 8F 永久锁定，无法擦除或覆盖。</string>
     <string name="nfc_err_detail_perm_locked_sector">扇区 %d 已按 07 87 8F 永久锁定，无法改写。</string>
     <string name="nfc_err_title_foreign">非空白/未知密钥标签</string>
-    <string name="nfc_err_body_foreign">该标签无法使用出厂默认密钥或拓竹密钥鉴权，请更换空白 FUID/CUID 标签。</string>
+    <string name="nfc_err_body_foreign">该标签无法使用出厂默认密钥或 AMS 密钥鉴权，请更换空白 FUID/CUID 标签。</string>
     <string name="nfc_err_title_readonly_b0">无法写入 Block 0（只读卡片）</string>
-    <string name="nfc_err_body_readonly_b0">Block 0 拒绝写入，可能是拓竹原厂卡、已锁 FUID 或非可改写 UID 卡片。</string>
+    <string name="nfc_err_body_readonly_b0">Block 0 拒绝写入，可能是 AMS 原厂卡、已锁 FUID 或非可改写 UID 卡片。</string>
     <string name="nfc_err_title_verify_mismatch">回读校验不一致</string>
     <string name="nfc_err_body_verify_mismatch">写入数据块或扇区权限位与回读结果不一致，请重贴或前往读卡页查验。</string>
     <string name="nfc_err_title_rf_io">NFC 通信中断</string>
@@ -342,7 +342,7 @@
     <string name="nfc_err_detail_invalid_block0">Block 0 帧头校验失败（BCC/SAK/ATQA 异常），已在写前拦截。</string>
     <string name="nfc_err_detail_invalid_trailer">计算出的扇区尾控制位校验异常，已在写前拦截。</string>
     <string name="nfc_err_detail_precheck_sector_auth">扇区 %d 未通过出厂密钥 FFFFFFFFFFFF 预检，该卡非空白卡。</string>
-    <string name="nfc_err_detail_sector0_bambu_auth">扇区 0 拓竹密钥鉴权失败，请确认是否为有效拓竹或空白标签。</string>
+    <string name="nfc_err_detail_sector0_bambu_auth">扇区 0 AMS 密钥鉴权失败，请确认是否为有效 AMS 或空白标签。</string>
     <string name="nfc_err_detail_tear_data_mismatch">扇区 %d 已有冲突数据，无法在另一张卡片上继续续写。</string>
     <string name="nfc_err_detail_sector0_block0_mismatch">扇区 0 Block 0 与目标 UID 不一致，请贴回原卡片。</string>
     <string name="nfc_err_detail_verify_key_a">回读校验时扇区 %d Key A 鉴权失败。</string>
@@ -359,7 +359,7 @@
     <!-- Tag Inspector & CUID Eraser -->
     <string name="inspector_wait_wipe">等待贴卡擦除 (%s)</string>
     <string name="inspector_wait_restore">等待贴卡恢复 87 87 87 (%s)</string>
-    <string name="inspector_wait_scan">贴近任意拓竹/空白 NFC 标签查验</string>
+    <string name="inspector_wait_scan">请将标签贴近手机</string>
     <string name="inspector_header_subtitle">自动解码 UID、耗材颜色/温度、16 扇区权限位及 AMS 防改写状态</string>
     <string name="inspector_cancel_pending">取消待执行操作，返回普通读卡</string>
     <string name="inspector_toggle_selftest">读卡时执行无损 Block-0 防改写自检</string>
@@ -367,12 +367,12 @@
     <string name="inspector_section_details">标签解析详情</string>
 
     <string name="tag_class_blank">出厂空白卡 (FF..FF)</string>
-    <string name="tag_class_bambu_878787">拓竹原厂 / FUID / CUID (87 87 87)</string>
+    <string name="tag_class_bambu_878787">AMS 原厂 / FUID / CUID (87 87 87)</string>
     <string name="tag_class_cuid_8f0787">可复写 CUID (8F 07 87)</string>
     <string name="tag_class_cuid_07878f">已逻辑全锁 CUID (07 87 8F)</string>
     <string name="tag_class_unlocked_recovery">扇区 0 未锁恢复态 (FF 07 80)</string>
     <string name="tag_class_partial_tear">写入中断残卡 (部分扇区)</string>
-    <string name="tag_class_foreign">未知密钥 / 非拓竹卡片</string>
+    <string name="tag_class_foreign">未知密钥 / 非 AMS 卡片</string>
     <string name="tag_class_unsupported">非 1K 标签</string>
 
     <string name="inspector_badge_already_in_pool">✓ 已收录于本机固件库</string>
@@ -418,7 +418,7 @@
     <string name="import_err_invalid_sak">Block 0 SAK 异常（非标准 MIFARE Classic 1K 0x08/0x88）。</string>
     <string name="import_err_invalid_atqa">Block 0 ATQA 异常（期望 04 00）。</string>
     <string name="import_err_blank_core">核心耗材数据块存在空白，读取不完整，已拒绝导入。</string>
-    <string name="import_err_blank_rsa">RSA-2048 签名区（扇区 10–15）全为空，非完整拓竹原厂固件。</string>
+    <string name="import_err_blank_rsa">RSA-2048 签名区（扇区 10–15）全为空，非完整 AMS 原厂固件。</string>
     <string name="inspector_banner_import_err_title">导入失败</string>
     <string name="inspector_banner_import_err_body">保存本机固件时发生未知错误（%s）。</string>
     <string name="inspector_banner_uid_mismatch_title">UID 不一致 · 已中止操作</string>
@@ -430,7 +430,7 @@
     <string name="inspector_banner_wipe_ok_title">CUID 已擦除并还原为空白卡！</string>
     <string name="inspector_banner_wipe_ok_body">旧 UID %1$s (%2$s) → 新空白 UID %3$s (FF 07 80)。可直接重新写入其他耗材。</string>
     <string name="inspector_banner_readonly_title">检测到只读 Block 0 · 已无损自动回滚</string>
-    <string name="inspector_banner_readonly_body">该标签为拓竹原厂标签或已锁 FUID，已自动恢复原权限位 %s，未修改任何数据。</string>
+    <string name="inspector_banner_readonly_body">该标签为 AMS 原厂标签或已锁 FUID，已自动恢复原权限位 %s，未修改任何数据。</string>
     <string name="inspector_banner_restored_title">已恢复扇区 0 权限位 (%s)</string>
     <string name="inspector_banner_restored_body">标签 %s 已恢复原厂保护状态，可重新贴卡查验。</string>
 
@@ -466,7 +466,7 @@
     <string name="settings_section_tag_type">NFC 标签类型与权限位</string>
     <string name="settings_fuid_title">FUID 标签 · 87 87 87</string>
     <string name="settings_fuid_badge">默认推荐</string>
-    <string name="settings_fuid_sub">硬件写死 Block 0 (UID) 并写入拓竹原厂权限位，AMS 兼容性最稳。</string>
+    <string name="settings_fuid_sub">硬件写死 Block 0 (UID) 并写入 AMS 原厂权限位，AMS 兼容性最稳。</string>
     <string name="settings_cuid_title">CUID (Gen2) 标签</string>
     <string name="settings_cuid_badge">实验性 · 先单卡实测 AMS</string>
     <string name="settings_cuid_sub">支持下方 3 种权限位切换；每次写入后自动执行无损 Block-0 防改写自检。</string>
@@ -510,4 +510,67 @@
     <string name="settings_btn_gpl_license">GPLv3 许可</string>
     <string name="settings_dialog_notice_title">上游数据源说明</string>
     <string name="settings_dialog_gpl_title">GPLv3 RFID 数据集许可</string>
+
+    <!-- Printer systems and open tag standards -->
+    <string name="protocol_title">目标打印机与标签协议</string>
+    <string name="protocol_picker">选择标签协议</string>
+    <string name="protocol_brands">品牌多色系统</string>
+    <string name="protocol_open">开放 NFC 标准</string>
+    <string name="protocol_ams">AMS / Bambu Lab（默认）</string>
+    <string name="protocol_cfs">Creality CFS</string>
+    <string name="protocol_ace">Anycubic ACE Pro</string>
+    <string name="protocol_qidi">QIDI Box</string>
+    <string name="protocol_elegoo">Elegoo</string>
+    <string name="protocol_u1">Snapmaker U1</string>
+    <string name="protocol_opt">OpenPrintTag</string>
+    <string name="protocol_ot3d">OpenTag3D</string>
+    <string name="protocol_spool">OpenSpool</string>
+    <string name="protocol_tiger">TigerTag</string>
+    <string name="badge_ams">AMS</string>
+    <string name="badge_cfs">CFS</string>
+    <string name="badge_ace">ACE</string>
+    <string name="badge_qidi">QIDI</string>
+    <string name="badge_u1">U1</string>
+    <string name="chip_mifare">MIFARE 1K</string>
+    <string name="chip_ntag">NTAG21x</string>
+    <string name="chip_nfcv">ISO 15693</string>
+    <string name="media_ams">MIFARE Classic 1K · FUID / CUID</string>
+    <string name="media_classic">标准 MIFARE Classic 1K · 无需改 UID</string>
+    <string name="media_ntag">NTAG213 / 215 / 216</string>
+    <string name="media_qidi">MIFARE Classic 1K / FM11RF08S</string>
+    <string name="media_elegoo">NTAG21x · ISO 14443-A</string>
+    <string name="media_nfcv">ISO 15693 · NFC-V</string>
+    <string name="desc_ams">支持双标签独立 UID、导入原厂标签和擦除可复用的 CUID。</string>
+    <string name="desc_cfs">适用于 CFS、K2 和 Hi。两侧可写入相同的材质与颜色，无需改 UID。</string>
+    <string name="desc_ace">写入 ACE Pro 耗材材质与颜色，无需 MIFARE Classic。</string>
+    <string name="desc_qidi">为 QIDI Box 选择 Classic 1K 或 FM11RF08S 标签。</string>
+    <string name="desc_elegoo">通过 NFC-A 标签读写 Elegoo 耗材信息。</string>
+    <string name="desc_u1">原厂固件校验 RSA 签名，仅支持查验和备份。自定义写入需要扩展固件。</string>
+    <string name="desc_opt">适用于 Prusa 等兼容打印机的开放标准，可记录剩余克重。</string>
+    <string name="desc_ot3d">通过 NDEF 二进制记录保存耗材信息。</string>
+    <string name="desc_spool">通过 NDEF 记录以 JSON 格式保存耗材信息。</string>
+    <string name="desc_tiger">使用紧凑的二进制格式存储耗材信息。</string>
+    <string name="protocol_unavailable">当前版本尚未接入 %s，请选择其他协议。</string>
+    <string name="protocol_wrong_chip">此协议需要 %s 标签。</string>
+    <string name="protocol_unrecognized">无法解析标签，请检查协议后重试。</string>
+    <string name="protocol_write_failed">写入失败，请检查标签后重试。</string>
+    <string name="protocol_ledger_failed">标签已写入，但台账保存失败。请先查验标签再重试。</string>
+    <string name="protocol_tap">请贴近第 %1$d 片标签，共 %2$d 片</string>
+    <string name="protocol_next">请为另一侧换一片标签。</string>
+    <string name="protocol_weight">满卷重量（克）</string>
+    <string name="protocol_remaining">剩余重量（克）</string>
+    <string name="protocol_weight_error">满卷重量须大于零，剩余重量须介于零与满卷重量之间。</string>
+    <string name="protocol_dual">双面</string>
+    <string name="protocol_single">单面</string>
+    <string name="protocol_details">协议详情</string>
+    <string name="protocol_serial">序列号或料盘 ID</string>
+    <string name="protocol_diameter">线径</string>
+    <string name="protocol_length">长度</string>
+    <string name="protocol_min_hotend">最低喷嘴温度</string>
+    <string name="protocol_max_hotend">最高喷嘴温度</string>
+    <string name="protocol_bed">热床温度</string>
+    <string name="protocol_read_only">签名保护 · 只读</string>
+    <string name="protocol_ledger_empty">将此卷标记为空卷，并保留标签记录。</string>
+    <string name="protocol_nfc_ready">NFC 已开启</string>
+    <string name="protocol_view">查看</string>
 </resources>

@@ -5,6 +5,7 @@
  */
 package com.bambusnaptap.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
@@ -40,6 +41,8 @@ data class SpoolRecordEntity(
     val createdAt: Long,
     val emptiedAt: Long? = null,
     val note: String? = null,
+    @ColumnInfo(defaultValue = "'AMS_COMPATIBLE'")
+    val protocolId: String = "AMS_COMPATIBLE",
 )
 
 /**

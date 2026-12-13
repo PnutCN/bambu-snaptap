@@ -48,7 +48,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.bambusnaptap.R
+import com.bambusnaptap.ui.theme.HarmonyLightColors
 import com.bambusnaptap.ui.theme.HarmonyTheme
+import com.bambusnaptap.ui.theme.tabular
 
 /**
  * HarmonyOS NEXT flat card container (`16dp` corner radius, `0dp` shadow elevation,
@@ -182,13 +184,13 @@ fun HarmonySheetHeader(
                 text = title,
                 style = MaterialTheme.typography.headlineSmall,
                 color = HarmonyTheme.colors.textPrimary,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.tabular(),
                     color = HarmonyTheme.colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -243,7 +245,7 @@ fun HarmonyCapsuleSearchBar(
                 Text(
                     text = placeholder,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = colors.textTertiary,
+                    color = colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -345,7 +347,7 @@ fun HarmonyPrimaryButton(
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.tabular(),
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -381,7 +383,7 @@ fun HarmonySecondaryButton(
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.tabular(),
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -400,13 +402,12 @@ fun HarmonyWarningButton(
     enabled: Boolean = true,
     isAlertTone: Boolean = false,
 ) {
-    val colors = HarmonyTheme.colors
     Button(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(22.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = if (isAlertTone) colors.alert else colors.warning,
+            containerColor = if (isAlertTone) HarmonyLightColors.alertText else HarmonyLightColors.warningText,
             contentColor = Color.White,
         ),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
@@ -416,7 +417,7 @@ fun HarmonyWarningButton(
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.tabular(),
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -448,7 +449,7 @@ fun HarmonyOutlineButton(
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.tabular(),
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

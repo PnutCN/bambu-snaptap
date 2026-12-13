@@ -47,6 +47,9 @@ import com.bambusnaptap.nfc.CuidBlock0SelfTestResult
 import com.bambusnaptap.nfc.SectorHealth
 import com.bambusnaptap.nfc.TagClassification
 import com.bambusnaptap.nfc.TagProbeResult
+import com.bambusnaptap.nfc.protocols.PrinterEcosystem
+import com.bambusnaptap.nfc.protocols.ProtocolAdapterRegistry
+import com.bambusnaptap.nfc.protocols.UnifiedDecodedTag
 import com.bambusnaptap.ui.components.BadgeTone
 import com.bambusnaptap.ui.components.HarmonyCard
 import com.bambusnaptap.ui.components.HarmonyHairlineDivider
@@ -77,6 +80,9 @@ fun InspectorScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val colors = HarmonyTheme.colors
     val isZh = isChineseLocale()
+    val protocol = state.ecosystem
+    val ams = protocol == PrinterEcosystem.AMS_COMPATIBLE
+    val available = ProtocolAdapterRegistry.default.isRegistered(protocol)
 
     Column(
         modifier = modifier
@@ -123,19 +129,27 @@ fun InspectorScreen(
                                 PendingInspectorAction.RESTORE_UNLOCKED_878787 ->
                                     stringResource(R.string.inspector_wait_restore, state.armedUidHex.orEmpty())
                                 PendingInspectorAction.INSPECT_ONLY ->
-                                    stringResource(R.string.inspector_wait_scan)
+                                    stringResource(if (available) R.string.inspector_wait_scan else protocol.displayNameRes)
                             },
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleMedium.tabular(),
                             color = colors.textPrimary,
                         )
                         Text(
-                            text = stringResource(R.string.inspector_header_subtitle),
+                            text = when {
+                                !available -> stringResource(R.string.protocol_unavailable, stringResource(protocol.badgeRes))
+                                ams -> stringResource(R.string.inspector_header_subtitle)
+                                else -> stringResource(protocol.chipHintRes)
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = colors.textSecondary,
                         )
                     }
                 }
 
+                if (!ams) {
+                    if (available) StatusPill(stringResource(protocol.badgeRes), BadgeTone.INFO)
+                    return@Column
+                }
                 HarmonyHairlineDivider(horizontalInset = 0.dp)
 
                 if (state.pendingAction != PendingInspectorAction.INSPECT_ONLY) {
@@ -188,13 +202,13 @@ fun InspectorScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = banner.title.asString(),
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleSmall.tabular(),
                         color = accent,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
                         text = banner.body.asString(),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.tabular(),
                         color = colors.textPrimary,
                     )
                     if (state.reclaimableWipedUid != null) {
@@ -212,7 +226,8 @@ fun InspectorScreen(
         }
 
         // 3. Top-Level Leaky-CUID Danger Banner (unmistakable RED alert right above Tag Details / Filament Card)
-        val probe = state.probe
+        state.decodedTag?.let { UnifiedTagDetails(it) }
+        val probe = state.probe.takeIf { ams }
         if (probe != null && state.selfTest == CuidBlock0SelfTestResult.FAILED_LEAKY_CUID_WARNING) {
             LeakyCuidInspectorBanner(
                 canWipe = viewModel.isWipable(probe.classification),
@@ -296,6 +311,7 @@ private fun TagProbeDetailCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    StatusPill(stringResource(PrinterEcosystem.AMS_COMPATIBLE.badgeRes), BadgeTone.INFO)
                     StatusPill(text = stringResource(classLabelRes), tone = classTone)
                     if (isAlreadyInDumpPool) {
                         StatusPill(
@@ -383,14 +399,14 @@ private fun TagProbeDetailCard(
                                 Text(
                                     text = metaLine,
                                     style = MaterialTheme.typography.labelSmall.tabular(monospace = true),
-                                    color = colors.textTertiary,
+                                    color = colors.textSecondary,
                                 )
                             }
                             if (info.trayUidHex.isNotBlank()) {
                                 Text(
                                     text = "tray_uid: ${info.trayUidHex}",
                                     style = MaterialTheme.typography.labelSmall.tabular(monospace = true),
-                                    color = colors.textTertiary,
+                                    color = colors.textSecondary,
                                 )
                             }
                         }
@@ -503,8 +519,7 @@ private fun LeakyCuidInspectorBanner(
     onWipeToBlank: () -> Unit,
 ) {
     val colors = HarmonyTheme.colors
-    // Light: opaque white card backplate under warningTint yields exact #FCE8E5 (4.83:1 with warningText);
-    // Filled danger button uses #C52814 (light, 5.69:1) / #D13222 (dark, 5.01:1) with Color.White text.
+    // Keep destructive actions legible with white text in both themes.
     val dangerButtonBg = if (colors.isDark) Color(0xFFD13222) else colors.warningText
     HarmonyCard(
         modifier = if (colors.isDark) Modifier else Modifier.background(colors.card, RoundedCornerShape(16.dp)),
@@ -595,5 +610,80 @@ private fun SectorGridCell(
             color = fg,
             maxLines = 1,
         )
+    }
+}
+
+@Composable
+internal fun UnifiedTagDetails(tag: UnifiedDecodedTag) {
+    val colors = HarmonyTheme.colors
+    Column {
+        HarmonySubHeader(stringResource(R.string.inspector_section_details))
+        HarmonyCard {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    StatusPill(stringResource(tag.ecosystem.badgeRes), BadgeTone.INFO)
+                    StatusPill(tag.techLabel, BadgeTone.NEUTRAL)
+                    if (tag.isReadOnlyStockSignature || tag.ecosystem.isReadOnlyOnStockFirmware) {
+                        StatusPill(stringResource(R.string.protocol_read_only), BadgeTone.WARN)
+                    }
+                }
+                Text(
+                    stringResource(R.string.write_uid_prefix, tag.uidHex),
+                    style = MaterialTheme.typography.titleMedium.tabular(monospace = true),
+                )
+                val name = listOfNotNull(tag.brandName, tag.materialType, tag.detailedType)
+                    .filter { it.isNotBlank() }.distinct().joinToString(" · ")
+                if (name.isNotEmpty()) Text(name, style = MaterialTheme.typography.titleMedium)
+                if (tag.colorHexes.isNotEmpty()) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SwatchPreview(tag.colorHexes, showFinishTag = false)
+                        Text(
+                            tag.colorHexes.joinToString(" · "),
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall.tabular(monospace = true),
+                        )
+                    }
+                }
+            }
+        }
+    }
+    val rows = mutableListOf<Pair<String, String>>()
+    tag.spoolWeightG?.let { rows += stringResource(R.string.protocol_weight) to it.toString() }
+    tag.remainingWeightG?.let { rows += stringResource(R.string.protocol_remaining) to it.toString() }
+    tag.minHotendC?.let { rows += stringResource(R.string.protocol_min_hotend) to "$it °C" }
+    tag.maxHotendC?.let { rows += stringResource(R.string.protocol_max_hotend) to "$it °C" }
+    tag.bedTempC?.let { rows += stringResource(R.string.protocol_bed) to "$it °C" }
+    tag.diameterMm?.let { rows += stringResource(R.string.protocol_diameter) to "$it mm" }
+    tag.filamentLengthM?.let { rows += stringResource(R.string.protocol_length) to "$it m" }
+    tag.serialOrTrayId?.let { rows += stringResource(R.string.protocol_serial) to it }
+    rows += tag.extraFields.toList()
+    if (rows.isNotEmpty()) {
+        Column {
+            HarmonySubHeader(stringResource(R.string.protocol_details))
+            HarmonyCard(contentPadding = PaddingValues(vertical = 4.dp)) {
+                rows.forEachIndexed { index, (key, value) ->
+                    if (index > 0) HarmonyHairlineDivider()
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            key,
+                            modifier = Modifier.padding(end = 12.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textSecondary,
+                        )
+                        Text(value, style = MaterialTheme.typography.titleSmall.tabular(), color = colors.textPrimary)
+                    }
+                }
+            }
+        }
     }
 }

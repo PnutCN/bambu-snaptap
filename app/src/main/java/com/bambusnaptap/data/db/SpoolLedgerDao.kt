@@ -27,8 +27,9 @@ interface SpoolLedgerDao {
     @Query("SELECT * FROM spool_records ORDER BY createdAt DESC")
     suspend fun getAllSpools(): List<SpoolWithAllocations>
 
+    // Only AMS records participate in the shared dump pool, UID reuse and wipe/reclaim.
     @Transaction
-    @Query("SELECT * FROM spool_records WHERE variantId = :variantId AND status = 'ACTIVE' ORDER BY createdAt ASC")
+    @Query("SELECT * FROM spool_records WHERE variantId = :variantId AND protocolId = 'AMS_COMPATIBLE' AND status = 'ACTIVE' ORDER BY createdAt ASC")
     suspend fun getActiveSpoolsForVariant(variantId: String): List<SpoolWithAllocations>
 
     @Transaction
@@ -39,7 +40,7 @@ interface SpoolLedgerDao {
         """
         SELECT ta.* FROM tag_allocations ta
         INNER JOIN spool_records sr ON ta.spoolId = sr.spoolId
-        WHERE sr.status = 'ACTIVE' AND ta.state IN ('RESERVED', 'WRITTEN')
+        WHERE sr.protocolId = 'AMS_COMPATIBLE' AND sr.status = 'ACTIVE' AND ta.state IN ('RESERVED', 'WRITTEN')
         """
     )
     suspend fun getActiveAllocations(): List<TagAllocationEntity>
@@ -48,7 +49,7 @@ interface SpoolLedgerDao {
         """
         SELECT uidHex AS uidHex, MAX(reclaimedAt) AS lastReclaimedAt
         FROM tag_allocations
-        WHERE state = 'RECLAIMED'
+        WHERE state = 'RECLAIMED' AND spoolId IN (SELECT spoolId FROM spool_records WHERE protocolId = 'AMS_COMPATIBLE')
         GROUP BY uidHex
         """
     )
@@ -58,7 +59,7 @@ interface SpoolLedgerDao {
         """
         SELECT ta.* FROM tag_allocations ta
         INNER JOIN spool_records sr ON ta.spoolId = sr.spoolId
-        WHERE ta.uidHex = :uidHex AND sr.status = 'ACTIVE' AND ta.state IN ('RESERVED', 'WRITTEN')
+        WHERE ta.uidHex = :uidHex AND sr.protocolId = 'AMS_COMPATIBLE' AND sr.status = 'ACTIVE' AND ta.state IN ('RESERVED', 'WRITTEN')
         ORDER BY ta.allocId DESC
         LIMIT 1
         """
@@ -68,7 +69,7 @@ interface SpoolLedgerDao {
     @Query(
         """
         SELECT * FROM tag_allocations
-        WHERE uidHex = :uidHex
+        WHERE uidHex = :uidHex AND spoolId IN (SELECT spoolId FROM spool_records WHERE protocolId = 'AMS_COMPATIBLE')
         ORDER BY allocId DESC
         LIMIT 1
         """
@@ -79,7 +80,7 @@ interface SpoolLedgerDao {
         """
         SELECT DISTINCT ta.spoolId FROM tag_allocations ta
         INNER JOIN spool_records sr ON ta.spoolId = sr.spoolId
-        WHERE ta.uidHex = :uidHex AND sr.status = 'ACTIVE' AND ta.state IN ('RESERVED', 'WRITTEN')
+        WHERE ta.uidHex = :uidHex AND sr.protocolId = 'AMS_COMPATIBLE' AND sr.status = 'ACTIVE' AND ta.state IN ('RESERVED', 'WRITTEN')
         """
     )
     suspend fun findActiveSpoolIdsByUid(uidHex: String): List<String>
@@ -91,7 +92,7 @@ interface SpoolLedgerDao {
         """
         SELECT COUNT(*) FROM tag_allocations ta
         INNER JOIN spool_records sr ON ta.spoolId = sr.spoolId
-        WHERE sr.status = 'ACTIVE'
+        WHERE sr.protocolId = 'AMS_COMPATIBLE' AND sr.status = 'ACTIVE'
           AND ta.state IN ('RESERVED', 'WRITTEN')
           AND ta.spoolId != :spoolId
           AND (ta.uidHex = :uidHex OR ta.trayGroupId = :trayGroupId)
@@ -149,6 +150,7 @@ interface SpoolLedgerDao {
         UPDATE tag_allocations
         SET state = 'RECLAIMED', reclaimedAt = :reclaimedAt
         WHERE uidHex = :uidHex AND state IN ('RESERVED', 'WRITTEN')
+          AND spoolId IN (SELECT spoolId FROM spool_records WHERE protocolId = 'AMS_COMPATIBLE')
         """
     )
     suspend fun reclaimAllocationsByUid(uidHex: String, reclaimedAt: Long): Int
@@ -257,6 +259,21 @@ interface SpoolLedgerDao {
         insertAllocation(allocation)
         updateSpoolTagCount(spoolId, maxOf(existing.spool.tagCount, allocation.side))
         return true
+    }
+
+    /** Record each verified physical tag immediately, preserving side one if the user stops early. */
+    @Transaction
+    suspend fun recordProtocolTag(spool: SpoolRecordEntity, allocation: TagAllocationEntity) {
+        require(spool.protocolId != "AMS_COMPATIBLE" && spool.spoolId == allocation.spoolId)
+        require(allocation.state == AllocationState.WRITTEN && allocation.side in 1..2)
+        if (allocation.side == 1) {
+            insertSpool(spool.copy(tagCount = 1))
+        } else {
+            val current = checkNotNull(getSpoolRecord(spool.spoolId))
+            check(current.protocolId == spool.protocolId && current.status == SpoolStatus.ACTIVE)
+            updateSpoolTagCount(spool.spoolId, 2)
+        }
+        insertAllocations(listOf(allocation))
     }
 
     @Transaction

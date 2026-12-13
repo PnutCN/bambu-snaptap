@@ -10,6 +10,7 @@ import com.bambusnaptap.data.db.AllocationState
 import com.bambusnaptap.data.db.SpoolStatus
 import com.bambusnaptap.data.db.SpoolWithAllocations
 import com.bambusnaptap.ui.i18n.UiText
+import com.bambusnaptap.nfc.protocols.PrinterEcosystem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -158,6 +159,7 @@ class LedgerViewModel(
                 swa.allocations
             }
             val haystack = buildString {
+                append(swa.spool.protocolId).append(' ')
                 append(variant?.nameZh.orEmpty()).append(' ')
                 append(variant?.nameEn.orEmpty()).append(' ')
                 append(variant?.material.orEmpty()).append(' ')
@@ -170,7 +172,7 @@ class LedgerViewModel(
         // Bug #16 Fix: Zero-N+1 batch prefetch (2-3 queries total for the entire ledger!)
         val prefetch = if (state.filter == LedgerFilter.ACTIVE && matchedSpools.isNotEmpty()) {
             container.uidAllocator.prefetchLedgerSnapshot(
-                spools = matchedSpools,
+                spools = matchedSpools.filter { it.spool.protocolId == PrinterEcosystem.AMS_COMPATIBLE.id },
                 variantsById = variantsSnapshot,
             )
         } else {
@@ -180,7 +182,8 @@ class LedgerViewModel(
         val filtered = matchedSpools.map { swa ->
             val variant = variantsSnapshot[swa.spool.variantId]
             val writtenSides = swa.allocations.filter { it.state == AllocationState.WRITTEN }
-            val isSingleActive = swa.spool.status == SpoolStatus.ACTIVE &&
+            val isSingleActive = swa.spool.protocolId == PrinterEcosystem.AMS_COMPATIBLE.id &&
+                swa.spool.status == SpoolStatus.ACTIVE &&
                 writtenSides.size == 1 &&
                 swa.allocations.none { it.side == 2 && it.state == AllocationState.WRITTEN }
 

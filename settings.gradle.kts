@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "bambu-snaptap"
+rootProject.name = "spool-snaptap"
 include(":app")

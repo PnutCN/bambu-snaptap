@@ -6,6 +6,7 @@
 package com.bambusnaptap.data
 
 import android.content.Context
+import com.bambusnaptap.nfc.protocols.PrinterEcosystem
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -50,6 +51,7 @@ data class AppSettings(
     val soundEnabled: Boolean = true,
     val torchDefaultOn: Boolean = false,
     val unsupportedMifareHardware: Boolean = false,
+    val selectedEcosystem: PrinterEcosystem = PrinterEcosystem.AMS_COMPATIBLE,
 ) {
     /** Effective 3-byte MIFARE access-bit hex written to Sector Trailers (GPB is always 0x69). */
     val effectiveAccessModeHex: String
@@ -66,6 +68,7 @@ class SettingsDataStore(
 
     val settingsFlow: Flow<AppSettings> = dataStore.data.map { prefs ->
         AppSettings(
+            selectedEcosystem = PrinterEcosystem.fromId(prefs[KEY_ECOSYSTEM]),
             tagType = prefs[KEY_TAG_TYPE]
                 ?.let { runCatching { TargetTagType.valueOf(it) }.getOrNull() }
                 ?: TargetTagType.FUID,
@@ -83,6 +86,10 @@ class SettingsDataStore(
     }
 
     suspend fun getSettings(): AppSettings = settingsFlow.first()
+
+    suspend fun setSelectedEcosystem(ecosystem: PrinterEcosystem) {
+        dataStore.edit { it[KEY_ECOSYSTEM] = ecosystem.id }
+    }
 
     suspend fun setTagType(tagType: TargetTagType) {
         dataStore.edit { it[KEY_TAG_TYPE] = tagType.name }
@@ -121,6 +128,7 @@ class SettingsDataStore(
     }
 
     private companion object {
+        val KEY_ECOSYSTEM = stringPreferencesKey("selected_ecosystem")
         val KEY_TAG_TYPE = stringPreferencesKey("tag_type")
         val KEY_CUID_ACCESS_MODE = stringPreferencesKey("cuid_access_mode")
         val KEY_CONFIRM_FULL_LOCK_CUID = booleanPreferencesKey("confirm_full_lock_cuid")

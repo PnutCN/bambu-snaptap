@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.nfc.NfcAdapter
+import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
@@ -62,7 +63,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.bambusnaptap.AppContainer
 import com.bambusnaptap.R
 import com.bambusnaptap.data.AppSettings
+import com.bambusnaptap.nfc.NfcController
 import com.bambusnaptap.nfc.NfcHardwareSupport
+import com.bambusnaptap.nfc.protocols.ProtocolAdapter
+import com.bambusnaptap.nfc.protocols.ProtocolAdapterRegistry
+import com.bambusnaptap.nfc.protocols.ProtocolHandler
+import com.bambusnaptap.nfc.protocols.TagChipFamily
 import com.bambusnaptap.ui.catalog.CatalogScreen
 import com.bambusnaptap.ui.catalog.CatalogViewModel
 import com.bambusnaptap.ui.components.HarmonyCircularIconButton
@@ -108,7 +114,8 @@ fun BambuSnapTapApp(
     val ledgerViewModel: LedgerViewModel = viewModel(factory = LedgerViewModel.Factory(container))
     val settingsViewModel: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory(container))
 
-    val settings by container.settingsDataStore.settingsFlow.collectAsStateWithLifecycle(initialValue = AppSettings())
+    val savedSettings by container.settingsDataStore.settingsFlow.collectAsStateWithLifecycle(initialValue = null)
+    val settings = savedSettings ?: AppSettings()
     val tapWriteState by tapWriteViewModel.uiState.collectAsStateWithLifecycle()
 
     // Camera-first cold start (falls back gracefully inside SnapScreen if permission denied)
@@ -138,43 +145,55 @@ fun BambuSnapTapApp(
         }
     }
 
-    var nfcSupport by remember {
-        mutableStateOf(
-            container.nfcController.checkHardwareSupport(
-                context = context,
-                cachedUnsupportedHardware = settings.unsupportedMifareHardware,
-            ),
-        )
+    val writing = tapWriteState.isOpen
+    val ecosystem = if (writing) tapWriteState.settings.selectedEcosystem else settings.selectedEcosystem
+    val handler = ProtocolAdapterRegistry.default[ecosystem]
+    val cachedClassicFailure = ecosystem.requiresMifareClassic && settings.unsupportedMifareHardware
+    fun hardwareSupport(): NfcHardwareSupport {
+        val support = container.nfcController.checkHardwareSupport(context)
+        return if (cachedClassicFailure && support != NfcHardwareSupport.NO_NFC_HARDWARE &&
+            support != NfcHardwareSupport.NFC_DISABLED
+        ) NfcHardwareSupport.UNSUPPORTED_MIFARE_HARDWARE else support
     }
+    var nfcSupport by remember { mutableStateOf(hardwareSupport()) }
 
-    LaunchedEffect(settings.unsupportedMifareHardware) {
-        nfcSupport = container.nfcController.checkHardwareSupport(
-            context = context,
-            cachedUnsupportedHardware = settings.unsupportedMifareHardware,
-        )
-    }
+    // Do not arm a reader until the saved protocol is known. Never fall back to AMS for a missing adapter.
+    val nfcReaderNeeded = savedSettings != null && handler != null && !tapWriteState.choosingEcosystem &&
+        (if (writing) !ecosystem.isReadOnlyOnStockFirmware else currentTab == MainTab.INSPECTOR && !showSettings)
 
-    // Lifecycle-scoped foreground-only NFC ReaderMode + live BroadcastReceiver for NFC toggle (Bug #13)
-    val nfcReaderNeeded = tapWriteState.isOpen || (currentTab == MainTab.INSPECTOR && !showSettings)
-
-    DisposableEffect(activity, lifecycleOwner, nfcReaderNeeded, settings.unsupportedMifareHardware) {
+    DisposableEffect(activity, lifecycleOwner, nfcReaderNeeded, cachedClassicFailure, ecosystem, writing) {
         fun syncReaderMode(resumed: Boolean) {
-            nfcSupport = container.nfcController.checkHardwareSupport(
-                context = context,
-                cachedUnsupportedHardware = settings.unsupportedMifareHardware,
-            )
-            if (resumed && nfcReaderNeeded && nfcSupport != NfcHardwareSupport.NO_NFC_HARDWARE &&
-                nfcSupport != NfcHardwareSupport.NFC_DISABLED
+            nfcSupport = hardwareSupport()
+            if (!resumed || !nfcReaderNeeded || nfcSupport == NfcHardwareSupport.NO_NFC_HARDWARE ||
+                nfcSupport == NfcHardwareSupport.NFC_DISABLED
             ) {
-                container.nfcController.enableReaderMode(activity) { event ->
-                    if (tapWriteViewModel.uiState.value.isOpen) {
-                        tapWriteViewModel.onTagEvent(event)
-                    } else {
-                        inspectorViewModel.onTagEvent(event)
-                    }
-                }
-            } else {
                 container.nfcController.disableReaderMode(activity)
+                return
+            }
+            when (handler) {
+                ProtocolHandler.Ams -> container.nfcController.enableReaderMode(activity) { event ->
+                    if (writing) tapWriteViewModel.onTagEvent(event) else inspectorViewModel.onTagEvent(event)
+                }
+                is ProtocolAdapter -> {
+                    // Pass the original Android Tag to the adapter. NDEF adapters need platform discovery.
+                    val technology = if (ecosystem.chipFamily == TagChipFamily.ISO_15693_NFCV) {
+                        NfcAdapter.FLAG_READER_NFC_V
+                    } else {
+                        NfcAdapter.FLAG_READER_NFC_A
+                    }
+                    val options = Bundle().apply {
+                        putInt(NfcAdapter.EXTRA_READER_PRESENCE_CHECK_DELAY, NfcController.PRESENCE_CHECK_DELAY_MS)
+                    }
+                    NfcAdapter.getDefaultAdapter(activity)?.enableReaderMode(
+                        activity,
+                        { tag ->
+                            if (writing) tapWriteViewModel.onProtocolTag(ecosystem, tag)
+                            else inspectorViewModel.onProtocolTag(ecosystem, tag)
+                        },
+                        technology or NfcAdapter.FLAG_READER_NO_PLATFORM_SOUNDS,
+                        options,
+                    )
+                }
             }
         }
 
@@ -280,6 +299,7 @@ fun BambuSnapTapApp(
                             null
                         }
                         SnapScreen(
+                            ecosystem = settings.selectedEcosystem,
                             viewModel = snapViewModel,
                             hasCameraPermission = hasCameraPermission,
                             isCameraPermissionPermanentlyDenied = isCameraPermissionPermanentlyDenied,
@@ -302,6 +322,7 @@ fun BambuSnapTapApp(
 
                     MainTab.CATALOG -> {
                         CatalogScreen(
+                            ecosystem = settings.selectedEcosystem,
                             viewModel = catalogViewModel,
                             onSelectVariant = { variant ->
                                 tapWriteViewModel.openForVariant(variant)
@@ -321,8 +342,8 @@ fun BambuSnapTapApp(
                     MainTab.LEDGER -> {
                         LedgerScreen(
                             viewModel = ledgerViewModel,
-                            onWriteAnotherSpool = { variant ->
-                                tapWriteViewModel.openForVariant(variant)
+                            onWriteAnotherSpool = { variant, protocol ->
+                                tapWriteViewModel.openForVariant(variant, protocol)
                             },
                             onTopUpSecondTag = { spoolId, variant ->
                                 tapWriteViewModel.openForSecondTagTopUp(spoolId, variant)

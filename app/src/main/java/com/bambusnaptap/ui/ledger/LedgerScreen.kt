@@ -38,12 +38,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bambusnaptap.R
+import com.bambusnaptap.nfc.protocols.PrinterEcosystem
 import com.bambusnaptap.data.FilamentVariant
 import com.bambusnaptap.data.db.AllocationState
 import com.bambusnaptap.data.db.SpoolStatus
 import com.bambusnaptap.ui.components.BadgeTone
 import com.bambusnaptap.ui.components.HarmonyCapsuleSearchBar
 import com.bambusnaptap.ui.components.HarmonyCard
+import com.bambusnaptap.ui.components.HarmonySheetHeader
 import com.bambusnaptap.ui.components.HarmonyCircularIconButton
 import com.bambusnaptap.ui.components.HarmonyOutlineButton
 import com.bambusnaptap.ui.components.HarmonyPrimaryButton
@@ -69,7 +71,7 @@ import java.util.Date
 @Composable
 fun LedgerScreen(
     viewModel: LedgerViewModel,
-    onWriteAnotherSpool: (FilamentVariant) -> Unit,
+    onWriteAnotherSpool: (FilamentVariant, PrinterEcosystem) -> Unit,
     onTopUpSecondTag: (spoolId: String, variant: FilamentVariant) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -228,7 +230,9 @@ fun LedgerScreen(
                             noteDraft = item.record.spool.note.orEmpty()
                             editingNoteSpoolId = item.record.spool.spoolId
                         },
-                        onWriteAnother = { item.variant?.let(onWriteAnotherSpool) },
+                        onWriteAnother = {
+                            item.variant?.let { onWriteAnotherSpool(it, PrinterEcosystem.fromId(item.record.spool.protocolId)) }
+                        },
                         onTopUpSecond = {
                             item.variant?.let { v -> onTopUpSecondTag(item.record.spool.spoolId, v) }
                         },
@@ -247,7 +251,11 @@ fun LedgerScreen(
             .map { it.uidHex.uppercase() }
             .distinct()
             .size
-        val baseBody = stringResource(R.string.ledger_reclaim_dialog_body, activeDistinctUidCount)
+        val baseBody = if (target.record.spool.protocolId == PrinterEcosystem.AMS_COMPATIBLE.id) {
+            stringResource(R.string.ledger_reclaim_dialog_body, activeDistinctUidCount)
+        } else {
+            stringResource(R.string.protocol_ledger_empty)
+        }
         val lockWarn = if (isLockedSticker) {
             stringResource(R.string.ledger_reclaim_dialog_locked_warn, mode)
         } else {
@@ -258,10 +266,9 @@ fun LedgerScreen(
             shape = RoundedCornerShape(32.dp),
             containerColor = colors.card,
             title = {
-                Text(
-                    text = stringResource(R.string.ledger_reclaim_dialog_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = colors.textPrimary,
+                HarmonySheetHeader(
+                    title = stringResource(R.string.ledger_reclaim_dialog_title),
+                    onClose = { pendingReclaimSpoolId = null },
                 )
             },
             text = {
@@ -300,10 +307,9 @@ fun LedgerScreen(
             shape = RoundedCornerShape(32.dp),
             containerColor = colors.card,
             title = {
-                Text(
-                    text = stringResource(R.string.ledger_note_dialog_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = colors.textPrimary,
+                HarmonySheetHeader(
+                    title = stringResource(R.string.ledger_note_dialog_title),
+                    onClose = { editingNoteSpoolId = null },
                 )
             },
             text = {
@@ -380,6 +386,7 @@ private fun SpoolLedgerCard(
     onTopUpSecond: () -> Unit,
 ) {
     val spool = item.record.spool
+    val protocol = PrinterEcosystem.fromId(spool.protocolId)
     val variant = item.variant
     val colors = HarmonyTheme.colors
 
@@ -406,7 +413,7 @@ private fun SpoolLedgerCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = stringResource(
+                        text = if (protocol != PrinterEcosystem.AMS_COMPATIBLE) formatTime(spool.createdAt) else stringResource(
                             R.string.ledger_card_meta,
                             formatTime(spool.createdAt),
                             spool.accessMode,
@@ -448,6 +455,7 @@ private fun SpoolLedgerCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                StatusPill(stringResource(protocol.badgeRes), BadgeTone.SAFE)
                 displayedAllocs.forEach { alloc ->
                     val pillText = if (alloc.isMirroredSameUid) {
                         stringResource(R.string.ledger_uid_pill_mirror, alloc.side, alloc.uidHex)
@@ -497,7 +505,7 @@ private fun SpoolLedgerCard(
                     Text(
                         text = stringResource(R.string.ledger_reclaimed_at, formatTime(emptied)),
                         style = MaterialTheme.typography.labelSmall.tabular(monospace = true),
-                        color = colors.textTertiary,
+                        color = colors.textSecondary,
                     )
                 }
             }

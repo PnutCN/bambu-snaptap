@@ -13,6 +13,8 @@
         "srcEntry": "./ets/entryability/EntryAbility.ets",
         "label": "$string:app_name",
         "icon": "$media:app_icon",
+        "startWindowIcon": "$media:app_icon",
+        "startWindowBackground": "$color:canvas",
         "exported": true,
         "skills": [
           { "entities": ["entity.system.home"], "actions": ["ohos.want.action.home"] }

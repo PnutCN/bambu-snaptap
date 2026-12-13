@@ -5,6 +5,7 @@ import type { window } from '@kit.ArkUI'
 import type { BusinessError } from '@kit.BasicServicesKit'
 import { nfcController, tag } from '@kit.ConnectivityKit'
 import { hilog } from '@kit.PerformanceAnalysisKit'
+import { SpoolSnapTapRuntime } from '../app/SpoolSnapTapRuntime'
 
 const DOMAIN: number = 0x0001
 const LOG_TAG: string = 'EntryAbility'
@@ -17,6 +18,8 @@ export function setTagInfoListener(sink: TagInfoListener | null): void {
 }
 
 export default class EntryAbility extends UIAbility {
+  private runtime?: SpoolSnapTapRuntime
+  private stageGeneration: number = 0
   private element: bundleManager.ElementName | null = null
   private registered: boolean = false
   private generation: number = 0
@@ -30,6 +33,21 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageCreate(stage: window.WindowStage): void {
+    const current = ++this.stageGeneration
+    this.start(stage, current)
+  }
+
+  private async start(stage: window.WindowStage, current: number): Promise<void> {
+    try {
+      const runtime = await SpoolSnapTapRuntime.open(this.context)
+      if (this.stageGeneration !== current) return
+      this.runtime = runtime
+      runtime.bind()
+      setTagInfoListener((info: tag.TagInfo) => runtime.onTagDiscovered(info))
+    } catch {
+      hilog.error(DOMAIN, LOG_TAG, 'Cannot open offline catalog or local storage')
+    }
+    if (this.stageGeneration !== current) return
     stage.loadContent('pages/Index', (error: BusinessError) => {
       if (error && error.code) {
         hilog.error(DOMAIN, LOG_TAG, 'loadContent failed: %{public}d', error.code)
@@ -66,10 +84,15 @@ export default class EntryAbility extends UIAbility {
   }
 
   onBackground(): void {
+    this.runtime?.cancel()
     this.stopReader()
   }
 
   onWindowStageDestroy(): void {
+    this.stageGeneration++
+    this.runtime?.cancel()
+    this.runtime?.unbind()
+    this.runtime = undefined
     this.stopReader()
     setTagInfoListener(null)
   }

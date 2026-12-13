@@ -73,7 +73,7 @@ async function selfTest(
 }
 
 export class AmsWriteEngine {
-  static async inspect(io: MifareTagIo): Promise<Uint8Array> {
+  static async inspect(io: MifareTagIo, modes?: (Mode | undefined)[]): Promise<Uint8Array> {
     try {
       await io.connect()
       const keys = BambuHkdf.deriveKeys(io.uid),
@@ -82,6 +82,10 @@ export class AmsWriteEngine {
       for (let s = 0; s < 16; s++) {
         await authenticate(io, s, keys.keyA(s))
         data.set(await readSector(io, s), s * 48)
+        if (modes) {
+          const t = await block(io, 4 * s + 3)
+          modes.push(AccessBits.decode(t[6], t[7], t[8]).knownMode)
+        }
       }
       check(equal(data.slice(0, 4), io.uid) && AccessBits.validateBlock0(data.slice(0, 16)), 'UID mismatch')
       return data

@@ -16,6 +16,7 @@ export struct TapWriteSheet {
   @State private remaining: number = 1000
   @State private completed: number = 0
   @State private busy: boolean = false
+  @State private resuming: boolean = false
   @State private saving: boolean = false
   @State private notice: Resource = $r('app.string.write_prompt')
   private firstUid?: string
@@ -28,9 +29,7 @@ export struct TapWriteSheet {
 
   aboutToDisappear(): void {
     this.disposed = true
-    if (this.busy) {
-      UiServices.actions?.cancel()
-    }
+    UiServices.actions?.cancel()
   }
 
   private async migrate(): Promise<void> {
@@ -56,10 +55,14 @@ export struct TapWriteSheet {
         return
       }
       if (result.status === WriteStatus.Success && result.uidHex && result.uidHex !== this.firstUid) {
+        this.resuming = false
         this.completed++
         this.firstUid = result.uidHex
         this.notice = this.completed === this.count ? $r('app.string.verified') : $r('app.string.second_tag')
         this.refresh()
+      } else if (result.status === 'PendingReTapFinish' || result.status === 'TearInterrupted') {
+        this.resuming = true
+        this.notice = $r('app.string.retap')
       } else if (result.status === WriteStatus.UnsupportedChip) {
         this.notice = $r('app.string.wrong_chip')
       } else {
@@ -93,7 +96,7 @@ export struct TapWriteSheet {
       ForEach([1, 2], (n: number) => {
         Button(n === 1 ? $r('app.string.one_tag') : $r('app.string.two_tags'))
           .height(D.touch).layoutWeight(1).backgroundColor(n === this.count ? D.blue : D.tint)
-          .fontColor(n === this.count ? Color.White : D.accent).enabled(!this.busy && this.completed === 0)
+          .fontColor(n === this.count ? Color.White : D.accent).enabled(!this.busy && !this.resuming && this.completed === 0)
           .onClick(() => this.count = n)
       })
     }.width('100%')
@@ -122,7 +125,7 @@ export struct TapWriteSheet {
         }
       }.width('100%').alignItems(HorizontalAlign.Start).padding(D.inset).borderRadius(D.cardRadius).backgroundColor(D.card)
       Button($r('app.string.add_ledger')).width('100%').height(D.touch).backgroundColor(D.blue)
-        .enabled(!this.busy && !this.saving && this.completed === 0).onClick(async () => {
+        .enabled(!this.busy && !this.resuming && !this.saving && this.completed === 0).onClick(async () => {
           this.saving = true
           if (await this.save(this.weight, this.remaining)) {
             this.close()

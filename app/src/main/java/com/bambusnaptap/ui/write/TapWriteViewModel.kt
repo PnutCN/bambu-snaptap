@@ -25,6 +25,7 @@ import com.bambusnaptap.nfc.WritePhase
 import com.bambusnaptap.nfc.WriteProgress
 import com.bambusnaptap.nfc.WriteSession
 import com.bambusnaptap.nfc.protocols.PrinterEcosystem
+import com.bambusnaptap.nfc.protocols.opentag3d.defaultWeightG
 import com.bambusnaptap.toNfcTagType
 import com.bambusnaptap.toWritePayload
 import com.bambusnaptap.ui.i18n.NfcStrings
@@ -256,7 +257,10 @@ class TapWriteViewModel(
                         stage = TapWriteStage.READY_TO_TAP,
                         variant = variant,
                         settings = settings,
-                        protocolWrite = ProtocolWrite(),
+                        protocolWrite = ProtocolWrite(
+                            weight = variant.defaultWeightG.toString(),
+                            count = if (settings.selectedEcosystem.supportsDualTag) settings.defaultTagCount else 1,
+                        ),
                     )
                     return@withLock
                 }

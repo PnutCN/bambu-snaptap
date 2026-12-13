@@ -8,6 +8,7 @@ import type {
   ProtocolAdapterRegistry,
   ProtocolTag
 } from '../MultiProtocolModels'
+import { AccessBitMode as Mode } from './ams/AccessBitMode'
 import { AmsWriteEngine } from './ams/AmsWriteEngine'
 import { BambuTagParser } from './ams/BambuTagParser'
 import { CrealityCfsTagEngine } from './creality/CrealityCfsTagEngine'
@@ -31,7 +32,10 @@ class AmsWriteEngineAdapter implements ProtocolAdapter {
     const io = tag.classic
     if (!io) return undefined
     const r = new UnifiedDecodedTag(this.ecosystem, io.uid)
-    const raw = await AmsWriteEngine.inspect(io)
+    const modes: (Mode | undefined)[] = []
+    const raw = await AmsWriteEngine.inspect(io, modes)
+    r.amsAccessMode = modes[0]
+    r.amsLocked = modes.includes(undefined) || modes.includes(Mode.CUID_FULL_LOCK_07878F)
     const d = BambuTagParser.decode(raw)
     r.rawData48 = raw
     r.brandName = 'Bambu Lab'

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { SnapmakerBackup } from '../../entry/src/main/ets/nfc/protocols/snapmaker/SnapmakerTagDecoder.ets'
 import { bytes, hex, ascii, view, equal } from '../../entry/src/main/ets/nfc/Bytes.ets'
 import { fromCapabilityContainer } from '../../entry/src/main/ets/nfc/io/NtagTagIo.ets'
 import { NfcVSystemInfo } from '../../entry/src/main/ets/nfc/io/NfcVTagIo.ets'
@@ -187,4 +188,22 @@ export class FakeNfcVTagIo extends FakeIo {
     this.writes.push(i)
     if (!this.drop) this.memory.set(b, i * b.length)
   }
+}
+
+export function u1Fixture() {
+  const io = new FakeMifareTagIo(),
+    b = new Uint8Array(1024),
+    v = view(b)
+  b.set(io.blocks[0])
+  b.set(ascii('Snapmaker'), 16)
+  b.set(ascii('Factory'), 32)
+  b.set(bytes('34120100040001010540'), 64)
+  b.set(bytes('FF6A13000102FF00FF123456CCBBAA'), 80)
+  v.setUint32(96, 0xfedcba98, true)
+  b.set(bytes('AF00E8034A01'), 128)
+  b.set(bytes('370008000401BE0002003C00E100D700'), 144)
+  b.set(ascii('20250102'), 160)
+  b[168] = 3
+  for (let i = 192; i < 1024; i++) b[i] = i * 13
+  return SnapmakerBackup.fromSectorDump(b)
 }

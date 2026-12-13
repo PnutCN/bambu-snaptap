@@ -29,6 +29,15 @@ class ProtocolAdaptersIntegrationTest {
     private fun classic() = FakeMifareTagIo(FakeMifareTagIo.SiliconProfile.STANDARD_BLANK_READONLY_BLOCK0)
     private fun config(adapter: ProtocolAdapter) = MultiProtocolWriteConfig(adapter.ecosystem, sampleVariant, 500)
 
+    @Test fun unavailableSessionReportsInspectionMissAndWriteError() {
+        val adapter = object : RawProtocolAdapter<Unit>(PrinterEcosystem.OPEN_PRINT_TAG, { Unit }) {
+            override fun read(io: Unit): Nothing = error("disconnected")
+            override fun encodeAndWrite(io: Unit, config: MultiProtocolWriteConfig): Nothing = error("disconnected")
+        }
+        assertNull(adapter.inspectIo(Unit))
+        assertEquals(MultiProtocolWriteOutcome.Error("disconnected"), adapter.writeIo(Unit, config(adapter)))
+    }
+
     @Test fun bootstrapPreservesAmsAndRegistersEveryProtocolOnce() {
         val registry = ProtocolAdapterRegistry()
         ProtocolAdapterBootstrap.registerAll(registry)

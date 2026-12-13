@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { preferences } from '@kit.ArkData'
-import { nfcController } from '@kit.ConnectivityKit'
 import { HarmonyDesignTokens as D, sheetOptions } from '../theme/HarmonyDesignTokens'
 import { AppSettings, defaults, FilamentVariant, HardwareState, MatchCandidate, PrinterEcosystem as Eco,
   SpoolRecord, UiServices } from '../components/UiModels'
 import { protocol } from '../components/Ecosystems'
-import { readCatalog } from '../components/CatalogData'
 import { OcrStatus } from '../vision/CoreVisionOcrService'
 import { SnapTab } from '../components/SnapTab'
 import { CatalogTab } from '../components/CatalogTab'
@@ -41,21 +39,16 @@ struct Index {
   private tabs: TabsController = new TabsController()
 
   aboutToAppear(): void {
+    this.settings = UiServices.actions?.settings() ?? defaults()
+    this.catalog = UiServices.actions?.catalog() ?? []
+    this.loadFailed = this.catalog.length === 0
     try {
       this.store = preferences.getPreferencesSync(getContext(this), { name: 'spool_snaptap_settings' })
-      this.settings = JSON.parse(this.store.getSync('settings', JSON.stringify(defaults())) as string) as AppSettings
-      // The UI offers only reusable or original CUID profiles. Do not pass
-      // a legacy irreversible mode through under a different visible label.
-      if (this.settings.cuidAccessMode !== 'ORIGINAL_878787') {
-        this.settings.cuidAccessMode = 'REUSABLE_8F0787'
-      }
-      this.settings.selectedEcosystemId = protocol(this.settings.selectedEcosystemId).id
       const rows = this.store.getSync('manual', []) as string[]
       this.manualRecords = rows.map((s: string) => JSON.parse(s) as SpoolRecord)
     } catch {
       this.storageError = true
     }
-    this.load()
     this.refresh()
   }
 
@@ -83,24 +76,7 @@ struct Index {
   }
 
   private checkHardware(): void {
-    try {
-      this.hardware = UiServices.actions?.hardware() ?? (!canIUse('SystemCapability.Communication.NFC.Core') ?
-        HardwareState.NoHardware : nfcController.isNfcOpen() ? HardwareState.Unknown : HardwareState.Disabled)
-      if (this.settings.unsupportedMifareHardware && this.hardware === HardwareState.Unknown) {
-        this.hardware = HardwareState.NoClassic
-      }
-    } catch {
-      this.hardware = HardwareState.Unknown
-    }
-  }
-
-  private async load(): Promise<void> {
-    try {
-      this.catalog = await readCatalog(getContext(this).resourceManager)
-      this.loadFailed = !this.catalog.length
-    } catch {
-      this.loadFailed = true
-    }
+    this.hardware = UiServices.actions?.hardware() ?? HardwareState.Unknown
   }
 
   private async refresh(): Promise<void> {
@@ -115,8 +91,7 @@ struct Index {
 
   private async saveSettings(): Promise<void> {
     try {
-      this.store?.putSync('settings', JSON.stringify(this.settings))
-      await this.store?.flush()
+      await UiServices.actions?.saveSettings(this.settings)
     } catch {
       this.storageError = true
     }
@@ -210,14 +185,14 @@ struct Index {
       NfcHardwareGuardBanner({ hardware: this.hardware, active: this.settings.selectedEcosystemId, choose: () => this.choose() })
       if (this.loadFailed && this.tab < 2) {
         Text($r('app.string.catalog_missing')).fontColor(D.accent).width('100%').padding(D.inset)
-          .constraintSize({ minHeight: D.touch }).onClick(() => this.load())
+          .constraintSize({ minHeight: D.touch })
       }
       if (this.storageError) {
         Text($r('app.string.storage_error')).fontColor(D.ink).padding(D.gap)
       }
       Tabs({ barPosition: BarPosition.End, controller: this.tabs, index: this.tab }) {
         TabContent() {
-          SnapTab({ catalog: $catalog, active: this.foreground && this.tab === 0 && !this.showPanel,
+          SnapTab({ active: this.foreground && this.tab === 0 && !this.showPanel,
             manual: () => this.switchTab(1), matches: (items: MatchCandidate[], status: OcrStatus) => {
               this.candidates = items
               this.recognition = status

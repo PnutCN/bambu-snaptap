@@ -1,63 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// UI boundary. Persist stable protocol IDs, never translated labels or ordinals.
-export enum PrinterEcosystem {
-  AMS_COMPATIBLE = 'AMS_COMPATIBLE',
-  CREALITY_CFS = 'CREALITY_CFS',
-  ANYCUBIC_ACE = 'ANYCUBIC_ACE',
-  QIDI_BOX = 'QIDI_BOX',
-  ELEGOO = 'ELEGOO',
-  SNAPMAKER_U1 = 'SNAPMAKER_U1',
-  OPEN_PRINT_TAG = 'OPEN_PRINT_TAG',
-  OPEN_TAG_3D = 'OPEN_TAG_3D',
-  OPEN_SPOOL = 'OPEN_SPOOL',
-  TIGER_TAG = 'TIGER_TAG'
-}
+import { PrinterEcosystem } from '../nfc/PrinterEcosystem'
+import type { FilamentVariant, LabColor } from '../domain/CatalogModels'
+import type { MatchCandidate } from '../domain/FilamentMatcher'
+import type { AppSettings as DomainSettings } from '../domain/SettingsModels'
 
-export enum TagChipFamily {
-  MIFARE_CLASSIC_1K = 'MIFARE_CLASSIC_1K',
-  NTAG_21X = 'NTAG_21X',
-  ISO_15693_NFCV = 'ISO_15693_NFCV'
-}
-
-export interface LabColor {
-  l: number
-  a: number
-  b: number
-}
-
-export interface FilamentVariant {
-  id: string
-  category: string
-  material: string
-  nameEn: string
-  nameZh: string
-  materialIds: string[]
-  variantIds: string[]
-  aliases: string[]
-  filamentCode: string | null
-  finish: string
-  primaryRgbaHex: string
-  colorHexes: string[]
-  labColors: LabColor[]
-  defaultWeightG: number
-  isWritable: boolean
-  nozzleTempMinC: number
-  nozzleTempMaxC: number
-  bedTempC: number
-  diameterMm: number
-  dryingTempC: number | null
-  dryingHours: number | null
-}
-
-export interface MatchCandidate {
-  variant: FilamentVariant
-  deltaE: number | null
-  score: number
-  scorePercent: number
-  mode: string
-  reasonKind: string
-  reasonBadge: string
-}
+export { PrinterEcosystem, TagChipFamily } from '../nfc/PrinterEcosystem'
+export type { FilamentVariant, LabColor } from '../domain/CatalogModels'
+export type { MatchCandidate } from '../domain/FilamentMatcher'
 
 export interface SpoolRecord {
   spoolId: string
@@ -75,14 +24,8 @@ export interface SpoolRecord {
   tagCount: number
 }
 
-export interface AppSettings {
+export interface AppSettings extends DomainSettings {
   selectedEcosystemId: PrinterEcosystem
-  tagType: string
-  cuidAccessMode: string
-  hapticsEnabled: boolean
-  soundEnabled: boolean
-  confirmFullLockCuid: boolean
-  unsupportedMifareHardware: boolean
 }
 
 export const MODES: string[] = ['FUID · 87 87 87', 'CUID · 8F 07 87', 'CUID · 87 87 87']
@@ -143,11 +86,15 @@ export interface MultiProtocolWriteOutcome {
   detail?: string
   uidHex?: string
   record?: SpoolRecord
+  backup?: string
 }
 
 // Installed once by the ability at integration. Implementations verify the tag
 // again on retap, own UID reservations and persist only verified writes.
 export interface SpoolActions {
+  catalog(): FilamentVariant[]
+  settings(): AppSettings
+  saveSettings(settings: AppSettings): Promise<void>
   hardware(): HardwareState
   inspect(ecosystem: PrinterEcosystem): Promise<UnifiedDecodedTag | undefined>
   write(request: WriteRequest): Promise<MultiProtocolWriteOutcome>

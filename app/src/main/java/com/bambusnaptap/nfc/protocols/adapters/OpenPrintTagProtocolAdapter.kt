@@ -11,7 +11,10 @@ import com.bambusnaptap.nfc.protocols.openprinttag.OpenPrintTagEngine
 import kotlin.math.roundToInt
 
 internal object OpenPrintTagProtocolAdapter :
-    RawProtocolAdapter<NfcVTagIo>(PrinterEcosystem.OPEN_PRINT_TAG, ::AndroidNfcVTagIo) {
+    RawProtocolAdapter<NfcVTagIo>(
+        PrinterEcosystem.OPEN_PRINT_TAG,
+        { tag -> android.nfc.tech.NfcV.get(tag)?.let(::AndroidNfcVTagIo) },
+    ) {
     private inline fun <T> session(io: NfcVTagIo, operation: () -> T): T = try {
         io.connect()
         operation()

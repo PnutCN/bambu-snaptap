@@ -54,6 +54,39 @@ def read_strings(path: Path, errors: list[str]) -> dict[str, str]:
     return values
 
 
+FORBIDDEN_OCR = re.compile(rb"com\.google\.mlkit|mlkit|google\.android\.gms|tflite|datatransport", re.I)
+RESOURCE = re.compile(r"""\$(?:r\(['"]app\.|)(string|color|media|profile)[:.](\w+)""")
+
+
+def check_native_ocr(root: Path) -> list[str]:
+    errors = []
+    files = list((root / "entry/src").rglob("*")) + list(root.rglob("oh-package.json5"))
+    for path in files:
+        if not path.is_file():
+            continue
+        match = FORBIDDEN_OCR.search(path.read_bytes())
+        if match:
+            errors.append(f"{path}: forbidden OCR dependency {match[0].decode()}")
+    ocr = root / "entry/src/main/ets/vision/CoreVisionOcrService.ets"
+    if not ocr.is_file() or not re.search(r"""from\s+['"]@kit\.CoreVisionKit['"]""", ocr.read_text(encoding="utf-8")):
+        errors.append(f"{ocr}: missing native CoreVisionKit import")
+    return errors
+
+
+def check_resources(scope: Path, sources: list[Path]) -> list[str]:
+    base = scope / "resources/base"
+    available = {(kind, f.stem) for kind in ("media", "profile") for f in (base / kind).glob("*")
+                 if f.is_file() and f.stat().st_size}
+    for path in (base / "element").glob("*.json"):
+        for kind, rows in json.loads(path.read_text(encoding="utf-8")).items():
+            available.update((kind, row["name"]) for row in rows)
+    errors = []
+    for path in sources:
+        for kind, name in set(RESOURCE.findall(path.read_text(encoding="utf-8"))) - available:
+            errors.append(f"{path}: missing {kind}:{name} in {base}")
+    return errors
+
+
 def check(main: Path = MAIN) -> tuple[int, list[str]]:
     errors: list[str] = []
     tables = {locale: read_strings(main / "resources" / locale / "element/string.json", errors)
@@ -80,6 +113,12 @@ def check(main: Path = MAIN) -> tuple[int, list[str]]:
                          lambda m: chr(int(m[1] or m[2], 16)), raw)
         if INTERNET in decoded:
             errors.append(f"{manifest}: forbidden {INTERNET}")
+    if main.parent.name == "src" and main.parent.parent.name == "entry":
+        root = main.parents[2]
+        app = root / "AppScope"
+        errors.extend(check_native_ocr(root))
+        errors.extend(check_resources(app, [app / "app.json5"]))
+        errors.extend(check_resources(main, [manifest, *(main / "ets").rglob("*.ets")]))
     return len(base), errors
 
 

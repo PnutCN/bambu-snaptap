@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { tag as nfc } from '../nfc/kit.mjs'
+
+globalThis.canIUse = () => true
+export const util = {
+  TextDecoder: { create: encoding => ({ decodeToString: bytes => new TextDecoder(encoding).decode(bytes) }) }
+}
 export class UIAbility {
   context = { abilityInfo: { bundleName: 'com.spoolsnaptap.harmony', moduleName: 'entry', name: 'EntryAbility' } }
 }
 
-export const tag = { NFC_A: 1, NFC_V: 4, on() {}, off() {} }
+export const tag = { ...nfc, on() {}, off() {} }
 export const nfcController = { isNfcOpen() { return true } }
 export const hilog = { warn() {}, error() {} }

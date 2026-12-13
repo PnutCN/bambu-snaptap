@@ -2,14 +2,13 @@
 import { abilityAccessCtrl, common } from '@kit.AbilityKit'
 import { CameraPreview, centerRgb, CoreVisionOcrService, OcrStatus } from '../vision/CoreVisionOcrService'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { FilamentVariant, MatchCandidate } from './UiModels'
-import { rankMatches } from './CatalogData'
+import { MatchCandidate, UiServices } from './UiModels'
+import { rgbToLab } from '../domain/ColorMath'
 
 enum PreviewState { Idle, Starting, Ready, Denied, Unavailable }
 
 @Component
 export struct SnapTab {
-  @Link catalog: FilamentVariant[]
   @Prop @Watch('visibilityChanged') active: boolean = false
   matches: (items: MatchCandidate[], status: OcrStatus) => void = () => {}
   manual: () => void = () => {}
@@ -102,7 +101,8 @@ export struct SnapTab {
           if (capture) {
             const label = await this.ocr.recognizeFromPixelMap(frame)
             if (token === this.generation) {
-              this.matches(rankMatches(this.catalog, rgb, label.text), label.status)
+              const sample = rgbToLab(rgb[0], rgb[1], rgb[2])
+              this.matches(UiServices.match?.(sample, label.text) ?? [], label.status)
             }
           }
         }

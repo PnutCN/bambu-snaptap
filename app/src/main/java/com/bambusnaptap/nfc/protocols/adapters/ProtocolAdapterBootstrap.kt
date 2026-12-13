@@ -45,6 +45,8 @@ internal abstract class RawProtocolAdapter<I>(
         read(io)
     } catch (_: IllegalArgumentException) {
         null // Malformed or unrelated record.
+    } catch (_: IllegalStateException) {
+        null
     } catch (_: IOException) {
         null
     }
@@ -53,6 +55,8 @@ internal abstract class RawProtocolAdapter<I>(
         require(config.ecosystem == ecosystem)
         encodeAndWrite(io, config)
     } catch (e: IllegalArgumentException) {
+        MultiProtocolWriteOutcome.Error(e.message)
+    } catch (e: IllegalStateException) {
         MultiProtocolWriteOutcome.Error(e.message)
     } catch (e: IOException) {
         MultiProtocolWriteOutcome.Error(e.message)

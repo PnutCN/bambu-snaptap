@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from harmonyos.scripts.check_harmony_i18n import BRAND, INTERNET, LOCALES, MAIN, check
+from harmonyos.scripts.check_harmony_i18n import BRAND, INTERNET, LOCALES, MAIN, check, check_native_ocr, check_resources
 
 
 class HarmonyResourceTests(unittest.TestCase):
@@ -34,6 +34,25 @@ class HarmonyResourceTests(unittest.TestCase):
     def rejected(self, expected):
         _, errors = check(self.root)
         self.assertIn(expected, "\n".join(errors))
+
+    def test_native_ocr_includes_nested_packages_and_all_source_sets(self):
+        ocr = self.root / "entry/src/main/ets/vision/CoreVisionOcrService.ets"
+        ocr.parent.mkdir(parents=True)
+        self.assertTrue(check_native_ocr(self.root))
+        ocr.write_text("import { textRecognition } from '@kit.CoreVisionKit'")
+        for name in ("entry/src/test/fixture.txt", "oh-package.json5", "extra/oh-package.json5"):
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            for term in ("com.google.mlkit", "MLKit", "google.android.gms", "tflite", "datatransport"):
+                path.write_text(term)
+                self.assertIn("forbidden OCR dependency", check_native_ocr(self.root)[0])
+            path.unlink()
+        self.assertEqual(check_native_ocr(self.root), [])
+
+    def test_missing_media_and_profile(self):
+        manifest = self.root / "app.json5"
+        manifest.write_text('{"icon":"$media:app_icon","label":"$string:app_name","pages":"$profile:main_pages"}')
+        self.assertEqual(len(check_resources(self.root, [manifest])), 2)
 
     def test_repository(self):
         count, errors = check(MAIN)

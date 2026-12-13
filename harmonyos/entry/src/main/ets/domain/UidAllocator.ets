@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { DumpEntry, FilamentVariant } from './CatalogModels'
 import type { SpoolLedgerRepository, SpoolRecord, SpoolWithAllocations, TagAllocation } from './SpoolLedgerModels'
-import { isActiveTag } from './SpoolLedgerModels'
+import { hasCatalogAllocation, isActiveTag } from './SpoolLedgerModels'
 import { DEFAULT_ECOSYSTEM_ID } from './SettingsModels'
 
 export interface VariantCapacity {
@@ -57,6 +57,7 @@ export interface ReservationOptions {
   allowSameSpoolMirror?: boolean
   forceMirrorOnSingleDump?: boolean
   protocolId?: string
+  tagType?: string
   note?: string
   nowMs?: number
 }
@@ -76,6 +77,7 @@ class Pool {
     const trays = new Set<number>()
     const reclaimed = new Map<string, number>()
     for (const row of rows) {
+      if (!hasCatalogAllocation(row)) continue
       const active = row.spool.status === 'ACTIVE'
       if (active && row.spool.variantId === variant.id) this.active.push(row)
       for (const tag of row.allocations) {
@@ -168,7 +170,7 @@ export class UidAllocator {
       const spool: SpoolRecord = {
         spoolId: id, protocolId: options.protocolId?.trim() || DEFAULT_ECOSYSTEM_ID, variantId: variant.id,
         status: 'ACTIVE', tagCount: selected.length, accessMode: accessMode, createdAt: now,
-        emptiedAt: null, note: options.note ?? null
+        emptiedAt: null, note: options.note ?? null, tagType: options.tagType
       }
       const tags: PlannedTag[] = []
       const allocations: TagAllocation[] = []

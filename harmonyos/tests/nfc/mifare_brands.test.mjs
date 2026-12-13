@@ -1,18 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { bytes, hex, ascii, view } from '../../entry/src/main/ets/nfc/Bytes.ets'
-import { FakeMifareTagIo, profile, dump } from './fakes.mjs'
+import { bytes, hex, ascii } from '../../entry/src/main/ets/nfc/Bytes.ets'
+import { u1Fixture, FakeMifareTagIo, profile } from './fakes.mjs'
 import { CrealityCfsCodec as CFS } from '../../entry/src/main/ets/nfc/protocols/creality/CrealityCfsCodec.ets'
 import { CrealityCfsTagEngine as Creality } from '../../entry/src/main/ets/nfc/protocols/creality/CrealityCfsTagEngine.ets'
 import { CrealityMaterialCatalog as CrealityCatalog } from '../../entry/src/main/ets/nfc/protocols/creality/CrealityMaterialCatalog.ets'
 import { QidiBoxCodec as Q } from '../../entry/src/main/ets/nfc/protocols/qidi/QidiBoxCodec.ets'
 import { QidiBoxTagEngine as Qidi } from '../../entry/src/main/ets/nfc/protocols/qidi/QidiBoxTagEngine.ets'
 import { QidiMaterialCatalog as Catalog } from '../../entry/src/main/ets/nfc/protocols/qidi/QidiMaterialCatalog.ets'
-import {
-  SnapmakerTagDecoder as U1,
-  SnapmakerBackup
-} from '../../entry/src/main/ets/nfc/protocols/snapmaker/SnapmakerTagDecoder.ets'
+import { SnapmakerTagDecoder as U1 } from '../../entry/src/main/ets/nfc/protocols/snapmaker/SnapmakerTagDecoder.ets'
 import { SnapmakerHkdf } from '../../entry/src/main/ets/nfc/protocols/snapmaker/SnapmakerHkdf.ets'
 
 const data = { materialId: '101001', colorCode: '0FFFFFF', lengthMeters: 165 }
@@ -92,23 +89,6 @@ test('QIDI writes only block 4, supports NDEF key and prevents cross-brand overw
   await Creality.writeTag(io, data)
   await assert.rejects(Qidi.writeTag(io, q), /padding/)
 })
-function u1Fixture() {
-  const io = new FakeMifareTagIo(),
-    b = new Uint8Array(1024),
-    v = view(b)
-  b.set(io.blocks[0])
-  b.set(ascii('Snapmaker'), 16)
-  b.set(ascii('Factory'), 32)
-  b.set(bytes('34120100040001010540'), 64)
-  b.set(bytes('FF6A13000102FF00FF123456CCBBAA'), 80)
-  v.setUint32(96, 0xfedcba98, true)
-  b.set(bytes('AF00E8034A01'), 128)
-  b.set(bytes('370008000401BE0002003C00E100D700'), 144)
-  b.set(ascii('20250102'), 160)
-  b[168] = 3
-  for (let i = 192; i < 1024; i++) b[i] = i * 13
-  return SnapmakerBackup.fromSectorDump(b)
-}
 for (const derived of [true, false])
   test('U1 read-only and backup, derived=' + derived, async () => {
     const io = new FakeMifareTagIo(),

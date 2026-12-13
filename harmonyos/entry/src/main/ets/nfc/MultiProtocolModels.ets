@@ -3,6 +3,7 @@ import { PrinterEcosystem, TagChipFamily, ecosystemMetadata } from './PrinterEco
 import type { MifareTagIo } from './io/MifareTagIo'
 import type { NtagTagIo } from './io/NtagTagIo'
 import type { NfcVTagIo } from './io/NfcVTagIo'
+import type { AccessBitMode } from './protocols/ams/AccessBitMode'
 import type { WriteSession, AmsWriteOutcome } from './protocols/ams/AmsWriteEngine'
 import { check, hex } from './Bytes'
 
@@ -42,6 +43,8 @@ export class UnifiedDecodedTag {
   serialOrTrayId?: string
   extraFields: Map<string, string> = new Map<string, string>()
   isReadOnlyStockSignature: boolean = false
+  amsAccessMode?: AccessBitMode
+  amsLocked?: boolean
   rawData48?: Uint8Array
   firmwareDump?: Uint8Array
   constructor(ecosystem: PrinterEcosystem, uid: Uint8Array) {

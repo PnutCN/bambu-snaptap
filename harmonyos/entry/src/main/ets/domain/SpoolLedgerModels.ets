@@ -17,6 +17,8 @@ export interface SpoolRecord {
   createdAt: number
   emptiedAt: number | null
   note: string | null
+  remainingWeightG?: number
+  tagType?: string
 }
 
 export interface TagAllocation extends DumpEntry {
@@ -36,11 +38,17 @@ export interface SpoolWithAllocations {
 export interface SpoolLedgerRepository {
   listSpools(): Promise<SpoolWithAllocations[]>
   reserveSpoolAtomic(record: SpoolRecord, allocations: TagAllocation[]): Promise<boolean>
+  recordProtocolTag(record: SpoolRecord, uid: string, weightG: number): Promise<boolean>
   markTagWritten(spoolId: string, side: number, nowMs?: number): Promise<boolean>
   markTagFailed(spoolId: string, side: number): Promise<boolean>
   cancelUnwrittenSpool(spoolId: string): Promise<boolean>
   markSpoolEmptyAndReclaim(spoolId: string, nowMs?: number): Promise<boolean>
   reclaimWipedCuidUid(uidHex: string, nowMs?: number): Promise<boolean>
+}
+
+// Catalog tray IDs are nonzero. A physical (non-AMS) tag has no catalog tray.
+export function hasCatalogAllocation(row: SpoolWithAllocations): boolean {
+  return row.allocations.some((tag: TagAllocation) => tag.trayGroupId !== 0)
 }
 
 export function isActiveTag(tag: TagAllocation): boolean {
@@ -92,12 +100,35 @@ abstract class LedgerBase implements SpoolLedgerRepository {
     return this.edit((rows: SpoolWithAllocations[]) => {
       for (const row of rows) {
         if (row.spool.spoolId === spool.spoolId) return null
-        if (row.spool.status !== 'ACTIVE') continue
+        if (row.spool.status !== 'ACTIVE' || !hasCatalogAllocation(row)) continue
         for (const tag of row.allocations) {
           if (isActiveTag(tag) && (uids.has(tag.uidHex) || trays.has(tag.trayGroupId))) return null
         }
       }
       return entry
+    })
+  }
+
+  // Non-AMS tags keep their physical UID. There is no catalog dump or tray to reserve.
+  recordProtocolTag(record: SpoolRecord, uid: string, weightG: number): Promise<boolean> {
+    const side = record.tagCount
+    if (!record.spoolId || !record.protocolId || record.protocolId === DEFAULT_ECOSYSTEM_ID ||
+      (side !== 1 && !(side === 2 && record.protocolId === 'CREALITY_CFS')) ||
+      !new RegExp('^(?:[0-9A-F]{8}|[0-9A-F]{14}|[0-9A-F]{16})$').test(uid) ||
+      !Number.isInteger(weightG) || weightG <= 0) throw new Error('Invalid verified tag')
+    const tag: TagAllocation = {
+      spoolId: record.spoolId, side: side, uidHex: uid, weightG: weightG, dumpIndex: -1, trayGroupId: 0,
+      state: 'WRITTEN', writtenAt: Date.now(), reclaimedAt: null, isMirroredSameUid: false
+    }
+    return this.edit((rows: SpoolWithAllocations[]) => {
+      const row = rows.find((r: SpoolWithAllocations) => r.spool.spoolId === record.spoolId)
+      if (side === 1) return row ? null : copyEntry({ spool: record, allocations: [tag] })
+      if (!row || row.spool.status !== 'ACTIVE' || row.spool.protocolId !== record.protocolId ||
+        row.spool.variantId !== record.variantId || row.allocations.length !== 1 ||
+        row.allocations[0].uidHex === uid || row.allocations[0].weightG !== weightG) return null
+      row.allocations.push(tag)
+      row.spool.tagCount = side
+      return row
     })
   }
 
@@ -137,6 +168,7 @@ abstract class LedgerBase implements SpoolLedgerRepository {
     return this.edit((rows: SpoolWithAllocations[]) => {
       for (const row of rows) {
         if (row.spool.status !== 'ACTIVE' || (id !== null && row.spool.spoolId !== id)) continue
+        if (uid !== null && row.spool.protocolId !== DEFAULT_ECOSYSTEM_ID) continue
         let changed = false
         for (const tag of row.allocations) {
           if (isActiveTag(tag) && (uid === null || tag.uidHex === uid)) {
@@ -188,13 +220,16 @@ const SCHEMA: string[] = [
     'side INTEGER NOT NULL, dumpIndex INTEGER NOT NULL, uidHex TEXT NOT NULL, trayGroupId INTEGER NOT NULL, ' +
     'weightG INTEGER NOT NULL, state TEXT NOT NULL, isMirroredSameUid INTEGER NOT NULL, writtenAt INTEGER, ' +
     'reclaimedAt INTEGER, PRIMARY KEY (spoolId, side))',
+  'CREATE TABLE IF NOT EXISTS spool_details (spoolId TEXT PRIMARY KEY REFERENCES spool_records(spoolId) ' +
+    'ON DELETE CASCADE, remainingWeightG INTEGER, tagType TEXT)',
   'CREATE INDEX IF NOT EXISTS uid_state ON tag_allocations(uidHex, state)',
   'CREATE INDEX IF NOT EXISTS tray_state ON tag_allocations(trayGroupId, state)'
 ]
 
 const READ_LEDGER: string = 'SELECT s.spoolId, s.protocolId, s.variantId, s.status, s.tagCount, s.accessMode, ' +
   's.createdAt, s.emptiedAt, s.note, a.side, a.dumpIndex, a.uidHex, a.trayGroupId, a.weightG, a.state, ' +
-  'a.isMirroredSameUid, a.writtenAt, a.reclaimedAt FROM spool_records s JOIN tag_allocations a ' +
+  'a.isMirroredSameUid, a.writtenAt, a.reclaimedAt, d.remainingWeightG, d.tagType FROM spool_records s ' +
+  'LEFT JOIN spool_details d ON s.spoolId = d.spoolId JOIN tag_allocations a ' +
   'ON s.spoolId = a.spoolId ORDER BY s.createdAt, s.spoolId, a.side'
 
 async function loadLedger(db: relationalStore.RdbStore): Promise<SpoolWithAllocations[]> {
@@ -211,6 +246,8 @@ async function loadLedger(db: relationalStore.RdbStore): Promise<SpoolWithAlloca
           createdAt: cursor.getLong(6), emptiedAt: cursor.isColumnNull(7) ? null : cursor.getLong(7),
           note: cursor.isColumnNull(8) ? null : cursor.getString(8)
         }
+        if (!cursor.isColumnNull(18)) spool.remainingWeightG = cursor.getLong(18)
+        if (!cursor.isColumnNull(19)) spool.tagType = cursor.getString(19)
         current = { spool: spool, allocations: [] }
         rows.push(current)
       }
@@ -230,6 +267,7 @@ async function loadLedger(db: relationalStore.RdbStore): Promise<SpoolWithAlloca
 
 async function saveEntry(db: relationalStore.RdbStore, row: SpoolWithAllocations): Promise<void> {
   const s = row.spool
+  await db.executeSql('DELETE FROM spool_details WHERE spoolId = ?', [s.spoolId])
   await db.executeSql('DELETE FROM tag_allocations WHERE spoolId = ?', [s.spoolId])
   if (!row.allocations.length) {
     await db.executeSql('DELETE FROM spool_records WHERE spoolId = ?', [s.spoolId])
@@ -238,6 +276,10 @@ async function saveEntry(db: relationalStore.RdbStore, row: SpoolWithAllocations
   await db.executeSql('INSERT OR REPLACE INTO spool_records (spoolId, protocolId, variantId, status, tagCount, ' +
     'accessMode, createdAt, emptiedAt, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     [s.spoolId, s.protocolId, s.variantId, s.status, s.tagCount, s.accessMode, s.createdAt, s.emptiedAt, s.note])
+  if (s.remainingWeightG !== undefined || s.tagType !== undefined) {
+    await db.executeSql('INSERT INTO spool_details (spoolId, remainingWeightG, tagType) VALUES (?, ?, ?)',
+      [s.spoolId, s.remainingWeightG ?? null, s.tagType ?? null])
+  }
   for (const t of row.allocations) {
     await db.executeSql('INSERT INTO tag_allocations (spoolId, side, dumpIndex, uidHex, trayGroupId, weightG, state, ' +
       'isMirroredSameUid, writtenAt, reclaimedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',

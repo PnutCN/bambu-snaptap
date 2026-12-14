@@ -221,14 +221,16 @@ export function computeCameraSurfaceRect(
   containerWidthPx: number,
   containerHeightPx: number,
   streamWidthPx: number,
-  streamHeightPx: number
+  streamHeightPx: number,
+  previewRotationDeg: number = 90
 ): CameraSurfaceRect | null {
   if (containerWidthPx <= 0 || containerHeightPx <= 0 || streamWidthPx <= 0 || streamHeightPx <= 0) {
     return null
   }
-  const containerPortrait = containerHeightPx >= containerWidthPx
-  const orientedW = containerPortrait ? Math.min(streamWidthPx, streamHeightPx) : Math.max(streamWidthPx, streamHeightPx)
-  const orientedH = containerPortrait ? Math.max(streamWidthPx, streamHeightPx) : Math.min(streamWidthPx, streamHeightPx)
+  const normalizedRot = ((previewRotationDeg % 360) + 360) % 360
+  const swapAxes = normalizedRot === 90 || normalizedRot === 270
+  const orientedW = swapAxes ? streamHeightPx : streamWidthPx
+  const orientedH = swapAxes ? streamWidthPx : streamHeightPx
   const streamRatio = orientedW / orientedH
   const containerRatio = containerWidthPx / containerHeightPx
   let surfaceW = containerWidthPx

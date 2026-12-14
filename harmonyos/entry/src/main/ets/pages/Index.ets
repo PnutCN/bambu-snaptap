@@ -365,7 +365,8 @@ struct Index {
     }) {
       TabContent() {
         SnapTab({
-          active: this.foreground && this.tab === 0 && !this.showPanel && !this.configuring,
+          active: this.foreground && this.tab === 0 && !this.configuring,
+          paused: this.showPanel,
           ecosystem: this.settings.selectedEcosystemId,
           hardware: this.hardware,
           manual: () => this.switchTab(1),

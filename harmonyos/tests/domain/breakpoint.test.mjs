@@ -97,13 +97,21 @@ test('API 13+ system WidthBreakpoint / HeightBreakpoint enum mapping and camera 
   assert.ok(portraitRect.offsetX < 0)
   assert.equal(portraitRect.offsetY, 0)
 
-  // Foldable near-square container (1000x1000) with 1280x720 stream -> no stretch distortion
-  const squareRect = computeCameraSurfaceRect(1000, 1000, 1280, 720)
+  // Foldable near-square container (1000x1000) with 1280x720 portrait-rotated stream -> no stretch distortion
+  const squareRect = computeCameraSurfaceRect(1000, 1000, 1280, 720, 90)
   assert.ok(squareRect)
   assert.equal(squareRect.surfaceWidth, 1000)
   assert.ok(squareRect.surfaceHeight > 1000)
   assert.equal(squareRect.offsetX, 0)
   assert.ok(squareRect.offsetY < 0)
+
+  // Landscape passthrough webcam (rotation = 0) on portrait phone -> full-bleed center crop with zero top/bottom bars
+  const webcamRect = computeCameraSurfaceRect(1280, 2600, 1280, 720, 0)
+  assert.ok(webcamRect)
+  assert.equal(webcamRect.surfaceHeight, 2600)
+  assert.ok(webcamRect.surfaceWidth > 4000)
+  assert.ok(webcamRect.offsetX < 0)
+  assert.equal(webcamRect.offsetY, 0)
 
   assert.equal(computeCameraSurfaceRect(0, 1000, 1280, 720), null)
 })

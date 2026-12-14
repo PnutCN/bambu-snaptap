@@ -117,8 +117,9 @@ export struct CandidateSheet {
               closestWritable: item.variant.closestWritableVariantId
                 ? this.variantsById.get(item.variant.closestWritableVariantId) : undefined,
               highlightTop: index === 0,
-              matchBadge: item.scorePercent + '% · ' + item.reasonBadge +
-                (item.deltaE !== null ? ' · ΔE ' + item.deltaE!.toFixed(1) : ''),
+              matchBadge: item.scorePercent + '% · ' + (item.reasonBadge.includes('ΔE') || item.deltaE === null
+                ? item.reasonBadge
+                : item.reasonBadge + ' · ΔE ' + item.deltaE!.toFixed(1)),
               matchStrong: item.scorePercent >= 80,
               pick: (v: FilamentVariant) => this.pick(v)
             })

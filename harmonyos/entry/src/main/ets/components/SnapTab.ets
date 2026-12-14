@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { abilityAccessCtrl, common } from '@kit.AbilityKit'
+import { abilityAccessCtrl, bundleManager, common } from '@kit.AbilityKit'
 import { CameraPreview, centerRgb, CoreVisionOcrService, OcrStatus } from '../vision/CoreVisionOcrService'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
 import { computeCameraSurfaceRect, useSplitSnapLayout } from '../theme/BreakpointSystem'
@@ -8,6 +8,7 @@ import { FilamentVariant, HardwareState, LabColor, MatchCandidate, PrinterEcosys
 import { rgbToLab } from '../domain/ColorMath'
 import { extractFrameTokens } from '../domain/OcrNormalizer'
 import { protocol } from './Ecosystems'
+import { rgbHex } from './CatalogData'
 import { FilamentSwatch } from './SwatchView'
 import { bilingualTitle, CircularIconBtn } from './Shared'
 
@@ -28,6 +29,7 @@ export interface SnapFrozenPayload {
 @ComponentV2
 export struct SnapTab {
   @Param active: boolean = false
+  @Param paused: boolean = false
   @Param ecosystem: Eco = Eco.AMS_COMPATIBLE
   @Param hardware: HardwareState = HardwareState.Unknown
   @Event matches: (payload: SnapFrozenPayload) => void = () => {}
@@ -43,6 +45,7 @@ export struct SnapTab {
   @Local private torchOn: boolean = false
   @Local private hasFlash: boolean = false
   @Local private ocrOnly: boolean = false
+  @Local private ocrUnsupported: boolean = false
   @Local private ocrText: string = ''
   @Local private ocrPills: string[] = []
   @Local private dismissedPills: string[] = []
@@ -57,6 +60,8 @@ export struct SnapTab {
   private sampling: boolean = false
   private ocrTick: number = 0
   private pending: Promise<void> = Promise.resolve()
+  private surfaceReady: boolean = false
+  private permissionPrompted: boolean = false
   private surfaceWidthVp: number = 0
   private surfaceHeightVp: number = 0
 
@@ -64,6 +69,15 @@ export struct SnapTab {
   onActiveChanged(): void {
     if (!this.active) {
       this.stop()
+    } else {
+      this.tryAutoStart()
+    }
+  }
+
+  @Monitor('paused')
+  onPausedChanged(): void {
+    if (this.active && !this.paused && this.state === PreviewState.Ready) {
+      this.sample(false)
     }
   }
 
@@ -71,12 +85,43 @@ export struct SnapTab {
     this.stop()
   }
 
+  private isCameraPermissionGranted(): boolean {
+    try {
+      const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION)
+      const tokenId = info.appInfo?.accessTokenId
+      if (tokenId === undefined) {
+        return false
+      }
+      const status = abilityAccessCtrl.createAtManager().checkAccessTokenSync(tokenId, 'ohos.permission.CAMERA')
+      return status === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED
+    } catch {
+      return false
+    }
+  }
+
+  private tryAutoStart(): void {
+    if (!this.active || !this.surfaceReady) {
+      return
+    }
+    if (this.state === PreviewState.Ready || this.state === PreviewState.Starting) {
+      return
+    }
+    if (this.isCameraPermissionGranted()) {
+      this.enable(false)
+    } else if (!this.permissionPrompted && this.state !== PreviewState.Denied) {
+      this.permissionPrompted = true
+      this.enable(false)
+    }
+  }
+
   private stop(): void {
     this.generation++
     clearInterval(this.timer)
+    this.timer = -1
     this.state = PreviewState.Idle
     this.torchOn = false
     this.busy = false
+    this.sampling = false
     this.pending = this.pending.then(async () => {
       await this.camera.release()
       await this.ocr.release()
@@ -95,7 +140,13 @@ export struct SnapTab {
       const uiContext = this.getUIContext()
       const containerW = uiContext.vp2px(this.surfaceWidthVp)
       const containerH = uiContext.vp2px(this.surfaceHeightVp)
-      const rect = computeCameraSurfaceRect(containerW, containerH, stream.width, stream.height)
+      const rect = computeCameraSurfaceRect(
+        containerW,
+        containerH,
+        stream.width,
+        stream.height,
+        this.camera.previewRotation()
+      )
       if (rect) {
         this.surface.setXComponentSurfaceRect({
           offsetX: rect.offsetX,
@@ -109,7 +160,10 @@ export struct SnapTab {
     }
   }
 
-  private async enable(): Promise<void> {
+  private async enable(userInitiated: boolean): Promise<void> {
+    if (!this.surfaceReady) {
+      return
+    }
     const token = ++this.generation
     this.state = PreviewState.Starting
     const hostContext = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined
@@ -118,18 +172,36 @@ export struct SnapTab {
       return
     }
     try {
-      const permission = await abilityAccessCtrl.createAtManager()
-        .requestPermissionsFromUser(hostContext, ['ohos.permission.CAMERA'])
-      if (token !== this.generation || !this.active) {
-        return
+      let granted = this.isCameraPermissionGranted()
+      if (!granted) {
+        const atManager = abilityAccessCtrl.createAtManager()
+        const permission = await atManager.requestPermissionsFromUser(hostContext, ['ohos.permission.CAMERA'])
+        if (token !== this.generation || !this.active) {
+          return
+        }
+        granted = permission.authResults[0] === 0
+        if (!granted && userInitiated && permission.dialogShownResults && permission.dialogShownResults[0] === false) {
+          // User previously permanently denied camera: open native permission setting sheet directly.
+          try {
+            const results = await atManager.requestPermissionOnSetting(hostContext, ['ohos.permission.CAMERA'])
+            if (token !== this.generation || !this.active) {
+              return
+            }
+            granted = results[0] === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED
+          } catch {
+            granted = false
+          }
+        }
       }
-      if (permission.authResults[0] !== 0) {
-        this.state = PreviewState.Denied
+      if (!granted) {
+        if (token === this.generation) {
+          this.state = PreviewState.Denied
+        }
         return
       }
       const id = this.surface.getXComponentSurfaceId()
       this.pending = this.pending.then(async () => {
-        if (token !== this.generation) {
+        if (token !== this.generation || !this.active) {
           return
         }
         const ok = await this.camera.start(hostContext, id)
@@ -137,8 +209,12 @@ export struct SnapTab {
           this.state = ok ? PreviewState.Ready : PreviewState.Unavailable
           this.hasFlash = ok ? this.camera.hasFlash() : false
           if (ok) {
+            this.ocrTick = 0
             this.syncSurfaceAspectRect()
-            this.timer = setInterval(() => this.sample(false), 550)
+            clearInterval(this.timer)
+            // Smooth 220ms (~4.5 fps) live reticle color sampling with immediate first OCR check
+            this.timer = setInterval(() => this.sample(false), 220)
+            this.sample(false)
           }
         }
       })
@@ -151,10 +227,14 @@ export struct SnapTab {
   }
 
   private activeOcrText(): string {
-    if (!this.ocrText) return ''
-    if (this.dismissedPills.length === 0) return this.ocrText
-    const kept = this.ocrPills.filter((p: string) => !this.dismissedPills.includes(p))
-    return kept.join(' ')
+    const kept = this.visiblePills()
+    if (kept.length > 0) {
+      return kept.join(' ')
+    }
+    if (this.dismissedPills.length > 0) {
+      return ''
+    }
+    return this.ocrText
   }
 
   private visiblePills(): string[] {
@@ -179,6 +259,29 @@ export struct SnapTab {
     return pills.slice(0, 6)
   }
 
+  // Sticky OCR accumulator: newly recognized filament tokens latch and persist while moving to filament strands
+  private latchOcrText(rawText: string): void {
+    const incoming = this.extractPills(rawText)
+    if (incoming.length === 0) {
+      if (!this.ocrText) {
+        this.ocrText = rawText
+      }
+      return
+    }
+    const merged: string[] = this.ocrPills.slice()
+    let changed = false
+    for (const pill of incoming) {
+      if (!merged.includes(pill) && !this.dismissedPills.includes(pill) && merged.length < 6) {
+        merged.push(pill)
+        changed = true
+      }
+    }
+    if (changed) {
+      this.ocrPills = merged
+    }
+    this.ocrText = this.visiblePills().join(' ') || rawText
+  }
+
   private runMatcher(topK: number): MatchCandidate[] {
     const primaryLab = this.rgb.length === 3 ? rgbToLab(this.rgb[0], this.rgb[1], this.rgb[2]) : null
     const secondaryLab = this.secondRgb.length === 3 ? rgbToLab(this.secondRgb[0], this.secondRgb[1], this.secondRgb[2]) : null
@@ -199,14 +302,15 @@ export struct SnapTab {
   }
 
   private sample(capture: boolean): void {
-    if (this.state !== PreviewState.Ready || this.busy || (!capture && this.sampling)) {
+    if (this.state !== PreviewState.Ready || this.busy || (!capture && (this.paused || this.sampling))) {
       return
     }
     const token = this.generation
     this.sampling = true
     this.busy = capture
-    this.ocrTick++
-    const shouldOcr = capture || this.ocrTick % 3 === 0
+    const tick = this.ocrTick++
+    // Run OCR on the very first frame (tick === 0) and every ~440ms, unless runtime already reported unsupported
+    const shouldOcr = !this.ocrUnsupported && (capture || tick === 0 || tick % 2 === 0)
 
     this.pending = this.pending.then(async () => {
       if (this.generation !== token) {
@@ -217,13 +321,19 @@ export struct SnapTab {
         const rgb = await centerRgb(frame)
         if (token === this.generation) {
           this.rgb = [rgb.r, rgb.g, rgb.b]
-          let status = OcrStatus.Empty
+          let status = this.ocrUnsupported ? OcrStatus.Unsupported : OcrStatus.Empty
           if (shouldOcr) {
             const label = await this.ocr.recognizeFromPixelMap(frame)
             status = label.status
-            if (token === this.generation && label.text.length > 0) {
-              this.ocrText = label.text
-              this.ocrPills = this.extractPills(label.text)
+            if (token === this.generation) {
+              if (label.status === OcrStatus.Unsupported) {
+                this.ocrUnsupported = true
+                if (this.ocrOnly) {
+                  this.ocrOnly = false
+                }
+              } else if (label.text.length > 0) {
+                this.latchOcrText(label.text)
+              }
             }
           }
           if (token === this.generation) {
@@ -236,7 +346,7 @@ export struct SnapTab {
                 : undefined
               this.matches({
                 candidates: ranked,
-                status: status,
+                status: this.visiblePills().length > 0 ? OcrStatus.Text : status,
                 primaryHex: this.hex(this.rgb),
                 secondaryHex: this.secondRgb.length === 3 ? this.hex(this.secondRgb) : '',
                 primaryLab: pLab,
@@ -281,6 +391,9 @@ export struct SnapTab {
   }
 
   private toggleOcrOnly(): void {
+    if (this.ocrUnsupported) {
+      return
+    }
     this.ocrOnly = !this.ocrOnly
     this.liveTop = this.runMatcher(3)
   }
@@ -297,6 +410,7 @@ export struct SnapTab {
   private dismissPill(pill: string): void {
     if (!this.dismissedPills.includes(pill)) {
       this.dismissedPills = this.dismissedPills.concat([pill])
+      this.ocrText = this.visiblePills().join(' ')
       this.liveTop = this.runMatcher(3)
     }
   }
@@ -404,6 +518,24 @@ export struct SnapTab {
           action: () => this.openSettings()
         })
       }.width('100%').alignItems(VerticalAlign.Center)
+
+      if (this.ocrUnsupported && this.state === PreviewState.Ready) {
+        Row({ space: 8 }) {
+          Image($r('app.media.text_only')).width(15).height(15).fillColor('#FFD699')
+          Text($r('app.string.ocr_unsupported'))
+            .fontSize(12)
+            .fontColor('#FFE8C2')
+            .layoutWeight(1)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+        .backgroundColor(D.cameraGlassStrong)
+        .backgroundBlurStyle(BlurStyle.Thin)
+        .borderRadius(12)
+        .border({ width: 0.5, color: '#55FFD699' })
+      }
 
       if (this.hasNfcBanner()) {
         Row({ space: 8 }) {
@@ -561,14 +693,29 @@ export struct SnapTab {
               .fontFeature(D.tabularFeature)
           }.width('100%')
 
-          Text(this.liveTop[0].reasonBadge +
-            (this.liveTop[0].deltaE !== null ? ' · ΔE ' + this.liveTop[0].deltaE!.toFixed(1) : ''))
+          Text(this.liveTop[0].reasonBadge.includes('ΔE') || this.liveTop[0].deltaE === null
+            ? this.liveTop[0].reasonBadge
+            : this.liveTop[0].reasonBadge + ' · ΔE ' + this.liveTop[0].deltaE!.toFixed(1))
             .fontSize(12)
             .fontColor('#B8FFFFFF')
             .fontFeature(D.tabularFeature)
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+
+        // Runner-up Top-2 & Top-3 swatch dots (matches Android SnapScreen 1:1)
+        if (this.liveTop.length > 1) {
+          Row({ space: 4 }) {
+            ForEach(this.liveTop.slice(1, 3), (runner: MatchCandidate) => {
+              Column()
+                .width(14)
+                .height(14)
+                .borderRadius(7)
+                .backgroundColor(rgbHex(runner.variant.primaryRgbaHex))
+                .border({ width: 1, color: '#A6FFFFFF' })
+            }, (runner: MatchCandidate) => runner.variant.id)
+          }
+        }
 
         Button(this.ecosystem === Eco.SNAPMAKER_U1 || (this.ecosystem === Eco.AMS_COMPATIBLE && !this.liveTop[0].variant.isWritable)
           ? $r('app.string.action_view') : $r('app.string.action_write'))
@@ -646,13 +793,15 @@ export struct SnapTab {
             this.secondRgb.length === 3 ? this.hex(this.secondRgb) : '',
             () => this.toggleSecondColor()
           )
-          this.toolPill(
-            $r('app.media.text_only'),
-            this.ocrOnly ? $r('app.string.snap_text_only_on') : $r('app.string.snap_text_only_off'),
-            this.ocrOnly,
-            '',
-            () => this.toggleOcrOnly()
-          )
+          if (!this.ocrUnsupported) {
+            this.toolPill(
+              $r('app.media.text_only'),
+              this.ocrOnly ? $r('app.string.snap_text_only_on') : $r('app.string.snap_text_only_off'),
+              this.ocrOnly,
+              '',
+              () => this.toggleOcrOnly()
+            )
+          }
         }
       }
       .scrollable(ScrollDirection.Horizontal)
@@ -721,7 +870,7 @@ export struct SnapTab {
         Image($r('app.media.snap')).width(36).height(36).fillColor(D.cameraBrand)
       }
 
-      if (this.state === PreviewState.Starting) {
+      if (this.state === PreviewState.Starting || (this.state === PreviewState.Idle && this.active)) {
         LoadingProgress().color(D.cameraBrand).width(40).height(40)
       } else {
         Text($r('app.string.snap_title'))
@@ -744,7 +893,7 @@ export struct SnapTab {
             .fontColor(D.cameraBrandOn)
             .backgroundColor(D.cameraBrand)
             .borderRadius(D.pill)
-            .onClick(() => this.enable())
+            .onClick(() => this.enable(true))
 
           Button($r('app.string.manual_search'))
             .width('100%')
@@ -776,6 +925,14 @@ export struct SnapTab {
       XComponent({ id: 'filamentPreview', type: XComponentType.SURFACE, controller: this.surface })
         .width('100%')
         .height('100%')
+        .onLoad(() => {
+          this.surfaceReady = true
+          this.tryAutoStart()
+        })
+        .onDestroy(() => {
+          this.surfaceReady = false
+          this.stop()
+        })
         .onAreaChange((_oldArea: Area, newArea: Area) => {
           const w = Number(newArea.width)
           const h = Number(newArea.height)
@@ -783,6 +940,12 @@ export struct SnapTab {
             this.surfaceWidthVp = w
             this.surfaceHeightVp = h
             this.syncSurfaceAspectRect()
+          }
+        })
+        .onClick(() => {
+          if (this.state === PreviewState.Ready) {
+            this.camera.focusCenter()
+            this.sample(false)
           }
         })
       if (this.state === PreviewState.Ready) {

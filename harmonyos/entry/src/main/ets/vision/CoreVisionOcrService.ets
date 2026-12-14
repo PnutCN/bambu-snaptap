@@ -4,8 +4,13 @@ import { sampleCenterSwatchRgb } from '../domain/ColorMath'
 import { textRecognition } from '@kit.CoreVisionKit'
 import { image } from '@kit.ImageKit'
 import { camera } from '@kit.CameraKit'
+import { deviceInfo } from '@kit.BasicServicesKit'
+import type { BusinessError } from '@kit.BasicServicesKit'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import { common } from '@kit.AbilityKit'
+
+const VISION_DOMAIN: number = 0x0001
+const VISION_TAG: string = 'SpoolVision'
 
 export enum OcrStatus { Text, Empty, Unsupported }
 
@@ -16,13 +21,28 @@ export interface OcrResult {
 
 export class CoreVisionOcrService {
   private initialized: boolean = false
+  private unsupported: boolean = false
 
   async init(): Promise<boolean> {
+    if (this.unsupported) {
+      return false
+    }
     if (!this.initialized) {
       try {
-        this.initialized = canIUse('SystemCapability.AI.OCR.TextRecognition') && await textRecognition.init()
-      } catch {
-        hilog.warn(0, 'SpoolVision', 'Offline OCR is unavailable')
+        if (!canIUse('SystemCapability.AI.OCR.TextRecognition')) {
+          this.unsupported = true
+          return false
+        }
+        const ok = await textRecognition.init()
+        this.initialized = ok
+        if (!ok) {
+          this.unsupported = true
+          hilog.warn(VISION_DOMAIN, VISION_TAG, 'Offline OCR init returned false (unsupported on current runtime/emulator)')
+        }
+      } catch (err) {
+        this.unsupported = true
+        const code = (err as BusinessError)?.code ?? -1
+        hilog.warn(VISION_DOMAIN, VISION_TAG, 'Offline OCR unavailable, code=%{public}d', code)
       }
     }
     return this.initialized
@@ -32,23 +52,34 @@ export class CoreVisionOcrService {
   async recognizeFromPixelMap(pixelMap: image.PixelMap): Promise<OcrResult> {
     if (await this.init()) {
       try {
-        const result = await textRecognition.recognizeText({ pixelMap: pixelMap })
+        const result = await textRecognition.recognizeText(
+          { pixelMap: pixelMap },
+          { isDirectionDetectionSupported: true }
+        )
         const label = result.value.trim()
         return { status: label.length > 0 ? OcrStatus.Text : OcrStatus.Empty, text: label }
-      } catch {
-        hilog.warn(0, 'SpoolVision', 'OCR failed, using color only')
+      } catch (err) {
+        const code = (err as BusinessError)?.code ?? -1
+        hilog.warn(VISION_DOMAIN, VISION_TAG, 'OCR recognize failed, code=%{public}d', code)
+        // Error 1009900001/1009900002 or capability unsupported: avoid retrying forever on emulator.
+        if (code === 801 || code === 1009900001 || code === 1009900002) {
+          this.unsupported = true
+          return { status: OcrStatus.Unsupported, text: '' }
+        }
+        return { status: OcrStatus.Empty, text: '' }
       }
     }
     return { status: OcrStatus.Unsupported, text: '' }
   }
 
   async release(): Promise<void> {
+    this.unsupported = false
     if (this.initialized) {
       this.initialized = false
       try {
         await textRecognition.release()
       } catch {
-        hilog.warn(0, 'SpoolVision', 'OCR release failed')
+        hilog.warn(VISION_DOMAIN, VISION_TAG, 'OCR release failed')
       }
     }
   }
@@ -60,6 +91,7 @@ export class CameraPreview {
   private session?: camera.PhotoSession
   private surface: string = ''
   private size: image.Size = { width: 0, height: 0 }
+  private sensorOrientation: number = 90
 
   async start(context: common.UIAbilityContext, surface: string): Promise<boolean> {
     try {
@@ -70,6 +102,7 @@ export class CameraPreview {
       if (!device || !surface) {
         return false
       }
+      this.sensorOrientation = typeof device.cameraOrientation === 'number' ? device.cameraOrientation : 90
       const mode = camera.SceneMode.NORMAL_PHOTO
       const profiles = manager.getSupportedOutputCapability(device, mode).previewProfiles
       const profile = profiles.find((p: camera.Profile) => p.size.width === 1280 && p.size.height === 720)
@@ -87,17 +120,63 @@ export class CameraPreview {
       this.session.addInput(this.input)
       this.session.addOutput(this.preview)
       await this.session.commitConfig()
+      try {
+        if (this.session.isFocusModeSupported(camera.FocusMode.FOCUS_MODE_CONTINUOUS_AUTO)) {
+          this.session.setFocusMode(camera.FocusMode.FOCUS_MODE_CONTINUOUS_AUTO)
+        }
+      } catch {
+        // Ignore on virtual or fixed-focus cameras.
+      }
       await this.session.start()
       return true
-    } catch {
-      hilog.warn(0, 'SpoolVision', 'Camera preview unavailable')
+    } catch (err) {
+      const code = (err as BusinessError)?.code ?? -1
+      hilog.warn(VISION_DOMAIN, VISION_TAG, 'Camera preview unavailable, code=%{public}d', code)
       await this.release()
       return false
     }
   }
 
+  private async captureSurfacePixelMap(): Promise<image.PixelMap> {
+    let usedTransformCapture = false
+    let map: image.PixelMap | undefined = undefined
+
+    if (deviceInfo.sdkApiVersion >= 23) {
+      try {
+        map = await image.createPixelMapFromSurfaceWithTransformation(this.surface, true)
+        usedTransformCapture = true
+      } catch {
+        map = undefined
+      }
+    }
+    if (!map && deviceInfo.sdkApiVersion >= 15) {
+      try {
+        map = await image.createPixelMapFromSurface(this.surface)
+      } catch {
+        map = undefined
+      }
+    }
+    if (!map) {
+      map = await image.createPixelMapFromSurface(this.surface, { x: 0, y: 0, size: this.size })
+    }
+
+    // If raw sensor buffer was captured without surface transform on a portrait orientation sensor,
+    // rotate upright so CoreVisionKit OCR receives horizontally readable spool labels.
+    if (!usedTransformCapture && (this.sensorOrientation === 90 || this.sensorOrientation === 270)) {
+      try {
+        const info = await map.getImageInfo()
+        if (info.size.width > info.size.height) {
+          map.rotateSync(this.sensorOrientation)
+        }
+      } catch {
+        // Continue with unrotated frame; CoreVisionKit direction detection remains enabled.
+      }
+    }
+    return map
+  }
+
   async frame(): Promise<image.PixelMap> {
-    const map = await image.createPixelMapFromSurface(this.surface, { x: 0, y: 0, size: this.size })
+    const map = await this.captureSurfacePixelMap()
     try {
       const info = await map.getImageInfo()
       if (info.pixelFormat === image.PixelMapFormat.BGRA_8888) {
@@ -118,18 +197,20 @@ export class CameraPreview {
         await map.convertPixelFormat(image.PixelMapFormat.RGBA_8888)
       }
       return map
-    } catch {
+    } catch (err) {
       await map.release()
+      const code = (err as BusinessError)?.code ?? -1
+      hilog.warn(VISION_DOMAIN, VISION_TAG, 'Frame conversion failed, code=%{public}d', code)
       throw new Error('Frame conversion failed')
     }
   }
 
   async release(): Promise<void> {
     // A disconnected device may reject stop. Still close every acquired handle.
-    try { await this.session?.stop() } catch { hilog.warn(0, 'SpoolVision', 'Session stopped early') }
-    try { await this.preview?.release() } catch { hilog.warn(0, 'SpoolVision', 'Preview release failed') }
-    try { await this.session?.release() } catch { hilog.warn(0, 'SpoolVision', 'Session release failed') }
-    try { await this.input?.close() } catch { hilog.warn(0, 'SpoolVision', 'Camera close failed') }
+    try { await this.session?.stop() } catch { hilog.warn(VISION_DOMAIN, VISION_TAG, 'Session stopped early') }
+    try { await this.preview?.release() } catch { hilog.warn(VISION_DOMAIN, VISION_TAG, 'Preview release failed') }
+    try { await this.session?.release() } catch { hilog.warn(VISION_DOMAIN, VISION_TAG, 'Session release failed') }
+    try { await this.input?.close() } catch { hilog.warn(VISION_DOMAIN, VISION_TAG, 'Camera close failed') }
     this.session = undefined
     this.preview = undefined
     this.input = undefined
@@ -166,6 +247,17 @@ export class CameraPreview {
 
   previewSize(): image.Size {
     return { width: this.size.width, height: this.size.height }
+  }
+
+  previewRotation(): number {
+    try {
+      if (this.preview && typeof this.preview.getPreviewRotation === 'function') {
+        return Number(this.preview.getPreviewRotation(0))
+      }
+    } catch {
+      // Fall back to camera sensor orientation.
+    }
+    return this.sensorOrientation
   }
 }
 

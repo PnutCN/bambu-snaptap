@@ -5,6 +5,7 @@ import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
 import { pageHorizontalMargin } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
 import { FilamentVariant, PrinterEcosystem as Eco, VariantCapacity } from './UiModels'
+import { MatchReasonKind } from '../domain/FilamentMatcher'
 import { protocol } from './Ecosystems'
 import { rgbHex } from './CatalogData'
 import { FilamentSwatch } from './SwatchView'
@@ -41,6 +42,27 @@ export function bilingualTitle(variant: FilamentVariant): string {
   const primary = localizedName(variant)
   const sub = secondaryName(variant)
   return sub ? primary + ' · ' + sub : primary
+}
+
+export function matchReasonResource(kind: MatchReasonKind): Resource {
+  switch (kind) {
+    case MatchReasonKind.EXACT_CODE: return $r('app.string.match_reason_exact_code')
+    case MatchReasonKind.OCR_ONLY_MAT_COLOR: return $r('app.string.match_reason_ocr_only_mat_color')
+    case MatchReasonKind.OCR_ONLY_MAT: return $r('app.string.match_reason_ocr_only_mat')
+    case MatchReasonKind.OCR_ONLY_GENERIC: return $r('app.string.match_reason_ocr_only_generic')
+    case MatchReasonKind.STICKER_PRIORITY_MAT_COLOR: return $r('app.string.match_reason_sticker_mat_color')
+    case MatchReasonKind.STICKER_PRIORITY_MAT: return $r('app.string.match_reason_sticker_mat')
+    case MatchReasonKind.STICKER_PRIORITY_COLOR: return $r('app.string.match_reason_sticker_color')
+    case MatchReasonKind.COLOR_ONLY_DUAL: return $r('app.string.match_reason_color_dual')
+    case MatchReasonKind.COLOR_ONLY: return $r('app.string.match_reason_color_only')
+    case MatchReasonKind.FUSION_DUAL_MAT: return $r('app.string.match_reason_fusion_dual_mat')
+    case MatchReasonKind.FUSION_DUAL: return $r('app.string.match_reason_fusion_dual')
+    case MatchReasonKind.FUSION_MAT_COLOR: return $r('app.string.match_reason_fusion_mat_color')
+    case MatchReasonKind.FUSION_MAT: return $r('app.string.match_reason_fusion_mat')
+    case MatchReasonKind.FUSION_COLOR: return $r('app.string.match_reason_fusion_color')
+    case MatchReasonKind.FUSION_GENERIC: return $r('app.string.match_reason_fusion_generic')
+    default: return $r('app.string.match_reason_fallback')
+  }
 }
 
 export function formatSpoolTime(ts: number): string {
@@ -105,9 +127,18 @@ export function badge(text: ResourceStr) {
   statusPill(text, StatusTone.Brand)
 }
 
+@ComponentV2
+export struct DetailText {
+  @Param text: ResourceStr = ''
+
+  build() {
+    Text(this.text).fontSize(D.caption).fontColor(D.muted).width('100%').lineHeight(19)
+  }
+}
+
 @Builder
 export function detail(text: ResourceStr) {
-  Text(text).fontSize(D.caption).fontColor(D.muted).width('100%').lineHeight(19)
+  DetailText({ text: text })
 }
 
 @Builder
@@ -134,19 +165,29 @@ export function dots(colors: string[]) {
   }
 }
 
+@ComponentV2
+export struct CapacityPill {
+  @Require @Param variant: FilamentVariant
+  @Param capacity: VariantCapacity | undefined = undefined
+
+  build() {
+    if ((this.capacity?.totalDumps ?? this.variant.dumps.length) === 0) {
+      StatusPill({ text: $r('app.string.capacity_catalog_only'), tone: StatusTone.Neutral })
+    } else if (this.capacity && this.capacity.maxNewDualTagSpools > 0) {
+      StatusPill({ text: $r('app.string.capacity_dual', this.capacity.maxNewDualTagSpools), tone: StatusTone.Safe })
+    } else if (this.capacity && this.capacity.maxNewSingleTagSpools > 0) {
+      StatusPill({ text: $r('app.string.capacity_single', this.capacity.maxNewSingleTagSpools), tone: StatusTone.Warning })
+    } else if (this.capacity && this.capacity.totalDumps > 0) {
+      StatusPill({ text: $r('app.string.capacity_full'), tone: StatusTone.Danger })
+    } else {
+      StatusPill({ text: $r('app.string.capacity_dumps', this.variant.dumps.length), tone: StatusTone.Safe })
+    }
+  }
+}
+
 @Builder
 export function capacityPill(variant: FilamentVariant, capacity?: VariantCapacity) {
-  if ((capacity?.totalDumps ?? variant.dumps.length) === 0) {
-    statusPill($r('app.string.capacity_catalog_only'), StatusTone.Neutral)
-  } else if (capacity && capacity.maxNewDualTagSpools > 0) {
-    statusPill($r('app.string.capacity_dual', capacity.maxNewDualTagSpools), StatusTone.Safe)
-  } else if (capacity && capacity.maxNewSingleTagSpools > 0) {
-    statusPill($r('app.string.capacity_single', capacity.maxNewSingleTagSpools), StatusTone.Warning)
-  } else if (capacity && capacity.totalDumps > 0) {
-    statusPill($r('app.string.capacity_full'), StatusTone.Danger)
-  } else {
-    statusPill($r('app.string.capacity_dumps', variant.dumps.length), StatusTone.Safe)
-  }
+  CapacityPill({ variant: variant, capacity: capacity })
 }
 
 @ComponentV2
@@ -362,6 +403,9 @@ export struct CatalogVariantCard {
   @Param closestWritable: FilamentVariant | undefined = undefined
   @Param highlightTop: boolean = false
   @Param matchBadge: string = ''
+  @Param matchScorePercent: number = -1
+  @Param matchReasonKind: MatchReasonKind | undefined = undefined
+  @Param matchDeltaE: number | null = null
   @Param matchStrong: boolean = true
   @Event pick: (variant: FilamentVariant) => void = () => {}
 
@@ -387,9 +431,6 @@ export struct CatalogVariantCard {
     }
     if (this.variant.nozzleTempMinC > 0 && this.variant.nozzleTempMaxC > 0) {
       parts.push(this.variant.nozzleTempMinC + '-' + this.variant.nozzleTempMaxC + '°C')
-    }
-    if (this.isAms() && this.totalDumps() > 0 && isZhLocale()) {
-      parts.push(this.totalDumps() + '卡库')
     }
     return parts.join(' · ')
   }
@@ -438,11 +479,37 @@ export struct CatalogVariantCard {
           }.width('100%')
 
           Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) } }) {
-            if (this.matchBadge) {
+            if (this.matchScorePercent >= 0 && this.matchReasonKind !== undefined) {
+              Row({ space: 4 }) {
+                Text(this.matchScorePercent + '%')
+                  .fontSize(11)
+                  .fontWeight(700)
+                  .fontColor(this.matchStrong ? D.safeText : D.infoText)
+                  .fontFeature(D.tabularFeature)
+                Text('·')
+                  .fontSize(11)
+                  .fontColor(this.matchStrong ? D.safeText : D.infoText)
+                Text(matchReasonResource(this.matchReasonKind))
+                  .fontSize(11)
+                  .fontWeight(600)
+                  .fontColor(this.matchStrong ? D.safeText : D.infoText)
+                  .maxLines(1)
+                if (this.matchDeltaE !== null) {
+                  Text('· ΔE ' + this.matchDeltaE.toFixed(1))
+                    .fontSize(11)
+                    .fontWeight(600)
+                    .fontColor(this.matchStrong ? D.safeText : D.infoText)
+                    .fontFeature(D.tabularFeature)
+                }
+              }
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+              .backgroundColor(this.matchStrong ? D.safeTint : D.infoTint)
+              .borderRadius(D.badgeRadius)
+            } else if (this.matchBadge) {
               StatusPill({ text: this.matchBadge, tone: this.matchStrong ? StatusTone.Safe : StatusTone.Info })
             }
             if (this.isAms()) {
-              capacityPill(this.variant, this.capacity)
+              CapacityPill({ variant: this.variant, capacity: this.capacity })
             }
           }.width('100%')
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)

@@ -92,6 +92,9 @@ class CrealityCfsTagEngineAdapter implements ProtocolAdapter {
     r.minHotendC = m?.minHotendC
     r.maxHotendC = m?.maxHotendC
     r.filamentLengthM = d.lengthMeters
+    if (d.lengthMeters && d.lengthMeters > 0) {
+      r.spoolWeightG = Math.round((d.lengthMeters * 1000) / 330)
+    }
     r.serialOrTrayId = d.serial
     r.extraFields.set('encrypted', result.encrypted.toString())
     r.extraFields.set('materialId', d.materialId)
@@ -140,7 +143,7 @@ class SnapmakerTagDecoderAdapter implements ProtocolAdapter {
     const result = await SnapmakerTagDecoder.probeAndRead(io),
       d = result.data
     r.materialType = d.mainType
-    r.detailedType = d.subType
+    r.detailedType = d.subType && d.subType !== 'Reserved' ? (d.mainType + ' ' + d.subType).trim() : d.mainType
     r.brandName = d.vendor || d.manufacturer
     r.colorHexes = d.colorsRgb.map(
       (s: string) => '#' + s + d.alpha.toString(16).padStart(2, '0').toUpperCase()
@@ -151,7 +154,7 @@ class SnapmakerTagDecoderAdapter implements ProtocolAdapter {
     r.spoolWeightG = d.weightG
     r.diameterMm = d.diameterMm
     r.filamentLengthM = d.lengthMeters
-    r.serialOrTrayId = d.sku.toString()
+    r.serialOrTrayId = d.tray > 0 ? d.tray.toString() : d.sku.toString()
     r.isReadOnlyStockSignature = true
     r.signatureStatus = d.signature === 'ABSENT' ? 'UNSIGNED' : d.signature === 'UNKNOWN_KEY' ? 'UNKNOWN' : d.signature
     r.extraFields.set('signature', d.signature)
@@ -239,8 +242,9 @@ class OpenPrintTagEngineAdapter implements ProtocolAdapter {
     r.materialType = d.materialAbbreviation
     r.detailedType = d.materialName
     r.brandName = d.brandName
-    r.spoolWeightG = d.actualWeightG ?? d.nominalWeightG
-    r.remainingWeightG = d.remainingWeightG
+    const rawWeight = d.actualWeightG ?? d.nominalWeightG
+    r.spoolWeightG = rawWeight !== undefined ? Math.round(rawWeight) : undefined
+    r.remainingWeightG = d.remainingWeightG !== undefined ? Math.round(d.remainingWeightG) : undefined
     r.diameterMm = d.diameterMm
     r.minHotendC = d.minHotendC
     r.maxHotendC = d.maxHotendC
@@ -269,7 +273,8 @@ class OpenTag3DTagEngineAdapter implements ProtocolAdapter {
     const r = new UnifiedDecodedTag(this.ecosystem, io.uid)
     const d = await OpenTag3DTagEngine.probeAndRead(io)
     r.materialType = d.material
-    r.detailedType = d.modifiers
+    const mod = d.modifiers?.trim()
+    r.detailedType = mod ? (d.material + ' ' + mod).trim() : undefined
     r.brandName = d.manufacturer
     r.spoolWeightG = d.weightG
     r.diameterMm = d.diameterMm
@@ -320,15 +325,19 @@ class TigerTagEngineAdapter implements ProtocolAdapter {
     const r = new UnifiedDecodedTag(this.ecosystem, io.uid)
     const d = await TigerTagEngine.probeAndRead(io)
     r.materialType = TigerTagCodec.materials.get(d.materialId)
-    r.spoolWeightG = d.weightG
-    r.filamentLengthM = d.lengthM
+    if (d.brandId === 35123) r.brandName = 'Bambu Lab'
+    r.spoolWeightG = d.weightG !== undefined ? Math.round(d.weightG) : undefined
+    r.filamentLengthM = d.lengthM !== undefined ? Math.round(d.lengthM) : undefined
     r.diameterMm = d.diameterMm
     r.minHotendC = d.minHotendC
     r.maxHotendC = d.maxHotendC
     r.bedTempC = d.maxBedC
-    r.colorHexes = ['#' + d.primaryRgbaHex]
-    r.serialOrTrayId = d.productId?.toString()
-    r.extraFields.set('message', d.message ?? '')
+    const tigerColors: string[] = ['#' + d.primaryRgbaHex]
+    if (d.secondRgbHex && d.secondRgbHex !== '000000') tigerColors.push('#' + d.secondRgbHex + 'FF')
+    if (d.thirdRgbHex && d.thirdRgbHex !== '000000') tigerColors.push('#' + d.thirdRgbHex + 'FF')
+    r.colorHexes = tigerColors
+    r.serialOrTrayId = d.productId !== undefined && d.productId !== 0xffffffff ? d.productId.toString() : undefined
+    if (d.message) r.extraFields.set('message', d.message)
     return r
   }
   async write(tag: ProtocolTag, config: MultiProtocolWriteConfig): Promise<MultiProtocolWriteOutcome> {

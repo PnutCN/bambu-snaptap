@@ -138,6 +138,7 @@ export interface SpoolActions {
   write(request: WriteRequest): Promise<MultiProtocolWriteOutcome>
   manage(action: TagAction, tag: UnifiedDecodedTag, settings: AppSettings): Promise<MultiProtocolWriteOutcome>
   cancel(): void
+  cancelTap?(): void
   ledger(): Promise<SpoolRecord[]>
 }
 

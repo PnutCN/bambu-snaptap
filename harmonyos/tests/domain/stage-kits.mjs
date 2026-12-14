@@ -22,6 +22,8 @@ export const window = {
 export const display = {
   isFoldable() { return false },
   getFoldStatus() { return 0 },
+  getDefaultDisplaySync() { return { rotation: 0 } },
+  getCurrentFoldCreaseRegion() { return { creaseRects: [] } },
   on() {},
   off() {}
 }

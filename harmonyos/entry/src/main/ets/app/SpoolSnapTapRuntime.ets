@@ -20,7 +20,7 @@ import type { WriteProgress, SpoolLedgerRepository, SpoolRecord as StoredSpool, 
 import { UidAllocator } from '../domain/UidAllocator'
 import type { ReadyPlan, VariantCapacity } from '../domain/UidAllocator'
 import { equal, hex } from '../nfc/Bytes'
-import { PrinterEcosystem as Eco, ecosystemFromId, ecosystemMetadata } from '../nfc/PrinterEcosystem'
+import { PrinterEcosystem as Eco, TagChipFamily, ecosystemFromId, ecosystemMetadata } from '../nfc/PrinterEcosystem'
 import { MultiProtocolWriteOutcome, UnifiedDecodedTag as Decoded } from '../nfc/MultiProtocolModels'
 import type { MultiProtocolWriteConfig, FilamentWriteProfile } from '../nfc/MultiProtocolModels'
 import { ProtocolAdapterBootstrap } from '../nfc/ProtocolAdapterBootstrap'
@@ -121,6 +121,8 @@ export class SpoolSnapTapRuntime implements SpoolActions {
   private outstanding?: VerifiedWrite
   private busy: boolean = false
   private generation: number = 0
+  private tapCancelToken: number = 0
+  private waitingEco?: Eco
 
   constructor(ledger: SpoolLedgerRepository, settings: SettingsStore, bridge: NfcReaderBridge,
     catalog: CatalogDocument, dumpStore: DumpStore) {
@@ -157,11 +159,21 @@ export class SpoolSnapTapRuntime implements SpoolActions {
     runtime.journal = await preferences.getPreferences(context, { name: 'spool_pending_writes' })
     const pending = await runtime.journal.get('verified', '') as string
     if (pending) {
-      runtime.outstanding = JSON.parse(pending) as VerifiedWrite
       try {
-        await runtime.commitVerified(runtime.outstanding)
+        runtime.outstanding = JSON.parse(pending) as VerifiedWrite
+        try {
+          await runtime.commitVerified(runtime.outstanding)
+        } catch {
+          hilog.warn(0, 'SpoolRuntime', 'Verified tag still awaiting ledger storage')
+        }
       } catch {
-        hilog.warn(0, 'SpoolRuntime', 'Verified tag still awaiting ledger storage')
+        hilog.warn(0, 'SpoolRuntime', 'Corrupt verified write journal ignored')
+        try {
+          await runtime.journal.delete('verified')
+          await runtime.journal.flush()
+        } catch {
+          // Best-effort cleanup of malformed journal entry.
+        }
       }
     }
     return runtime
@@ -230,8 +242,23 @@ export class SpoolSnapTapRuntime implements SpoolActions {
         const atqa = a.getAtqa()
         if ((sak === 8 || sak === 136) && atqa.length === 2 && atqa[0] === 4 && atqa[1] === 0) {
           this.noClassic = true
-          this.readerUnavailable('NoClassic')
-          return
+          if (!this.cached.unsupportedMifareHardware) {
+            this.cached = uiSettings({
+              selectedEcosystemId: this.cached.selectedEcosystemId,
+              tagType: this.cached.tagType,
+              cuidAccessMode: this.cached.cuidAccessMode,
+              hapticsEnabled: this.cached.hapticsEnabled,
+              soundEnabled: this.cached.soundEnabled,
+              confirmFullLockCuid: this.cached.confirmFullLockCuid,
+              unsupportedMifareHardware: true
+            })
+            void this.store.saveSettings(this.cached).catch(() => {})
+          }
+          if (!this.waitingEco || ecosystemMetadata(this.waitingEco).chipFamily === TagChipFamily.MIFARE_CLASSIC_1K) {
+            this.readerUnavailable('NoClassic')
+            return
+          }
+          UiServices.hardwareChanged?.()
         }
       } catch {
         this.readerUnavailable('NFC-A metadata unavailable')
@@ -241,10 +268,12 @@ export class SpoolSnapTapRuntime implements SpoolActions {
     this.pending(info)
   }
 
-  private waitForTag(): Promise<tag.TagInfo | undefined> {
+  private waitForTag(ecosystem?: Eco): Promise<tag.TagInfo | undefined> {
     this.readerFailure = ''
+    this.waitingEco = ecosystem
     const hardware = this.hardware()
     if (hardware !== HardwareState.Ready && hardware !== HardwareState.NoClassic) {
+      this.waitingEco = undefined
       this.readerUnavailable('NFC unavailable')
       return Promise.resolve(undefined)
     }
@@ -253,6 +282,7 @@ export class SpoolSnapTapRuntime implements SpoolActions {
       this.pending = (info?: tag.TagInfo): void => {
         clearTimeout(timeout)
         this.pending = undefined
+        this.waitingEco = undefined
         resolve(info)
       }
       this.reader?.(true)
@@ -279,12 +309,21 @@ export class SpoolSnapTapRuntime implements SpoolActions {
 
   cancel(): void {
     this.generation++
+    this.tapCancelToken++
     const deliver = this.pending
     this.pending = undefined
     if (deliver) deliver()
     if (!this.busy) {
       this.releaseWrite()
     }
+  }
+
+  // Cancel only the active NFC tap wait without discarding Side 2 or tear-recovery state.
+  cancelTap(): void {
+    this.tapCancelToken++
+    const deliver = this.pending
+    this.pending = undefined
+    if (deliver) deliver()
   }
 
   private async decode(d: Decoded): Promise<UnifiedDecodedTag> {
@@ -356,7 +395,7 @@ export class SpoolSnapTapRuntime implements SpoolActions {
     this.inspected = undefined
     const token = this.generation
     try {
-      const info = await this.waitForTag()
+      const info = await this.waitForTag(ecosystem)
       if (!info || token !== this.generation) return undefined
       const d = await this.bridge.dispatch(info, ecosystem)
       if (!(d instanceof Decoded)) return undefined
@@ -390,7 +429,7 @@ export class SpoolSnapTapRuntime implements SpoolActions {
       }
       if (d.ecosystem !== Eco.AMS_COMPATIBLE || settings.tagType !== 'CUID' ||
         !(action === TagAction.Wipe ? target.canWipeCuid : target.canRestoreCuid)) return failed('CUID required')
-      const info = await this.waitForTag()
+      const info = await this.waitForTag(d.ecosystem)
       if (!info && this.readerFailure) return { status: WriteStatus.ReaderUnavailable, detail: this.readerFailure }
       if (!info || hex(new Uint8Array(info.uid)) !== d.uidHex ||
         !info.technology.includes(tag.MIFARE_CLASSIC)) return failed('Retap the inspected tag')
@@ -427,6 +466,13 @@ export class SpoolSnapTapRuntime implements SpoolActions {
         } catch {
           return { status: WriteStatus.WrittenLedgerFailed, uidHex: result.newUidHex }
         }
+      } else if (result.status === 'ReadOnlyBlock0AbortedSafely' && this.journal) {
+        try {
+          await this.journal.delete('wipe-' + d.uidHex)
+          await this.journal.flush()
+        } catch {
+          // Ignore journal cleanup error after safe FUID read-only abort.
+        }
       }
       return { status: result.status, uidHex: result.newUidHex }
     } catch (e) {
@@ -443,7 +489,7 @@ export class SpoolSnapTapRuntime implements SpoolActions {
       spoolId: 'tag-' + now.toString(36) + '-' + (++sequence).toString(36),
       remaining: request.remainingWeightG, variantId: v.id, ecosystem: eco, weight: request.customWeightG, count: request.dualTagCount,
       tagType: request.settings.tagType, accessMode: request.settings.cuidAccessMode,
-      serial: ((now + sequence) % 1000000).toString()
+      serial: (((now + sequence) % 999999) + 1).toString()
     }
     if (eco === Eco.AMS_COMPATIBLE) {
       const allocation = await this.allocator.planAndReserveSpool(v, active.count, accessMode(request.settings), {
@@ -486,7 +532,8 @@ export class SpoolSnapTapRuntime implements SpoolActions {
     if (uid !== (active.plan?.tags[side - 1].dump.uidHex ?? physicalUid)) throw new Error('UID mismatch')
     const record: StoredSpool = {
       spoolId: active.spoolId, protocolId: active.ecosystem, variantId: active.variantId, status: 'ACTIVE',
-      tagCount: side, accessMode: active.accessMode, createdAt: Date.now(), emptiedAt: null, note: null,
+      tagCount: side, accessMode: active.ecosystem === Eco.AMS_COMPATIBLE ? active.accessMode : '',
+      createdAt: Date.now(), emptiedAt: null, note: null,
       remainingWeightG: active.remaining
     }
     const receipt: VerifiedWrite = {
@@ -508,13 +555,25 @@ export class SpoolSnapTapRuntime implements SpoolActions {
     const eco = request.settings.selectedEcosystemId
     if (eco === Eco.SNAPMAKER_U1) return { status: WriteStatus.ReadOnly }
     if (this.busy) return failed('Busy')
-    // Pending receipts are replayed on open. Never turn a failed receipt into a second RF attempt.
-    if (this.outstanding) return { status: WriteStatus.WrittenLedgerFailed }
+    // Retry any pending verified receipt before rejecting; never issue a second RF write.
+    if (this.outstanding) {
+      try {
+        await this.commitVerified(this.outstanding)
+      } catch {
+        return { status: WriteStatus.WrittenLedgerFailed }
+      }
+    }
     const v = this.variants.get(request.variant.id)
     const side = request.tagIndex
     const count = request.dualTagCount
     if (!v || (side !== 1 && side !== 2) || side > count ||
       !(count === 1 || (count === 2 && ecosystemMetadata(eco).supportsDualTag))) return failed('Invalid request')
+    if (this.active?.confirmation && this.active.confirmation.expires < Date.now()) {
+      this.active.confirmation = undefined
+      if (!this.active.firstUid && !this.active.retry) {
+        await this.releaseWrite()
+      }
+    }
     const previous = this.active
     if (request.confirmedUid && previous?.confirmation?.uid !== request.confirmedUid) return failed('Confirm this tag first')
     if (side === 2 && !previous?.firstUid) return failed('No first tag')
@@ -525,16 +584,28 @@ export class SpoolSnapTapRuntime implements SpoolActions {
       side !== (previous.firstUid ? 2 : 1))) return failed('Write session changed')
     this.busy = true
     const token = this.generation
+    const tapToken = this.tapCancelToken
     try {
-      const info = await this.waitForTag()
+      const info = await this.waitForTag(eco)
       if (!info && this.readerFailure) return { status: WriteStatus.ReaderUnavailable, detail: this.readerFailure }
-      if (!info || token !== this.generation) return failed('Cancelled')
+      if (!info || token !== this.generation || tapToken !== this.tapCancelToken) return failed('Cancelled')
       const physicalUid = hex(new Uint8Array(info.uid))
       if (physicalUid === previous?.firstUid) return failed('Use a different tag')
-      if (previous?.retry && physicalUid !== previous.retry.resumeUidHex) return failed('Retap the same tag')
+      if (previous?.retry) {
+        const candidates = previous.retry.resumeUidCandidates
+        const uidMatches = candidates && candidates.length > 0
+          ? candidates.includes(physicalUid)
+          : physicalUid === previous.retry.resumeUidHex
+        if (!uidMatches) return failed('Retap the same tag')
+      }
       const confirmation = previous?.confirmation
       if (request.confirmedUid && (!confirmation || confirmation.uid !== physicalUid ||
-        confirmation.expires < Date.now())) return failed('Confirmation expired or tag changed')
+        confirmation.expires < Date.now())) {
+        if (previous && confirmation && confirmation.expires < Date.now()) {
+          previous.confirmation = undefined
+        }
+        return failed('Confirmation expired or tag changed')
+      }
       const confirmed = request.confirmedUid === physicalUid && confirmation !== undefined
       const active = previous ?? await this.beginWrite(request, v)
       this.active = active
@@ -568,6 +639,9 @@ export class SpoolSnapTapRuntime implements SpoolActions {
         active.confirmation = { uid: physicalUid, digest: result.digest, expires: Date.now() + 60000 }
         return { status: result.status, uidHex: physicalUid }
       }
+      if (result.ams?.uidUnchangedReadOnlyBlock0 && active.plan) {
+        await this.allocator.releaseUnburnedInFlight(active.spoolId, side)
+      }
       if (result.ams?.updatedSession) {
         active.retry = result.ams.updatedSession
         await this.allocator.markProgress(active.spoolId, side, 'TEAR_PENDING')
@@ -600,6 +674,13 @@ export class SpoolSnapTapRuntime implements SpoolActions {
   }
 
   async ledger(): Promise<SpoolRecord[]> {
+    if (this.outstanding) {
+      try {
+        await this.commitVerified(this.outstanding)
+      } catch {
+        // Keep outstanding receipt for next retry while still returning current RDB rows.
+      }
+    }
     const records: SpoolRecord[] = []
     for (const row of await this.repository.listSpools()) {
       const verified = row.allocations.filter((a: TagAllocation) => a.state === 'WRITTEN')

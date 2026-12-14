@@ -34,17 +34,21 @@ struct Index {
   @Local private foreground: boolean = true
   @Local private configuring: boolean = false
   @Local private showPanel: boolean = false
+  @Local private sheetLocked: boolean = false
   @Local private panel: SpoolPanelKind = SpoolPanelKind.Ecosystems
   @Local private loadFailed: boolean = false
   @Local private storageError: boolean = false
   @Local private capacities: Map<string, VariantCapacity> = new Map<string, VariantCapacity>()
-
-  private selection?: FilamentVariant
-  private frozenPayload: SnapFrozenPayload = {
+  @Local private selection: FilamentVariant | undefined = undefined
+  @Local private frozenPayload: SnapFrozenPayload = {
     candidates: [], status: OcrStatus.Empty, primaryHex: '', secondaryHex: '', ocrText: '', ocrOnly: false, pills: []
   }
+
   private store?: preferences.Preferences
   private manualRecords: SpoolRecord[] = []
+  private manualLoadFailed: boolean = false
+  private manualSeq: number = 0
+  private manualQueue: Promise<void> = Promise.resolve()
   private tabs: TabsController = new TabsController()
 
   aboutToDisappear(): void {
@@ -68,13 +72,28 @@ struct Index {
       if (hostContext) {
         this.store = preferences.getPreferencesSync(hostContext, { name: 'spool_manual_records' })
         const rows = this.store.getSync('manual', []) as string[]
-        this.manualRecords = rows.map((s: string) => {
-          const r = JSON.parse(s) as SpoolRecord
-          if (!r.category) r.category = this.catalog.find((v: FilamentVariant) => v.id === r.variantId)?.category ?? ''
-          return r
-        })
+        const parsed: SpoolRecord[] = []
+        let corruptCount = 0
+        for (const s of rows) {
+          try {
+            const r = JSON.parse(s) as SpoolRecord
+            if (!r || !r.spoolId) {
+              corruptCount++
+              continue
+            }
+            if (!r.category) r.category = this.catalog.find((v: FilamentVariant) => v.id === r.variantId)?.category ?? ''
+            parsed.push(r)
+          } catch {
+            corruptCount++
+          }
+        }
+        this.manualRecords = parsed
+        if (corruptCount > 0) {
+          this.storageError = true
+        }
       }
     } catch {
+      this.manualLoadFailed = true
       this.storageError = true
     }
     this.syncStatusBar()
@@ -89,12 +108,16 @@ struct Index {
 
   onPageHide(): void {
     this.foreground = false
+    this.sheetLocked = false
     this.showPanel = false
     UiServices.actions?.cancel()
   }
 
   onBackPress(): boolean {
     if (this.showPanel) {
+      if (this.sheetLocked) {
+        return true
+      }
       this.showPanel = false
       return true
     }
@@ -145,20 +168,44 @@ struct Index {
     }
   }
 
+  private enqueueManual(work: () => Promise<boolean>): Promise<boolean> {
+    const run = this.manualQueue.then(work, work)
+    this.manualQueue = run.then(() => {}, () => {})
+    return run
+  }
+
+  private async persistManual(next: SpoolRecord[]): Promise<boolean> {
+    if (!this.store || this.manualLoadFailed) {
+      this.storageError = true
+      return false
+    }
+    const prev = this.manualRecords
+    try {
+      this.store.putSync('manual', next.map((r: SpoolRecord) => JSON.stringify(r)))
+      await this.store.flush()
+      this.manualRecords = next
+      return true
+    } catch {
+      this.manualRecords = prev
+      this.storageError = true
+      return false
+    }
+  }
+
   private async markEmpty(record: SpoolRecord): Promise<void> {
     try {
-      if (record.spoolId.startsWith('manual-') && this.store) {
-        const next = this.manualRecords.map((r: SpoolRecord) => {
-          if (r.spoolId !== record.spoolId) return r
-          const empty = JSON.parse(JSON.stringify(r)) as SpoolRecord
-          empty.status = 'EMPTY'
-          empty.emptiedAt = Date.now()
-          empty.remainingWeightG = 0
-          return empty
+      if (record.spoolId.startsWith('manual-')) {
+        await this.enqueueManual(async () => {
+          const next = this.manualRecords.map((r: SpoolRecord) => {
+            if (r.spoolId !== record.spoolId) return r
+            const empty = JSON.parse(JSON.stringify(r)) as SpoolRecord
+            empty.status = 'EMPTY'
+            empty.emptiedAt = Date.now()
+            empty.remainingWeightG = 0
+            return empty
+          })
+          return this.persistManual(next)
         })
-        this.store.putSync('manual', next.map((r: SpoolRecord) => JSON.stringify(r)))
-        await this.store.flush()
-        this.manualRecords = next
       } else if (!await UiServices.actions?.markEmpty(record.spoolId)) {
         this.storageError = true
       }
@@ -171,18 +218,21 @@ struct Index {
   private async updateRecordNote(record: SpoolRecord, note: string): Promise<void> {
     const clean = note.trim().length > 0 ? note.trim() : null
     try {
-      if (record.spoolId.startsWith('manual-') && this.store) {
-        const next = this.manualRecords.map((r: SpoolRecord) => {
-          if (r.spoolId !== record.spoolId) return r
-          const updated = JSON.parse(JSON.stringify(r)) as SpoolRecord
-          updated.note = clean
-          return updated
+      if (record.spoolId.startsWith('manual-')) {
+        await this.enqueueManual(async () => {
+          const next = this.manualRecords.map((r: SpoolRecord) => {
+            if (r.spoolId !== record.spoolId) return r
+            const updated = JSON.parse(JSON.stringify(r)) as SpoolRecord
+            updated.note = clean
+            return updated
+          })
+          return this.persistManual(next)
         })
-        this.store.putSync('manual', next.map((r: SpoolRecord) => JSON.stringify(r)))
-        await this.store.flush()
-        this.manualRecords = next
       } else {
-        await UiServices.actions?.updateNote?.(record.spoolId, clean)
+        const updated = await UiServices.actions?.updateNote?.(record.spoolId, clean)
+        if (updated === false) {
+          this.storageError = true
+        }
       }
       await this.refresh()
     } catch {
@@ -192,26 +242,43 @@ struct Index {
 
   private async addRecord(weight: number, remaining: number): Promise<boolean> {
     const item = this.selection
-    if (!item || !this.store) {
-      return false
-    }
-    const record: SpoolRecord = {
-      spoolId: 'manual-' + Date.now(), protocolId: this.settings.selectedEcosystemId, variantId: item.id, material: item.material,
-      category: item.category,
-      createdAt: Date.now(), emptiedAt: null, note: null, status: 'ACTIVE', accessMode: '',
-      colorHex: item.primaryRgbaHex, spoolWeightG: weight, remainingWeightG: remaining, tagCount: 0
-    }
-    try {
-      const next = [record].concat(this.manualRecords)
-      this.store.putSync('manual', next.map((r: SpoolRecord) => JSON.stringify(r)))
-      await this.store.flush()
-      this.manualRecords = next
-      await this.refresh()
-      this.switchTab(3)
-      return true
-    } catch {
+    if (!item || !this.store || this.manualLoadFailed) {
       this.storageError = true
       return false
+    }
+    const ok = await this.enqueueManual(async () => {
+      const record: SpoolRecord = {
+        spoolId: 'manual-' + Date.now() + '-' + (++this.manualSeq),
+        protocolId: this.settings.selectedEcosystemId,
+        variantId: item.id,
+        material: item.material,
+        category: item.category,
+        createdAt: Date.now(),
+        emptiedAt: null,
+        note: null,
+        status: 'ACTIVE',
+        accessMode: '',
+        colorHex: item.primaryRgbaHex,
+        spoolWeightG: weight,
+        remainingWeightG: remaining,
+        tagCount: 0
+      }
+      return this.persistManual([record].concat(this.manualRecords))
+    })
+    if (!ok) {
+      return false
+    }
+    await this.refresh()
+    this.switchTab(3)
+    return true
+  }
+
+  private retryCatalogLoad(): void {
+    const loaded = UiServices.actions?.catalog() ?? []
+    this.catalog = loaded
+    this.loadFailed = loaded.length === 0
+    if (!this.loadFailed) {
+      this.refresh()
     }
   }
 
@@ -275,8 +342,14 @@ struct Index {
           this.settings = next
           this.saveSettings()
         },
+        onBusyChange: (busy: boolean) => {
+          this.sheetLocked = busy
+        },
         chooseEcosystem: () => this.choose(),
-        close: () => { this.showPanel = false },
+        close: () => {
+          this.sheetLocked = false
+          this.showPanel = false
+        },
         refresh: () => this.refresh(),
         save: (g: number, left: number) => this.addRecord(g, left)
       })
@@ -325,8 +398,8 @@ struct Index {
     }
     .width('100%')
     .padding({
-      left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
-      right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
+      left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
+      right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
       top: Math.max(12, this.layout.safeTopVp + 6),
       bottom: 8
     })
@@ -393,7 +466,12 @@ struct Index {
               .fontColor(D.dangerText)
               .fontSize(13)
               .width('100%')
-              .padding({ left: 16, right: 16, bottom: 8 })
+              .padding({
+                left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
+                right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
+                bottom: 8
+              })
+              .onClick(() => this.retryCatalogLoad())
           }
           CatalogTab({
             catalog: this.catalog,
@@ -486,6 +564,6 @@ struct Index {
     .mode(NavigationMode.Stack)
     .hideTitleBar(true)
     .backgroundColor(this.isImmersiveTab() && !this.configuring ? '#000000' : D.canvas)
-    .bindSheet(this.showPanel!!, this.sheet(), sheetOptions(this.layout.widthBp))
+    .bindSheet(this.showPanel!!, this.sheet(), sheetOptions(this.layout.widthBp, this.sheetLocked))
   }
 }

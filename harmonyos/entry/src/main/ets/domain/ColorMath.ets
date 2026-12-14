@@ -108,12 +108,19 @@ function median(channel: number[]): number {
 }
 
 // Tightly packed RGBA_8888. Use the same circular ROI and central luminance band as Android.
-export function sampleCenterSwatchRgb(rgbaBytes: Uint8Array, width: number, height: number): RgbColor | null {
+export function sampleCenterSwatchRgb(
+  rgbaBytes: Uint8Array,
+  width: number,
+  height: number,
+  radiusOverride?: number
+): RgbColor | null {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 ||
     rgbaBytes.length !== width * height * 4) return null
   const cx = Math.floor(width / 2)
   const cy = Math.floor(height / 2)
-  const radius = Math.max(4, Math.round(Math.min(width, height) * 0.04))
+  const radius = radiusOverride !== undefined && radiusOverride > 0
+    ? Math.max(1, Math.min(Math.round(radiusOverride), Math.floor(Math.min(width, height) / 2)))
+    : Math.max(4, Math.round(Math.min(width, height) * 0.04))
   const step = Math.max(1, Math.floor(radius / 16))
   const pixels: Pixel[] = []
   let white = 0

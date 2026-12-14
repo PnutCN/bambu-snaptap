@@ -1,12 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { LengthMetrics } from '@kit.ArkUI'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { cardListLanes, pageHorizontalMargin, useInlineToolbar } from '../theme/BreakpointSystem'
+import { cardListLanes, pageHorizontalMargin, useInlineToolbar, useSideRailTabs } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
 import { FilamentVariant, PrinterEcosystem as Eco, SpoolRecord } from './UiModels'
 import { protocol } from './Ecosystems'
-import { bilingualTitle, CircularIconBtn, detail, Filters, formatSpoolTime, SegmentedToggle, statusPill, StatusTone } from './Shared'
+import { bilingualTitle, CircularIconBtn, DetailText, Filters, formatSpoolTime, SegmentedToggle, StatusPill, StatusTone } from './Shared'
 import { FilamentSwatch } from './SwatchView'
+
+@ComponentV2
+struct LedgerMetricCol {
+  @Param value: string = '0'
+  @Require @Param label: Resource
+  @Param highlight: boolean = false
+
+  build() {
+    Column({ space: 2 }) {
+      Text(this.value)
+        .fontSize(22)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.highlight ? D.brandText : D.ink)
+        .fontFeature(D.tabularFeature)
+        .maxLines(1)
+      Text(this.label)
+        .fontSize(12)
+        .fontColor(D.muted)
+        .maxLines(1)
+    }.layoutWeight(1).alignItems(HorizontalAlign.Center)
+  }
+}
 
 @ComponentV2
 export struct LedgerTab {
@@ -83,29 +105,13 @@ export struct LedgerTab {
   }
 
   @Builder
-  metricCol(value: string, label: Resource, highlight: boolean) {
-    Column({ space: 2 }) {
-      Text(value)
-        .fontSize(22)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(highlight ? D.brandText : D.ink)
-        .fontFeature(D.tabularFeature)
-        .maxLines(1)
-      Text(label)
-        .fontSize(12)
-        .fontColor(D.muted)
-        .maxLines(1)
-    }.layoutWeight(1).alignItems(HorizontalAlign.Center)
-  }
-
-  @Builder
   kpiSummaryCard() {
     Row() {
-      this.metricCol(this.activeSpoolCount.toString(), $r('app.string.ledger_metric_active'), true)
+      LedgerMetricCol({ value: this.activeSpoolCount.toString(), label: $r('app.string.ledger_metric_active'), highlight: true })
       Divider().vertical(true).height(28).color(D.divider).strokeWidth(0.5)
-      this.metricCol(this.activeTagCount.toString(), $r('app.string.ledger_metric_tags'), false)
+      LedgerMetricCol({ value: this.activeTagCount.toString(), label: $r('app.string.ledger_metric_tags'), highlight: false })
       Divider().vertical(true).height(28).color(D.divider).strokeWidth(0.5)
-      this.metricCol(this.emptySpoolCount.toString(), $r('app.string.ledger_metric_reclaimed'), false)
+      LedgerMetricCol({ value: this.emptySpoolCount.toString(), label: $r('app.string.ledger_metric_reclaimed'), highlight: false })
     }
     .width('100%')
     .padding({ top: 14, bottom: 14, left: 8, right: 8 })
@@ -208,7 +214,7 @@ export struct LedgerTab {
               .maxLines(1)
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .layoutWeight(1)
-            statusPill(protocol(record.protocolId).badge, StatusTone.Info)
+            StatusPill({ text: protocol(record.protocolId).badge, tone: StatusTone.Info })
           }.width('100%').alignItems(VerticalAlign.Center)
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
 
@@ -250,22 +256,22 @@ export struct LedgerTab {
 
       // UID pills & material / weight metadata
       Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
-        statusPill(record.material, StatusTone.Neutral)
+        StatusPill({ text: record.material, tone: StatusTone.Neutral })
         if (record.writtenUids && record.writtenUids.length > 0) {
           ForEach(record.writtenUids, (uid: string, idx: number) => {
-            statusPill($r('app.string.ledger_uid_pill', idx + 1, uid), StatusTone.Info, true)
+            StatusPill({ text: $r('app.string.ledger_uid_pill', idx + 1, uid), tone: StatusTone.Info, mono: true })
           }, (uid: string, idx: number) => idx + '-' + uid)
         } else if (record.tagCount > 0) {
-          statusPill($r('app.string.tag_count', record.tagCount), StatusTone.Info)
+          StatusPill({ text: $r('app.string.tag_count', record.tagCount), tone: StatusTone.Info })
         } else {
-          statusPill($r('app.string.ledger_manual_pill'), StatusTone.Neutral)
+          StatusPill({ text: $r('app.string.ledger_manual_pill'), tone: StatusTone.Neutral })
         }
-        statusPill(
-          record.protocolId === Eco.OPEN_PRINT_TAG && record.remainingWeightG !== undefined
+        StatusPill({
+          text: record.protocolId === Eco.OPEN_PRINT_TAG && record.remainingWeightG !== undefined
             ? $r('app.string.remaining', record.remainingWeightG)
             : $r('app.string.weight', record.spoolWeightG),
-          StatusTone.Neutral
-        )
+          tone: StatusTone.Neutral
+        })
       }.width('100%')
 
       if (record.protocolId === Eco.OPEN_PRINT_TAG && record.remainingWeightG !== undefined && record.spoolWeightG > 0) {
@@ -381,8 +387,10 @@ export struct LedgerTab {
 
       if (this.filtered.length === 0) {
         Column({ space: 10 }) {
-          detail(this.searchQuery ? $r('app.string.no_results') :
-            (this.statusTab === 0 ? $r('app.string.empty_ledger') : $r('app.string.ledger_empty_reclaimed')))
+          DetailText({
+            text: this.searchQuery ? $r('app.string.no_results') :
+              (this.statusTab === 0 ? $r('app.string.empty_ledger') : $r('app.string.ledger_empty_reclaimed'))
+          })
           if (this.searchQuery || this.ecosystemFilter) {
             Button($r('app.string.clear_filters'))
               .height(40)
@@ -415,14 +423,14 @@ export struct LedgerTab {
         .layoutWeight(1)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
-        .padding({ bottom: 16 })
+        .padding({ bottom: 16 + (useSideRailTabs(this.layout.widthBp) ? this.layout.safeBottomVp : 0) })
       }
     }
     .width('100%')
     .height('100%')
     .padding({
-      left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
-      right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
+      left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
+      right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
       top: 6
     })
   }

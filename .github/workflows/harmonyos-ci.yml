@@ -4,12 +4,14 @@ name: HarmonyOS NEXT
   push:
     paths:
       - 'harmonyos/**'
+      - 'third_party/**'
       - 'scripts/sync_rfid_library.py'
       - 'scripts/i18n_zh_aliases.json'
       - '.github/workflows/harmonyos-ci.yml'
   pull_request:
     paths:
       - 'harmonyos/**'
+      - 'third_party/**'
       - 'scripts/sync_rfid_library.py'
       - 'scripts/i18n_zh_aliases.json'
       - '.github/workflows/harmonyos-ci.yml'

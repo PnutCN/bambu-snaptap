@@ -7,7 +7,7 @@ import EntryAbility from '../../entry/src/main/ets/entryability/EntryAbility.ets
 
 const config = name => JSON.parse(readFileSync(new URL('../../' + name, import.meta.url)))
 
-test('Stage product targets API 12 and requests only NFC tag and in-use camera access', () => {
+test('Stage product targets API 26 (min 12) and requests only offline NFC, vibrate and in-use camera access', () => {
   const app = config('AppScope/app.json5').app
   assert.equal(app.bundleName, 'com.spoolsnaptap.harmony')
   assert.equal(app.vendor, 'spoolsnaptap')
@@ -28,6 +28,7 @@ test('Stage product targets API 12 and requests only NFC tag and in-use camera a
   ])
   assert.deepEqual(manifest.requestPermissions, [
     { name: 'ohos.permission.NFC_TAG' },
+    { name: 'ohos.permission.VIBRATE' },
     { name: 'ohos.permission.CAMERA', reason: '$string:reason_camera',
       usedScene: { abilities: ['EntryAbility'], when: 'inuse' } }
   ])
@@ -68,6 +69,9 @@ test('Reader registers only on demand, drops stale events and detaches on destru
   const info = { uid: [1, 2, 3, 4] }
   dispatch({ code: 1 }, info)
   assert.equal(received.length, 0)
+  dispatch(null, undefined)
+  assert.equal(received.length, 0)
+  assert.equal(errors.at(-1), 'Reader dispatch empty')
   dispatch(null, info)
   assert.equal(storage.size, 0)
   stateChange(1)

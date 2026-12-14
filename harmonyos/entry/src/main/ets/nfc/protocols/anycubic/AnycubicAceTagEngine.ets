@@ -2,7 +2,7 @@
 import type { OverwriteConsent } from '../../io/OverwriteGuard'
 import { protectContents } from '../../io/OverwriteGuard'
 import type { NtagTagIo } from '../../io/NtagTagIo'
-import { PageTagIo } from '../../io/NtagTagIo'
+import { PageTagIo, UnsupportedChipError } from '../../io/NtagTagIo'
 import type { AnycubicTagData } from './AnycubicAceCodec'
 import { AnycubicAceCodec as Codec } from './AnycubicAceCodec'
 
@@ -19,6 +19,9 @@ export class AnycubicAceTagEngine {
     try {
       const pages = await PageTagIo.open(io)
       const b = Codec.encode(d)
+      if (pages.maxUserBytes < b.length) {
+        throw new UnsupportedChipError('Anycubic ACE requires NTAG213 or larger')
+      }
       protectContents(io.uid, await pages.readUser(), consent)
       await pages.writeVerified(b, 4, false)
     } finally {

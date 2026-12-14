@@ -15,6 +15,7 @@ export struct TapWriteSheet {
   @Event chooseEcosystem: () => void = () => {}
   @Event close: () => void = () => {}
   @Event refresh: () => void = () => {}
+  @Event onBusyChange: (busy: boolean) => void = () => {}
   @Param save: (weight: number, remaining: number) => Promise<boolean> = async () => false
 
   @Local private count: number = 2
@@ -42,6 +43,7 @@ export struct TapWriteSheet {
 
   aboutToDisappear(): void {
     this.disposed = true
+    this.onBusyChange(false)
     UiServices.actions?.cancel()
   }
 
@@ -76,6 +78,9 @@ export struct TapWriteSheet {
       return
     }
     this.busy = true
+    this.pulse = true
+    this.onBusyChange(true)
+    this.overwriteUid = ''
     this.showQuickMode = false
     this.notice = $r('app.string.hold_tag')
     try {
@@ -120,6 +125,8 @@ export struct TapWriteSheet {
       this.notice = $r('app.string.operation_failed')
     } finally {
       this.busy = false
+      this.pulse = false
+      this.onBusyChange(false)
     }
   }
 
@@ -269,6 +276,8 @@ export struct TapWriteSheet {
               .fontColor(D.brandText)
           }
         }
+        .constraintSize({ minHeight: 36 })
+        .responseRegion({ x: 0, y: -6, width: '100%', height: 48 })
         .onClick(() => {
           if (this.editable()) {
             this.chooseEcosystem()
@@ -285,6 +294,8 @@ export struct TapWriteSheet {
                 .fontColor(D.brandText)
             }
           }
+          .constraintSize({ minHeight: 36 })
+          .responseRegion({ x: 0, y: -6, width: '100%', height: 48 })
           .onClick(() => {
             if (this.editable()) {
               this.showQuickMode = !this.showQuickMode
@@ -299,18 +310,18 @@ export struct TapWriteSheet {
           ForEach(MODES, (mode: string, idx: number) => {
             Row({ space: 8 }) {
               Column({ space: 4 }) {
-                Row({ space: 6 }) {
+                Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) } }) {
                   Text(mode)
                     .fontSize(14)
                     .fontWeight(mediaLabel(this.settings) === mode ? 600 : FontWeight.Medium)
                     .fontColor(mediaLabel(this.settings) === mode
                       ? (idx === 0 ? D.brandText : D.warningText) : D.ink)
                     .fontFamily('monospace')
-                  statusPill(
-                    idx === 0 ? $r('app.string.settings_fuid_badge') : $r('app.string.mode_badge_experimental'),
-                    idx === 0 ? StatusTone.Safe : StatusTone.Warning
-                  )
-                }.alignItems(VerticalAlign.Center)
+                  StatusPill({
+                    text: idx === 0 ? $r('app.string.settings_fuid_badge') : $r('app.string.mode_badge_experimental'),
+                    tone: idx === 0 ? StatusTone.Safe : StatusTone.Warning
+                  })
+                }.width('100%')
                 Text(this.quickModeDesc(idx))
                   .fontSize(12)
                   .fontColor(D.muted)
@@ -456,7 +467,7 @@ export struct TapWriteSheet {
               .width('100%')
               .fontSize(15)
               .fontWeight(600)
-              .fontColor('#FFFFFF')
+              .fontColor(D.dangerOn)
               .backgroundColor(D.danger)
               .borderRadius(D.pill)
               .enabled(!this.busy)
@@ -476,12 +487,9 @@ export struct TapWriteSheet {
                 .height(88)
                 .borderRadius(44)
                 .backgroundColor(this.completed === this.count ? D.safeTint : D.brandTint)
-                .scale({ x: this.busy && this.pulse ? 1.05 : 0.82, y: this.busy && this.pulse ? 1.05 : 0.82 })
+                .scale({ x: this.busy && this.pulse ? 1.05 : 0.88, y: this.busy && this.pulse ? 1.05 : 0.88 })
                 .opacity(this.busy && this.pulse ? 0.45 : 1)
-                .animation({ duration: 1100, iterations: -1, playMode: PlayMode.Alternate, curve: Curve.EaseInOut })
-                .onAppear(() => {
-                  this.pulse = true
-                })
+                .animation(this.busy ? { duration: 1100, iterations: -1, playMode: PlayMode.Alternate, curve: Curve.EaseInOut } : undefined)
               if (this.completed === this.count) {
                 Image($r('app.media.check')).width(34).height(34).fillColor(D.safe)
               } else if (this.busy) {
@@ -526,7 +534,11 @@ export struct TapWriteSheet {
                 .enabled(!this.saving)
                 .onClick(() => {
                   if (this.busy) {
-                    UiServices.actions?.cancel()
+                    if (UiServices.actions?.cancelTap) {
+                      UiServices.actions.cancelTap()
+                    } else {
+                      UiServices.actions?.cancel()
+                    }
                   } else {
                     this.migrate()
                   }

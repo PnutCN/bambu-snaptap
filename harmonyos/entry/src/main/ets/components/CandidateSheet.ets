@@ -42,7 +42,8 @@ export struct CandidateSheet {
       this.displayed = UiServices.matchQuery({
         primaryLab: this.payload.primaryLab ?? null,
         secondaryLab: this.payload.secondaryLab ?? null,
-        ocrText: this.payload.ocrText,
+        ocrSignals: this.payload.ocrSignals,
+        ocrText: this.payload.ocrSignals ? undefined : this.payload.ocrText,
         ignoreColor: this.payload.ocrOnly,
         materialOverride: mat,
         topK: 6
@@ -117,9 +118,9 @@ export struct CandidateSheet {
               closestWritable: item.variant.closestWritableVariantId
                 ? this.variantsById.get(item.variant.closestWritableVariantId) : undefined,
               highlightTop: index === 0,
-              matchBadge: item.scorePercent + '% · ' + (item.reasonBadge.includes('ΔE') || item.deltaE === null
-                ? item.reasonBadge
-                : item.reasonBadge + ' · ΔE ' + item.deltaE!.toFixed(1)),
+              matchScorePercent: item.scorePercent,
+              matchReasonKind: item.reasonKind,
+              matchDeltaE: item.deltaE,
               matchStrong: item.scorePercent >= 80,
               pick: (v: FilamentVariant) => this.pick(v)
             })

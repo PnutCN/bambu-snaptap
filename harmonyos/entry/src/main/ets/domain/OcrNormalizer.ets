@@ -304,6 +304,133 @@ export function extractFrameTokens(rawText: string, catalog: FilamentVariant[]):
   return signals
 }
 
+export class StickyOcrAccumulator {
+  private readonly tokens: StickyToken[] = []
+  private readonly dismissedIds: Set<string> = new Set<string>()
+  private preferredWeightG: number | null = null
+  private hotendTempRangeC: TemperatureRange | null = null
+  private mentions285mm: boolean = false
+  private fallbackText: string = ''
+  private readonly maxVisible: number
+
+  constructor(maxVisible: number = 6) {
+    this.maxVisible = maxVisible
+  }
+
+  private static finishForCanonical(canonical: string): FinishType | null {
+    if (canonical === 'cf') return FinishType.CF
+    if (canonical === 'gf') return FinishType.GF
+    for (const rule of rules.FINISH_RULES) {
+      if (rule.canonical === canonical) return rule.finish
+    }
+    return null
+  }
+
+  ingest(rawText: string, catalog: FilamentVariant[]): boolean {
+    const trimmed = rawText.trim()
+    if (!trimmed) return false
+    const frame = extractFrameTokens(trimmed, catalog)
+    let changed = false
+    if (frame.preferredWeightG !== null && this.preferredWeightG === null) {
+      this.preferredWeightG = frame.preferredWeightG
+      changed = true
+    }
+    if (frame.hotendTempRangeC !== null && this.hotendTempRangeC === null) {
+      this.hotendTempRangeC = frame.hotendTempRangeC
+      changed = true
+    }
+    if (frame.mentions285mm && !this.mentions285mm) {
+      this.mentions285mm = true
+      changed = true
+    }
+    if (frame.pills.length === 0) {
+      if (!this.fallbackText) {
+        this.fallbackText = trimmed
+        changed = true
+      }
+      return changed
+    }
+    let visibleCount = this.visibleTokens().length
+    for (const pill of frame.pills) {
+      if (this.dismissedIds.has(pill.id)) continue
+      const existing = this.tokens.find((t: StickyToken) => t.id === pill.id)
+      if (existing) {
+        existing.hits++
+        if (pill.locked) existing.locked = true
+        continue
+      }
+      if (visibleCount >= this.maxVisible) continue
+      this.tokens.push({
+        id: pill.id,
+        kind: pill.kind,
+        canonical: pill.canonical,
+        displayLabel: pill.displayLabel,
+        displayLabelEn: pill.displayLabelEn,
+        hits: pill.hits,
+        locked: pill.locked
+      })
+      visibleCount++
+      changed = true
+    }
+    return changed
+  }
+
+  dismiss(tokenId: string): boolean {
+    if (this.dismissedIds.has(tokenId)) return false
+    this.dismissedIds.add(tokenId)
+    return true
+  }
+
+  reset(): void {
+    this.tokens.length = 0
+    this.dismissedIds.clear()
+    this.preferredWeightG = null
+    this.hotendTempRangeC = null
+    this.mentions285mm = false
+    this.fallbackText = ''
+  }
+
+  visibleTokens(): StickyToken[] {
+    return this.tokens.filter((t: StickyToken) => !this.dismissedIds.has(t.id))
+  }
+
+  hasActiveContent(): boolean {
+    return this.visibleTokens().length > 0 || this.hotendTempRangeC !== null ||
+      this.preferredWeightG !== null || this.mentions285mm
+  }
+
+  buildSignals(): OcrSignals {
+    const out = new OcrSignals()
+    const active = this.visibleTokens()
+    for (const t of active) {
+      if (t.kind === TokenKind.EXACT_CODE) {
+        out.exactCodes.add(t.canonical)
+      } else if (t.kind === TokenKind.BASE_POLYMER) {
+        out.basePolymers.add(t.canonical)
+      } else if (t.kind === TokenKind.FINISH) {
+        out.rawFinishHints.add(t.canonical)
+        const mapped = StickyOcrAccumulator.finishForCanonical(t.canonical)
+        if (mapped !== null) out.finishes.add(mapped)
+      } else if (t.kind === TokenKind.COLOR_NAME) {
+        out.colorKeywords.add(t.canonical)
+      }
+    }
+    out.preferredWeightG = this.preferredWeightG
+    out.hotendTempRangeC = this.hotendTempRangeC
+    out.mentions285mm = this.mentions285mm
+    out.pills = active.slice()
+    return out
+  }
+
+  summaryText(useZh: boolean): string {
+    const active = this.visibleTokens()
+    if (active.length > 0) {
+      return active.map((t: StickyToken) => useZh ? t.displayLabel : t.displayLabelEn).join(' ')
+    }
+    return this.dismissedIds.size > 0 ? '' : this.fallbackText
+  }
+}
+
 export class OcrNormalizer {
   static normalizeText(raw: string): string { return normalizeText(raw) }
   static extractFrameTokens(raw: string, catalog: FilamentVariant[]): OcrSignals {

@@ -4,6 +4,7 @@ import { sampleCenterSwatchRgb } from '../domain/ColorMath'
 import { textRecognition } from '@kit.CoreVisionKit'
 import { image } from '@kit.ImageKit'
 import { camera } from '@kit.CameraKit'
+import { display } from '@kit.ArkUI'
 import { deviceInfo } from '@kit.BasicServicesKit'
 import type { BusinessError } from '@kit.BasicServicesKit'
 import { hilog } from '@kit.PerformanceAnalysisKit'
@@ -92,8 +93,22 @@ export class CameraPreview {
   private surface: string = ''
   private size: image.Size = { width: 0, height: 0 }
   private sensorOrientation: number = 90
+  private activePreviewRotation: number = 90
+
+  private displayRotationDegrees(): number {
+    try {
+      if (typeof display.getDefaultDisplaySync === 'function') {
+        const rot = Number(display.getDefaultDisplaySync().rotation)
+        return Number.isFinite(rot) ? (((rot % 4) + 4) % 4) * 90 : 0
+      }
+    } catch {
+      // Fallback to portrait 0 deg if display metadata is unavailable.
+    }
+    return 0
+  }
 
   async start(context: common.UIAbilityContext, surface: string): Promise<boolean> {
+    await this.release()
     try {
       const manager = camera.getCameraManager(context)
       const devices = manager.getSupportedCameras()
@@ -104,7 +119,10 @@ export class CameraPreview {
       }
       this.sensorOrientation = typeof device.cameraOrientation === 'number' ? device.cameraOrientation : 90
       const mode = camera.SceneMode.NORMAL_PHOTO
-      const profiles = manager.getSupportedOutputCapability(device, mode).previewProfiles
+      const allProfiles = manager.getSupportedOutputCapability(device, mode).previewProfiles
+      const yuvProfiles = allProfiles.filter((p: camera.Profile) =>
+        p.format === camera.CameraFormat.CAMERA_FORMAT_YUV_420_SP)
+      const profiles = yuvProfiles.length > 0 ? yuvProfiles : allProfiles
       const profile = profiles.find((p: camera.Profile) => p.size.width === 1280 && p.size.height === 720)
         ?? profiles.find((p: camera.Profile) => p.size.width >= 640 && p.size.width <= 1920) ?? profiles[0]
       if (!profile) {
@@ -120,6 +138,7 @@ export class CameraPreview {
       this.session.addInput(this.input)
       this.session.addOutput(this.preview)
       await this.session.commitConfig()
+      this.syncPreviewRotation()
       try {
         if (this.session.isFocusModeSupported(camera.FocusMode.FOCUS_MODE_CONTINUOUS_AUTO)) {
           this.session.setFocusMode(camera.FocusMode.FOCUS_MODE_CONTINUOUS_AUTO)
@@ -135,6 +154,23 @@ export class CameraPreview {
       await this.release()
       return false
     }
+  }
+
+  syncPreviewRotation(): number {
+    const displayDeg = this.displayRotationDegrees()
+    let rot = ((this.sensorOrientation - displayDeg) % 360 + 360) % 360
+    try {
+      if (this.preview && typeof this.preview.getPreviewRotation === 'function') {
+        rot = Number(this.preview.getPreviewRotation(displayDeg))
+        if (typeof this.preview.setPreviewRotation === 'function') {
+          this.preview.setPreviewRotation(rot as camera.ImageRotation, false)
+        }
+      }
+    } catch {
+      // Keep computed fallback rotation when camera driver rejects explicit rotation update.
+    }
+    this.activePreviewRotation = rot
+    return rot
   }
 
   private async captureSurfacePixelMap(): Promise<image.PixelMap> {
@@ -160,14 +196,12 @@ export class CameraPreview {
       map = await image.createPixelMapFromSurface(this.surface, { x: 0, y: 0, size: this.size })
     }
 
-    // If raw sensor buffer was captured without surface transform on a portrait orientation sensor,
-    // rotate upright so CoreVisionKit OCR receives horizontally readable spool labels.
-    if (!usedTransformCapture && (this.sensorOrientation === 90 || this.sensorOrientation === 270)) {
+    // If raw sensor buffer was captured without surface transform (API 12-22),
+    // apply the live preview rotation relative to current display orientation so OCR reads upright labels.
+    const rot = this.previewRotation()
+    if (!usedTransformCapture && rot !== 0) {
       try {
-        const info = await map.getImageInfo()
-        if (info.size.width > info.size.height) {
-          map.rotateSync(this.sensorOrientation)
-        }
+        map.rotateSync(rot)
       } catch {
         // Continue with unrotated frame; CoreVisionKit direction detection remains enabled.
       }
@@ -250,14 +284,17 @@ export class CameraPreview {
   }
 
   previewRotation(): number {
+    const displayDeg = this.displayRotationDegrees()
     try {
       if (this.preview && typeof this.preview.getPreviewRotation === 'function') {
-        return Number(this.preview.getPreviewRotation(0))
+        const rot = Number(this.preview.getPreviewRotation(displayDeg))
+        this.activePreviewRotation = rot
+        return rot
       }
     } catch {
-      // Fall back to camera sensor orientation.
+      // Fall back to last synced rotation or sensor orientation.
     }
-    return this.sensorOrientation
+    return this.activePreviewRotation
   }
 }
 
@@ -272,7 +309,8 @@ export async function centerRgb(map: image.PixelMap): Promise<RgbColor> {
       size: { width: side, height: side }
     }
   })
-  const sample = sampleCenterSwatchRgb(pixels, side, side)
+  // Sample the full inscribed circle of the cropped center swatch instead of 4% of 48px.
+  const sample = sampleCenterSwatchRgb(pixels, side, side, Math.max(4, Math.floor(side / 2)))
   if (!sample) throw new Error('No visible swatch pixels')
   return sample
 }

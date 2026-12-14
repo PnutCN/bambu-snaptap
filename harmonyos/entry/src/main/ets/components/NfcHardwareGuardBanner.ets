@@ -14,9 +14,9 @@ export struct NfcHardwareGuardBanner {
   @Local layout: WindowLayoutState = connectWindowLayout()
 
   build() {
-    Column() {
-      if (this.hardware === HardwareState.NoClassic &&
-        protocol(this.active).chip === TagChipFamily.MIFARE_CLASSIC_1K) {
+    if (this.hardware === HardwareState.NoClassic &&
+      protocol(this.active).chip === TagChipFamily.MIFARE_CLASSIC_1K) {
+      Column() {
         Row({ space: 10 }) {
           Image($r('app.media.warning')).width(18).height(18).fillColor(D.warning)
           Text($r('app.string.no_classic'))
@@ -31,13 +31,16 @@ export struct NfcHardwareGuardBanner {
         .backgroundColor(D.warningTint)
         .borderRadius(12)
         .border({ width: 0.5, color: D.warning })
-        .margin({
-          left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
-          right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
-          bottom: 6
-        })
         .onClick(() => this.choose())
-      } else if (this.hardware === HardwareState.Disabled || this.hardware === HardwareState.NoHardware) {
+      }
+      .width('100%')
+      .padding({
+        left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
+        right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
+        bottom: 6
+      })
+    } else if (this.hardware === HardwareState.Disabled || this.hardware === HardwareState.NoHardware) {
+      Column() {
         Row({ space: 10 }) {
           Image($r('app.media.warning')).width(18).height(18).fillColor(D.warning)
           Text(this.hardware === HardwareState.Disabled ? $r('app.string.nfc_off') : $r('app.string.no_hardware'))
@@ -51,12 +54,13 @@ export struct NfcHardwareGuardBanner {
         .backgroundColor(D.warningTint)
         .borderRadius(12)
         .border({ width: 0.5, color: D.warning })
-        .margin({
-          left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
-          right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
-          bottom: 6
-        })
       }
-    }.width('100%')
+      .width('100%')
+      .padding({
+        left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
+        right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
+        bottom: 6
+      })
+    }
   }
 }

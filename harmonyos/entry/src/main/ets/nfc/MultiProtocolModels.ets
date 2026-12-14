@@ -7,6 +7,7 @@ import type { AccessBitMode } from './protocols/ams/AccessBitMode'
 import type { WriteSession, AmsWriteOutcome } from './protocols/ams/AmsWriteEngine'
 import type { OverwriteConsent } from './io/OverwriteGuard'
 import { OverwriteRequired } from './io/OverwriteGuard'
+import { UnsupportedChipError } from './io/NtagTagIo'
 import { check, hex } from './Bytes'
 
 export interface FilamentWriteProfile {
@@ -151,6 +152,9 @@ export class ProtocolAdapterRegistry {
         const result = new MultiProtocolWriteOutcome('RequiresOverwriteConfirmation', e.uid)
         result.digest = e.digest
         return result
+      }
+      if (e instanceof UnsupportedChipError) {
+        return new MultiProtocolWriteOutcome('UnsupportedChipForProtocol', undefined, e.message)
       }
       return new MultiProtocolWriteOutcome('Error', undefined, (e as Error).message)
     }

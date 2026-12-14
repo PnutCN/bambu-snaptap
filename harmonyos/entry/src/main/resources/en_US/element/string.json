@@ -839,6 +839,74 @@
     {
       "name": "write_cuid_experimental_hint",
       "value": "CUID is experimental: runs an automatic non-destructive Block-0 lock check after write. Test 1 tag in AMS first; leaky tags auto-halt."
+    },
+    {
+      "name": "settings_footer_version",
+      "value": "v%s · 100% Offline · HarmonyOS"
+    },
+    {
+      "name": "match_reason_exact_code",
+      "value": "Code Match"
+    },
+    {
+      "name": "match_reason_ocr_only_mat_color",
+      "value": "Text Only · Mat + Color"
+    },
+    {
+      "name": "match_reason_ocr_only_mat",
+      "value": "Text Only · Material"
+    },
+    {
+      "name": "match_reason_ocr_only_generic",
+      "value": "Text Match"
+    },
+    {
+      "name": "match_reason_sticker_mat_color",
+      "value": "Label · Mat + Color"
+    },
+    {
+      "name": "match_reason_sticker_mat",
+      "value": "Label · Material"
+    },
+    {
+      "name": "match_reason_sticker_color",
+      "value": "Label · Color"
+    },
+    {
+      "name": "match_reason_color_dual",
+      "value": "Dual Color"
+    },
+    {
+      "name": "match_reason_color_only",
+      "value": "Color Only"
+    },
+    {
+      "name": "match_reason_fusion_dual_mat",
+      "value": "Material + Dual"
+    },
+    {
+      "name": "match_reason_fusion_dual",
+      "value": "Dual Color"
+    },
+    {
+      "name": "match_reason_fusion_mat_color",
+      "value": "Material + Color"
+    },
+    {
+      "name": "match_reason_fusion_mat",
+      "value": "Material Match"
+    },
+    {
+      "name": "match_reason_fusion_color",
+      "value": "Color Match"
+    },
+    {
+      "name": "match_reason_fusion_generic",
+      "value": "Fusion Match"
+    },
+    {
+      "name": "match_reason_fallback",
+      "value": "Suggested"
     }
   ]
 }

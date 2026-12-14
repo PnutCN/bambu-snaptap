@@ -43,6 +43,7 @@ export interface SpoolLedgerRepository {
   markProgress(id: string, side: number, state: WriteProgress, previousUid?: string): Promise<boolean>
   markTagWritten(spoolId: string, side: number, nowMs?: number, previousUid?: string): Promise<boolean>
   markTagFailed(spoolId: string, side: number): Promise<boolean>
+  releaseUnburnedInFlight(spoolId: string, side: number): Promise<boolean>
   cancelUnwrittenSpool(spoolId: string): Promise<boolean>
   markSpoolEmptyAndReclaim(spoolId: string, nowMs?: number): Promise<boolean>
   reclaimWipedCuidUid(uidHex: string, nowMs?: number): Promise<boolean>
@@ -185,6 +186,18 @@ abstract class LedgerBase implements SpoolLedgerRepository {
 
   markTagFailed(spoolId: string, side: number): Promise<boolean> {
     return this.transition(spoolId, side, 'FAILED', Date.now())
+  }
+
+  // Strictly for verified read-only Block 0 aborts where the target UID was proven never burned.
+  releaseUnburnedInFlight(spoolId: string, side: number): Promise<boolean> {
+    return this.edit((rows: SpoolWithAllocations[]) => {
+      const row = rows.find((r: SpoolWithAllocations) => r.spool.spoolId === spoolId)
+      if (!row || row.spool.status !== 'ACTIVE') return null
+      const tag = row.allocations.find((t: TagAllocation) => t.side === side)
+      if (!tag || tag.state !== 'IN_FLIGHT') return null
+      tag.state = 'RESERVED'
+      return row
+    })
   }
 
   cancelUnwrittenSpool(spoolId: string): Promise<boolean> {
@@ -378,7 +391,11 @@ export class HarmonyRdbSpoolLedger extends LedgerBase {
         db.commit()
         return row !== null
       } catch (error) {
-        db.rollBack()
+        try {
+          db.rollBack()
+        } catch {
+          // Preserve the original SQL failure when rollback itself fails.
+        }
         throw error as Error
       }
     })

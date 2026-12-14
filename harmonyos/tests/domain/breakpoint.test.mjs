@@ -7,15 +7,19 @@ import {
   classifyWidthBreakpoint,
   computeCameraSurfaceRect,
   contentMaxWidth,
+  defaultWindowLayoutMetrics,
   mapSystemHeightBreakpoint,
   mapSystemWidthBreakpoint,
   pageHorizontalMargin,
   useCenterSheet,
+  useHoverSplitSnapLayout,
   useInlineToolbar,
   useSideRailTabs,
   useSplitInspectorLayout,
   useSplitSnapLayout
 } from '../../entry/src/main/ets/theme/BreakpointSystem.ets'
+import { StickyOcrAccumulator } from '../../entry/src/main/ets/domain/OcrNormalizer.ets'
+import { FilamentMatcher } from '../../entry/src/main/ets/domain/FilamentMatcher.ets'
 import { InMemorySpoolLedger } from '../../entry/src/main/ets/domain/SpoolLedgerModels.ets'
 import { UidAllocator } from '../../entry/src/main/ets/domain/UidAllocator.ets'
 import { catalog } from './fixtures.mjs'
@@ -136,4 +140,45 @@ test('SpoolLedger updateNote and UidAllocator computeAllCapacities work cleanly'
 
   const capsAfter = await allocator.computeAllCapacities(catalog.variants)
   assert.equal(capsAfter.get(marine.id).maxNewDualTagSpools, beforeCap.maxNewDualTagSpools - 1)
+})
+
+test('Half-folded hover crease avoidance and default window layout safe-area defaults', () => {
+  const defaults = defaultWindowLayoutMetrics()
+  assert.equal(defaults.safeLeftVp, 0)
+  assert.equal(defaults.safeRightVp, 0)
+  assert.equal(defaults.foldCreaseTopVp, 0)
+  assert.equal(defaults.foldCreaseBottomVp, 0)
+  assert.equal(defaults.displayRotationDeg, 0)
+
+  // Half-folded tabletop posture (foldStatus === 3) with horizontal hinge at 360..396vp on 780vp display
+  assert.equal(useHoverSplitSnapLayout(3, 360, 396, 780), true)
+  // Unfolded flat (foldStatus === 1) or folded (2) or zero crease must not activate hover split
+  assert.equal(useHoverSplitSnapLayout(1, 360, 396, 780), false)
+  assert.equal(useHoverSplitSnapLayout(3, 0, 0, 780), false)
+  assert.equal(useHoverSplitSnapLayout(3, 100, 120, 780), false)
+  assert.equal(useHoverSplitSnapLayout(3, 600, 660, 780), false)
+})
+
+test('StickyOcrAccumulator preserves exact 5-digit codes, rawFinishHints (HF/Silk+), and frees slots on dismiss', () => {
+  const acc = new StickyOcrAccumulator(6)
+  // Bambu 5-digit code + PETG HF must survive into structured OcrSignals without re-parse loss
+  const petgHf = catalog.variants.find(v => v.material === 'PETG HF' && v.filamentCode)
+  assert.ok(petgHf)
+  assert.equal(acc.ingest(`Bambu Lab PETG HF ${petgHf.filamentCode} 230-260°C`, catalog.variants), true)
+  const sig = acc.buildSignals()
+  assert.equal(sig.exactCodes.has(petgHf.filamentCode), true)
+  assert.equal(sig.basePolymers.has('PETG'), true)
+  assert.equal(sig.rawFinishHints.has('hf'), true)
+  assert.deepEqual(sig.hotendTempRangeC, { first: 230, last: 260 })
+
+  const matcher = new FilamentMatcher()
+  const res = matcher.match(catalog.variants, { ocrSignals: sig, ignoreColor: true, topK: 3 })
+  assert.equal(res.candidates[0].variant.id, petgHf.id)
+  assert.equal(res.candidates[0].reasonKind, 'EXACT_CODE')
+
+  // Dismissing a token removes it from signals and frees a visible slot under maxVisible
+  const codeToken = acc.visibleTokens().find(t => t.canonical === petgHf.filamentCode)
+  assert.ok(codeToken)
+  assert.equal(acc.dismiss(codeToken.id), true)
+  assert.equal(acc.buildSignals().exactCodes.has(petgHf.filamentCode), false)
 })

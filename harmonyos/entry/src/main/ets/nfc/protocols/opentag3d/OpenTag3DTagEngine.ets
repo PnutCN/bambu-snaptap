@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { OverwriteConsent } from '../../io/OverwriteGuard'
 import { protectContents } from '../../io/OverwriteGuard'
-import { check, rgba } from '../../Bytes'
-import { PageTagIo } from '../../io/NtagTagIo'
+import { rgba } from '../../Bytes'
+import { PageTagIo, UnsupportedChipError } from '../../io/NtagTagIo'
 import type { NtagTagIo } from '../../io/NtagTagIo'
 import type { FilamentWriteProfile } from '../../MultiProtocolModels'
 import { openMaterial, fit } from '../Profile'
@@ -21,9 +21,12 @@ export class OpenTag3DTagEngine {
   static async writeTag(io: NtagTagIo, d: OpenTag3DData, consent?: OverwriteConsent): Promise<void> {
     try {
       const p = await PageTagIo.open(io)
-      check(p.maxUserBytes >= 504, 'OpenTag3D requires NTAG215 or larger')
+      const encoded = Codec.encodeTlv(d)
+      if (p.maxUserBytes < 504 || encoded.length > p.maxUserBytes) {
+        throw new UnsupportedChipError('OpenTag3D requires NTAG215 or larger')
+      }
       protectContents(io.uid, await p.readUser(), consent)
-      await p.writeVerified(Codec.encodeTlv(d))
+      await p.writeVerified(encoded)
     } finally {
       await io.close()
     }

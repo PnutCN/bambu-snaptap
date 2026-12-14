@@ -839,6 +839,74 @@
     {
       "name": "write_cuid_experimental_hint",
       "value": "CUID 为实验性模式：写后自动执行无损 Block-0 防改写自检；建议先单卡实测 AMS，如检出漏写将自动中止。"
+    },
+    {
+      "name": "settings_footer_version",
+      "value": "v%s · 100% 离线 · HarmonyOS"
+    },
+    {
+      "name": "match_reason_exact_code",
+      "value": "编码命中"
+    },
+    {
+      "name": "match_reason_ocr_only_mat_color",
+      "value": "仅文字 · 材质+色名"
+    },
+    {
+      "name": "match_reason_ocr_only_mat",
+      "value": "仅文字 · 材质命中"
+    },
+    {
+      "name": "match_reason_ocr_only_generic",
+      "value": "仅文字匹配"
+    },
+    {
+      "name": "match_reason_sticker_mat_color",
+      "value": "标签优先 · 材质+色名"
+    },
+    {
+      "name": "match_reason_sticker_mat",
+      "value": "标签优先 · 材质命中"
+    },
+    {
+      "name": "match_reason_sticker_color",
+      "value": "标签优先 · 色名命中"
+    },
+    {
+      "name": "match_reason_color_dual",
+      "value": "双色匹配"
+    },
+    {
+      "name": "match_reason_color_only",
+      "value": "纯色差"
+    },
+    {
+      "name": "match_reason_fusion_dual_mat",
+      "value": "材质+双色"
+    },
+    {
+      "name": "match_reason_fusion_dual",
+      "value": "双色匹配"
+    },
+    {
+      "name": "match_reason_fusion_mat_color",
+      "value": "材质+色名"
+    },
+    {
+      "name": "match_reason_fusion_mat",
+      "value": "材质命中"
+    },
+    {
+      "name": "match_reason_fusion_color",
+      "value": "色名命中"
+    },
+    {
+      "name": "match_reason_fusion_generic",
+      "value": "融合匹配"
+    },
+    {
+      "name": "match_reason_fallback",
+      "value": "匹配推荐"
     }
   ]
 }

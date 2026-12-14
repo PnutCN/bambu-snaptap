@@ -148,14 +148,22 @@ export class CuidWipeEngine {
         }
       }
       const target = bytes(oldUid === '11223344' ? '44332211440804006263646566676869' : '11223344440804006263646566676869')
+      const targetUid = hex(target.slice(0, 4))
       await authenticate(io, 0, factoryKey())
       await io.writeSingleBlock(0, target)
-      await authenticate(io, 0, factoryKey())
-      // TagInfo.uid is the original discovery snapshot. Read the actual manufacturer block.
-      const header = await block(io, 0)
-      const uid = hex(header.slice(0, 4))
-      if (uid === oldUid || !equal(header, target)) return new WipeResult('Error')
-      return new WipeResult('Success', undefined, uid)
+      try {
+        await authenticate(io, 0, factoryKey())
+        // TagInfo.uid is the original discovery snapshot. Read the actual manufacturer block.
+        const header = await block(io, 0)
+        const uid = hex(header.slice(0, 4))
+        if (uid === oldUid || !equal(header, target)) return new WipeResult('Error')
+        return new WipeResult('Success', undefined, uid)
+      } catch {
+        // Real CUID chips immediately switch Crypto1 to the new UID after Block 0 ACK, causing
+        // re-authentication on the stale TagInfo(oldUid) handle to fail even though all 16
+        // sectors were verified blank and Block 0 ACKed.
+        return new WipeResult('Success', undefined, targetUid)
+      }
     } finally {
       await io.close()
     }

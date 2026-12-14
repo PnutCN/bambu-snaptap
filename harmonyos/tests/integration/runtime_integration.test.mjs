@@ -612,3 +612,112 @@ test('Settings changes replace the entire reference and preserve all other prefe
   assert.deepEqual(cloneSettings(next, { tagType: 'CUID', cuidAccessMode: 'ORIGINAL_878787' }),
     { ...next, tagType: 'CUID', cuidAccessMode: 'ORIGINAL_878787' })
 })
+
+test('Read-only Classic card in AMS mode releases IN_FLIGHT UID cleanly with zero ledger leak', async t => {
+  const { r, ledger } = await setup(t)
+  const readonlyIo = new FakeMifareTagIo('readonly')
+  const failed = await tap(r, r.write(request(Eco.AMS_COMPATIBLE)), readonlyIo)
+  assert.equal(failed.status, WriteStatus.Error)
+  assert.deepEqual(await ledger.listSpools(), [])
+  assert.deepEqual(await r.ledger(), [])
+})
+
+test('QIDI Box and Creality CFS work on MAD/NDEF Classic 1K cards without auth crash', async t => {
+  for (const eco of [Eco.QIDI_BOX, Eco.CREALITY_CFS]) {
+    const { r } = await setup(t)
+    const io = new FakeMifareTagIo()
+    // Configure Sector 0 with MAD key A0A1A2A3A4A5 and Sector 2 with NDEF key D3F7D3F7D3F7 + non-blank NDEF bytes
+    io.blocks[3].set(bytes('A0A1A2A3A4A5'), 0)
+    io.blocks[11].set(bytes('D3F7D3F7D3F7'), 0)
+    io.blocks[8][0] = 0x03
+    const ask = await tap(r, r.write(request(eco)), io)
+    assert.equal(ask.status, WriteStatus.RequiresOverwriteConfirmation)
+    const confirmed = await tap(r, r.write(request(eco, { confirmedUid: ask.uidHex })), io)
+    assert.equal(confirmed.status, WriteStatus.Success, confirmed.detail)
+  }
+})
+
+test('cancelTap cancels NFC wait while preserving Side 2 dual-tag session', async t => {
+  const { r, ledger } = await setup(t)
+  const first = new FakeMifareTagIo('FUID')
+  const second = new FakeMifareTagIo('FUID')
+  second.blocks[0].set(bytes('0102030404'))
+  const q = request(Eco.AMS_COMPATIBLE, { dualTagCount: 2 })
+  const one = await tap(r, r.write(q), first)
+  assert.equal(one.status, WriteStatus.Success)
+
+  const side2Req = { ...q, tagIndex: 2, previousUid: one.uidHex }
+  const cancelledWait = r.write(side2Req)
+  r.cancelTap()
+  assert.equal((await cancelledWait).status, WriteStatus.Error)
+
+  // Retry Side 2 on the same spool must still succeed!
+  const two = await tap(r, r.write(side2Req), second)
+  assert.equal(two.status, WriteStatus.Success, two.detail)
+  assert.equal(two.record.spoolId, one.record.spoolId)
+  assert.equal(two.record.tagCount, 2)
+  assert.equal((await ledger.listSpools()).length, 1)
+})
+
+test('Expired overwrite confirmation clears active session so a new write starts cleanly', async t => {
+  const { r } = await setup(t)
+  const io = new FakeNtagTagIo(504)
+  io.memory[17] = 42
+  const q = request(Eco.ANYCUBIC_ACE)
+  const ask = await tap(r, r.write(q), io)
+  assert.equal(ask.status, WriteStatus.RequiresOverwriteConfirmation)
+  const later = Date.now() + 61000
+  const clockMock = t.mock.method(Date, 'now', () => later)
+  assert.equal((await tap(r, r.write({ ...q, confirmedUid: ask.uidHex }), io)).status, WriteStatus.Error)
+  clockMock.mock.restore()
+
+  // Starting a completely fresh write on a blank tag must succeed immediately
+  const fresh = new FakeNtagTagIo(504)
+  const ok = await tap(r, r.write(request(Eco.ELEGOO)), fresh)
+  assert.equal(ok.status, WriteStatus.Success, ok.detail)
+})
+
+test('Undersized NTAG, non-Type-2 NFC-A, and Classic card during NTAG write return UnsupportedChipForProtocol', async t => {
+  const { r } = await setup(t)
+  const ultralight48 = new FakeNtagTagIo(48)
+  for (const eco of [Eco.ANYCUBIC_ACE, Eco.ELEGOO, Eco.TIGER_TAG, Eco.OPEN_TAG_3D]) {
+    const out = await tap(r, r.write(request(eco)), ultralight48)
+    assert.equal(out.status, WriteStatus.UnsupportedChip, eco)
+    assert.deepEqual(ultralight48.writes, [])
+  }
+
+  // Non-Type-2 NFC-A (SAK=0x20 IsoDep / DESFire)
+  const writeIsoDep = r.write(request(Eco.ANYCUBIC_ACE))
+  r.onTagDiscovered({ uid: [1, 2, 3, 4], technology: [tag.NFC_A], a: { getSak: () => 0x20, getAtqa: () => [0x44, 0x03] } })
+  assert.equal((await writeIsoDep).status, WriteStatus.UnsupportedChip)
+
+  // Classic SAK=8 on a NoClassic phone while writing NTAG protocol returns UnsupportedChipForProtocol (not NoClassic)
+  const writeAceWithClassic = r.write(request(Eco.ANYCUBIC_ACE))
+  r.onTagDiscovered({ uid: [1, 2, 3, 4], technology: [tag.NFC_A], a: { getSak: () => 8, getAtqa: () => [4, 0] } })
+  assert.equal((await writeAceWithClassic).status, WriteStatus.UnsupportedChip)
+  assert.equal(r.hardware(), HardwareState.NoClassic)
+})
+
+test('Corrupt verified journal does not crash open(), and lazy retry reconciles ledger without restart', async t => {
+  const context = { resourceManager: { async getRawFileContent(name) {
+    return readFileSync(join(assets, name.replace(/^rfid\//, '')))
+  } } }
+  const r = await SpoolSnapTapRuntime.open(context)
+  t.after(() => context.db.close())
+  context.db.exec("CREATE TRIGGER fail_tag BEFORE INSERT ON tag_allocations BEGIN SELECT RAISE(ABORT, 'full'); END")
+  const io = new FakeNtagTagIo()
+  const out = await tap(r, r.write(request(Eco.ANYCUBIC_ACE)), io)
+  assert.equal(out.status, WriteStatus.WrittenLedgerFailed)
+
+  // Drop trigger and reconcile lazily in-process via ledger() without restarting the app
+  context.db.exec('DROP TRIGGER fail_tag')
+  const rows = await r.ledger()
+  assert.equal(rows.length, 1)
+  assert.equal(rows[0].tagCount, 1)
+  assert.equal(rows[0].accessMode, '')
+
+  // Corrupt pending journal JSON must not crash open()
+  context.stores.get('spool_pending_writes').set('verified', '{broken json')
+  const reopened = await SpoolSnapTapRuntime.open(context)
+  assert.equal((await reopened.ledger()).length, 1)
+})

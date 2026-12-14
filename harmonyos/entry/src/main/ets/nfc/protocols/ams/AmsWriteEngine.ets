@@ -17,6 +17,7 @@ export interface WriteSession {
   expectedDigest?: string
   beforeWrite?: () => Promise<void>
   resumeUidHex?: string
+  resumeUidCandidates?: string[]
 }
 
 export enum CuidBlock0SelfTestResult {
@@ -38,6 +39,12 @@ export class AmsWriteOutcome {
   completedUnits: number = 0
   updatedSession?: WriteSession
   digest?: string
+  uidUnchangedReadOnlyBlock0: boolean = false
+}
+
+interface SelfTestOutcome {
+  result: CuidBlock0SelfTestResult
+  needsRetapAfterUidChange: boolean
 }
 
 async function readSector(io: MifareTagIo, s: number): Promise<Uint8Array> {
@@ -50,30 +57,53 @@ async function selfTest(
   io: MifareTagIo,
   header: Uint8Array,
   keys: DerivedKeySet,
-  mode: Mode
-): Promise<CuidBlock0SelfTestResult> {
+  mode: Mode,
+  uidChanged: boolean
+): Promise<SelfTestOutcome> {
+  let reconnected = false
   try {
     for (let i = 0; i < 2; i++) {
       if (!(await io.authenticateSector(0, i === 0 ? keys.keyA(0) : keys.keyB(0), i === 0))) {
         if (i === 1 && mode === Mode.CUID_REUSABLE_8F0787) {
+          reconnected = true
           await reconnect(io)
           break
         }
-        return CuidBlock0SelfTestResult.INCONCLUSIVE_RF_ERROR
+        return {
+          result: CuidBlock0SelfTestResult.INCONCLUSIVE_RF_ERROR,
+          needsRetapAfterUidChange: uidChanged && reconnected
+        }
       }
       try {
         await io.writeSingleBlock(0, header)
-        return CuidBlock0SelfTestResult.FAILED_LEAKY_CUID_WARNING
+        return {
+          result: CuidBlock0SelfTestResult.FAILED_LEAKY_CUID_WARNING,
+          needsRetapAfterUidChange: false
+        }
       } catch {
+        reconnected = true
         await reconnect(io)
       }
     }
     await authenticate(io, 0, keys.keyA(0))
     check(equal(header, await block(io, 0)), 'Lost tag')
-    return CuidBlock0SelfTestResult.PASSED_AMS_SAFE
+    return {
+      result: CuidBlock0SelfTestResult.PASSED_AMS_SAFE,
+      needsRetapAfterUidChange: false
+    }
   } catch {
-    return CuidBlock0SelfTestResult.INCONCLUSIVE_RF_ERROR
+    return {
+      result: CuidBlock0SelfTestResult.INCONCLUSIVE_RF_ERROR,
+      needsRetapAfterUidChange: uidChanged && reconnected
+    }
   }
+}
+
+function matchesResumeUid(session: WriteSession, physicalUid: string): boolean {
+  if (session.resumeUidCandidates && session.resumeUidCandidates.length > 0) {
+    return session.resumeUidCandidates.includes(physicalUid)
+  }
+  return !session.resumeUidHex || session.resumeUidHex === physicalUid
 }
 
 export class AmsWriteEngine {
@@ -109,17 +139,20 @@ export class AmsWriteEngine {
     const oldUid = hex(io.uid)
     result.uidHex = hex(data.slice(0, 4))
     let uidWritten = false
+    let block0Uncertain = false
     try {
       check(data.length === 768 && AccessBits.validateBlock0(header), 'Invalid Block 0 or Data48 size')
       const keys = BambuHkdf.deriveKeys(data.slice(0, 4)),
         trailers: Uint8Array[] = []
       for (let s = 0; s < 16; s++) trailers.push(AccessBits.trailer(keys.keyA(s), mode, keys.keyB(s)))
       await io.connect()
-      check(!session.resumeUidHex || session.resumeUidHex === oldUid, 'Different tag on resume')
+      const resuming = session.resumeUidHex !== undefined ||
+        (session.resumeUidCandidates !== undefined && session.resumeUidCandidates.length > 0)
+      check(matchesResumeUid(session, oldUid), 'Different tag on resume')
       const current = BambuHkdf.deriveKeys(io.uid)
       let states = await scan(io, current)
       const used = states.filter((s: Sector) => !s.factory)
-      result.recoveredFromTear = session.resumeUidHex !== undefined
+      result.recoveredFromTear = resuming
       // Read all 47 user blocks before any mutation, including the unlock probe.
       const before = new Uint8Array(768)
       for (let s = 0; s < 16; s++) {
@@ -131,7 +164,7 @@ export class AmsWriteEngine {
           const offset = 48 * s + 16 * j
           const b = raw.subarray(j * 16, j * 16 + 16)
           check(b.every((v: number) => v === 0) ||
-            (session.resumeUidHex !== undefined && equal(b, data.subarray(offset, offset + 16))),
+            (resuming && equal(b, data.subarray(offset, offset + 16))),
             'Non-blank factory data. Inspect the tag first.')
         }
       }
@@ -139,12 +172,12 @@ export class AmsWriteEngine {
       check(!session.expectedDigest || digest === session.expectedDigest, 'Tag changed since confirmation')
       let started = false
       if (used.length) {
-        const same = session.resumeUidHex === oldUid && oldUid === result.uidHex &&
+        const same = resuming && matchesResumeUid(session, oldUid) && oldUid === result.uidHex &&
           used.every((s: Sector) => s.mode === mode && s.gpb === 105) && equal(before, data)
         if (!same) {
           check(!states.some((s: Sector) => s.mode === Mode.CUID_FULL_LOCK_07878F), 'Permanent lock')
           check(
-            !session.resumeUidHex && !(used.length < 16 && oldUid === result.uidHex),
+            !resuming && !(used.length < 16 && oldUid === result.uidHex),
             'Tear resume data mismatch'
           )
           if (session.tagType !== TagTargetType.CUID) throw new Error('Inspect the used tag in CUID mode')
@@ -153,8 +186,6 @@ export class AmsWriteEngine {
             result.status = 'RequiresOverwriteConfirmation'
             return result
           }
-          if (session.beforeWrite) await session.beforeWrite()
-          started = true
           const unlock = await CuidWipeEngine.unlockAllSectorsSafely(io, current, states)
           if (unlock.status !== 'Unlocked') {
             result.status = unlock.status
@@ -170,7 +201,10 @@ export class AmsWriteEngine {
       }
       await authenticate(io, 0, states[0].factory ? factoryKey() : keys.keyA(0))
       uidWritten = equal(header, await block(io, 0))
-      if (!started && session.beforeWrite) await session.beforeWrite()
+      if (!started && session.beforeWrite) {
+        await session.beforeWrite()
+        started = true
+      }
       result.phase = 'WritingData'
       for (let i = 1; i <= 16; i++) {
         const s = i % 16
@@ -200,10 +234,12 @@ export class AmsWriteEngine {
             await authenticate(io, 0, factoryKey())
             if (!equal(header, await block(io, 0))) {
               result.detail = 'Read-only Block 0'
+              result.uidUnchangedReadOnlyBlock0 = true
               return result
             }
           } catch {
-            /* Re-select with the target UID on the next tap. */
+            /* Card lifted or UID switched immediately; allow resuming with either old or target UID. */
+            block0Uncertain = oldUid !== result.uidHex
           }
           uidWritten = true
           throw new Error('Retap after UID change')
@@ -241,7 +277,21 @@ export class AmsWriteEngine {
         } else await authenticate(io, s, keys.keyB(s), false)
         result.completedUnits++
       }
-      if (session.tagType === TagTargetType.CUID) result.selfTest = await selfTest(io, header, keys, mode)
+      if (session.tagType === TagTargetType.CUID) {
+        const st = await selfTest(io, header, keys, mode, oldUid !== result.uidHex)
+        result.selfTest = st.result
+        if (st.needsRetapAfterUidChange) {
+          result.status = 'PendingReTapFinish'
+          result.detail = 'Retap to finish CUID self-test'
+          result.updatedSession = {
+            data48: data,
+            tagType: session.tagType,
+            accessMode: mode,
+            resumeUidHex: result.uidHex
+          }
+          return result
+        }
+      }
       if (result.selfTest === CuidBlock0SelfTestResult.FAILED_LEAKY_CUID_WARNING) result.status = 'LeakyCuidStopped'
       else if (result.selfTest === CuidBlock0SelfTestResult.INCONCLUSIVE_RF_ERROR) result.status = 'SelfTestInconclusive'
       else result.status = 'Success'
@@ -259,7 +309,8 @@ export class AmsWriteEngine {
           data48: data,
           tagType: session.tagType,
           accessMode: mode,
-          resumeUidHex: uidWritten ? result.uidHex : oldUid
+          resumeUidHex: uidWritten ? result.uidHex : oldUid,
+          resumeUidCandidates: block0Uncertain ? [oldUid, result.uidHex] : undefined
         }
         result.updatedSession = next
       }

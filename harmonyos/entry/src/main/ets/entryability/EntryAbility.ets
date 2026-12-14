@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { UIAbility } from '@kit.AbilityKit'
-import type { bundleManager, Want } from '@kit.AbilityKit'
+import type { bundleManager, Configuration, Want } from '@kit.AbilityKit'
 import { display, window } from '@kit.ArkUI'
 import { deviceInfo } from '@kit.BasicServicesKit'
 import type { BusinessError } from '@kit.BasicServicesKit'
@@ -33,6 +33,7 @@ export default class EntryAbility extends UIAbility {
   private foreground: boolean = false
   private mainWindow?: window.Window
   private watchingFold: boolean = false
+  private statusBarDarkContent: boolean = false
   private layoutMetrics: WindowLayoutMetrics = defaultWindowLayoutMetrics()
 
   private readonly onWindowResize = (size: window.Size): void => {
@@ -87,6 +88,9 @@ export default class EntryAbility extends UIAbility {
     }
     if (this.stageGeneration !== current) return
     stage.loadContent('pages/Index', (error: BusinessError) => {
+      if (this.stageGeneration !== current) {
+        return
+      }
       if (error && error.code) {
         hilog.error(DOMAIN, LOG_TAG, 'loadContent failed: %{public}d', error.code)
         return
@@ -113,8 +117,10 @@ export default class EntryAbility extends UIAbility {
       win.on('windowSizeChange', this.onWindowResize)
       win.on('avoidAreaChange', this.onAvoidAreaChange)
       UiServices.setStatusBarDarkContent = (darkContent: boolean) => {
+        this.statusBarDarkContent = darkContent
         this.applyStatusBarContentColor(darkContent)
       }
+      this.applyStatusBarContentColor(this.statusBarDarkContent)
     } catch {
       hilog.warn(DOMAIN, LOG_TAG, 'Window breakpoint hooks unavailable')
     }
@@ -224,6 +230,7 @@ export default class EntryAbility extends UIAbility {
     this.layoutMetrics.winHeightVp = heightVp
     this.layoutMetrics.isLandscape = widthVp > heightVp
     this.syncSafeArea()
+    this.syncDisplayAndCrease()
     this.publishWindowLayout()
   }
 
@@ -238,10 +245,42 @@ export default class EntryAbility extends UIAbility {
       const navArea = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR)
       const topPx = Math.max(sysArea.topRect.height, cutArea.topRect.height)
       const bottomPx = Math.max(navArea.bottomRect.height, sysArea.bottomRect.height)
+      const leftPx = Math.max(sysArea.leftRect.width, cutArea.leftRect.width)
+      const rightPx = Math.max(sysArea.rightRect.width, cutArea.rightRect.width)
       this.layoutMetrics.safeTopVp = Math.max(0, this.pxToVp(topPx))
       this.layoutMetrics.safeBottomVp = Math.max(0, this.pxToVp(bottomPx))
+      this.layoutMetrics.safeLeftVp = Math.max(0, this.pxToVp(leftPx))
+      this.layoutMetrics.safeRightVp = Math.max(0, this.pxToVp(rightPx))
     } catch {
       hilog.warn(DOMAIN, LOG_TAG, 'Avoid area unavailable')
+    }
+  }
+
+  private syncDisplayAndCrease(): void {
+    try {
+      if (typeof display.getDefaultDisplaySync === 'function') {
+        const rot = Number(display.getDefaultDisplaySync().rotation)
+        this.layoutMetrics.displayRotationDeg = Number.isFinite(rot) ? (((rot % 4) + 4) % 4) * 90 : 0
+      }
+    } catch {
+      this.layoutMetrics.displayRotationDeg = 0
+    }
+    this.layoutMetrics.foldCreaseTopVp = 0
+    this.layoutMetrics.foldCreaseBottomVp = 0
+    try {
+      if (this.layoutMetrics.isFoldable && typeof display.getCurrentFoldCreaseRegion === 'function') {
+        const region = display.getCurrentFoldCreaseRegion()
+        const rects = region?.creaseRects ?? []
+        for (const r of rects) {
+          if (r.width > r.height && r.height > 0) {
+            this.layoutMetrics.foldCreaseTopVp = Math.max(0, this.pxToVp(r.top))
+            this.layoutMetrics.foldCreaseBottomVp = Math.max(0, this.pxToVp(r.top + r.height))
+            break
+          }
+        }
+      }
+    } catch {
+      // Crease region is optional on devices without hinge telemetry.
     }
   }
 
@@ -255,26 +294,38 @@ export default class EntryAbility extends UIAbility {
       isFoldable: this.layoutMetrics.isFoldable,
       foldStatus: this.layoutMetrics.foldStatus,
       safeTopVp: this.layoutMetrics.safeTopVp,
-      safeBottomVp: this.layoutMetrics.safeBottomVp
+      safeBottomVp: this.layoutMetrics.safeBottomVp,
+      safeLeftVp: this.layoutMetrics.safeLeftVp,
+      safeRightVp: this.layoutMetrics.safeRightVp,
+      foldCreaseTopVp: this.layoutMetrics.foldCreaseTopVp,
+      foldCreaseBottomVp: this.layoutMetrics.foldCreaseBottomVp,
+      displayRotationDeg: this.layoutMetrics.displayRotationDeg
     }
     UiServices.windowLayout = snapshot
     UiServices.onWindowLayoutChanged?.(snapshot)
   }
 
-  private applyStatusBarContentColor(darkContent: boolean): void {
+  private applyStatusBarContentColor(darkContent: boolean, colorModeOverride?: number): void {
     const win = this.mainWindow
     if (!win) {
       return
     }
-    const isDarkTheme = this.context.config?.colorMode === 0
+    const mode = colorModeOverride !== undefined ? colorModeOverride : this.context.config?.colorMode
+    const isDarkTheme = mode === 0
     const contentColor = darkContent && !isDarkTheme ? '#182431' : '#FFFFFF'
     win.setWindowSystemBarProperties({
       statusBarColor: '#00000000',
       statusBarContentColor: contentColor,
-      navigationBarColor: '#00000000'
+      navigationBarColor: '#00000000',
+      navigationBarContentColor: contentColor
     }).catch(() => {
       hilog.warn(DOMAIN, LOG_TAG, 'Status bar property update failed')
     })
+  }
+
+  onConfigurationUpdate(newConfig: Configuration): void {
+    this.applyStatusBarContentColor(this.statusBarDarkContent, newConfig?.colorMode)
+    this.refreshMainWindowMetrics()
   }
 
   onForeground(): void {
@@ -306,6 +357,10 @@ export default class EntryAbility extends UIAbility {
         if (error && error.code) {
           this.runtime?.readerUnavailable('Reader dispatch failed')
           hilog.warn(DOMAIN, LOG_TAG, 'Tag dispatch failed: %{public}d', error.code)
+          return
+        }
+        if (!info) {
+          this.runtime?.readerUnavailable('Reader dispatch empty')
           return
         }
         this.runtime?.onTagDiscovered(info)

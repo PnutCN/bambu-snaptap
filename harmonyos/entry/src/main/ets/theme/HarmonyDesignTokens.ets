@@ -35,6 +35,7 @@ export class HarmonyDesignTokens {
   static readonly danger: Resource = $r('app.color.danger')
   static readonly dangerText: Resource = $r('app.color.danger_text')
   static readonly dangerTint: Resource = $r('app.color.danger_tint')
+  static readonly dangerOn: Resource = $r('app.color.danger_on')
 
   // Typography colors
   static readonly ink: Resource = $r('app.color.ink')
@@ -81,7 +82,7 @@ export class HarmonyDesignTokens {
  * - md / lg / xl (Pura X, Mate X, Mate XT, MatePad): centered sheet with API 14+ foldable hover-mode
  *   and API 15+ explicit LengthMetrics corner radius.
  */
-export function sheetOptions(bp: string = 'sm'): SheetOptions {
+export function sheetOptions(bp: string = 'sm', locked: boolean = false): SheetOptions {
   const options: SheetOptions = useCenterSheet(bp)
     ? {
         preferType: SheetType.CENTER,
@@ -93,11 +94,16 @@ export function sheetOptions(bp: string = 'sm'): SheetOptions {
         preferType: SheetType.BOTTOM,
         height: SheetSize.LARGE,
         detents: [SheetSize.LARGE, SheetSize.MEDIUM],
-        dragBar: true,
+        dragBar: !locked,
         showClose: false,
         backgroundColor: HarmonyDesignTokens.canvas
       }
 
+  options.onWillDismiss = (dismissSheetAction: DismissSheetAction) => {
+    if (!locked) {
+      dismissSheetAction.dismiss()
+    }
+  }
   if (deviceInfo.sdkApiVersion >= 14) {
     options.enableHoverMode = true
   }

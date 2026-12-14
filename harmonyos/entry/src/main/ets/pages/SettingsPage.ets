@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { bundleManager } from '@kit.AbilityKit'
+import { LengthMetrics } from '@kit.ArkUI'
 import { util } from '@kit.ArkTS'
 import { HarmonyDesignTokens as D, sheetOptions } from '../theme/HarmonyDesignTokens'
 import { contentMaxWidth, pageHorizontalMargin } from '../theme/BreakpointSystem'
@@ -7,6 +9,51 @@ import { AppSettings, cloneSettings, defaults, MODES, PrinterEcosystem as Eco } 
 import { sliderHapticsAvailable } from '../components/WriteFeedback'
 import { chipLabel, protocol } from '../components/Ecosystems'
 import { CircularIconBtn, detail, sectionHeader, SheetPanel, StatusPill, statusPill, StatusTone } from '../components/Shared'
+
+@ComponentV2
+struct SettingsLinkRow {
+  @Require @Param label: Resource
+  @Param trailingText: ResourceStr = ''
+  @Event action: () => void = () => {}
+
+  build() {
+    Row({ space: 10 }) {
+      Text(this.label).fontSize(D.body).fontColor(D.ink).fontWeight(FontWeight.Medium).layoutWeight(1)
+      if (this.trailingText !== '') {
+        Text(this.trailingText).fontSize(13).fontColor(D.muted)
+      }
+      Image($r('app.media.chevron_right')).width(16).height(16).fillColor(D.tertiary)
+    }
+    .width('100%')
+    .constraintSize({ minHeight: 52 })
+    .padding({ left: 16, right: 14, top: 10, bottom: 10 })
+    .accessibilityGroup(true)
+    .onClick(() => this.action())
+  }
+}
+
+@ComponentV2
+struct SettingsToggleRow {
+  @Require @Param label: Resource
+  @Param enabledState: boolean = true
+  @Event change: (value: boolean) => void = () => {}
+
+  build() {
+    Row({ space: 12 }) {
+      Text(this.label).fontColor(D.ink).fontSize(D.body).fontWeight(FontWeight.Medium).layoutWeight(1)
+      Toggle({ type: ToggleType.Switch, isOn: this.enabledState })
+        .width(48)
+        .height(28)
+        .responseRegion({ x: 0, y: -14, width: 48, height: 56 })
+        .selectedColor(D.brand)
+        .accessibilityText(this.label)
+        .onChange((val: boolean) => this.change(val))
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16 })
+    .constraintSize({ minHeight: 54 })
+  }
+}
 
 @ComponentV2
 struct PrivacyLicenseSheet {
@@ -78,43 +125,22 @@ export struct SettingsPage {
   @Local layout: WindowLayoutState = connectWindowLayout()
   @Local private showNotice: boolean = false
   @Local private license: boolean = false
+  @Local private appVersion: string = '1.0.0'
+
+  aboutToAppear(): void {
+    try {
+      const info = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT)
+      if (info.versionName) {
+        this.appVersion = info.versionName
+      }
+    } catch {
+      this.appVersion = '1.0.0'
+    }
+  }
 
   @Builder
   notice() {
     PrivacyLicenseSheet({ license: this.license, close: () => { this.showNotice = false } })
-  }
-
-  @Builder
-  linkRow(label: Resource, trailingText: ResourceStr, action: () => void) {
-    Row({ space: 10 }) {
-      Text(label).fontSize(D.body).fontColor(D.ink).fontWeight(FontWeight.Medium).layoutWeight(1)
-      if (trailingText !== '') {
-        Text(trailingText).fontSize(13).fontColor(D.muted)
-      }
-      Image($r('app.media.chevron_right')).width(16).height(16).fillColor(D.tertiary)
-    }
-    .width('100%')
-    .constraintSize({ minHeight: 52 })
-    .padding({ left: 16, right: 14, top: 10, bottom: 10 })
-    .accessibilityGroup(true)
-    .onClick(action)
-  }
-
-  @Builder
-  toggleRow(label: Resource, enabled: boolean, change: (value: boolean) => void) {
-    Row({ space: 12 }) {
-      Text(label).fontColor(D.ink).fontSize(D.body).fontWeight(FontWeight.Medium).layoutWeight(1)
-      Toggle({ type: ToggleType.Switch, isOn: enabled })
-        .width(48)
-        .height(28)
-        .responseRegion({ x: 0, y: -14, width: 48, height: 56 })
-        .selectedColor(D.brand)
-        .accessibilityText(label)
-        .onChange(change)
-    }
-    .width('100%')
-    .padding({ left: 16, right: 16 })
-    .constraintSize({ minHeight: 54 })
   }
 
   build() {
@@ -139,8 +165,8 @@ export struct SettingsPage {
       }
       .width('100%')
       .padding({
-        left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
-        right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
+        left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
+        right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
         top: Math.max(12, this.layout.safeTopVp + 6),
         bottom: 10
       })
@@ -183,14 +209,14 @@ export struct SettingsPage {
                 // FUID Recommended row
                 Row({ space: 10 }) {
                   Column({ space: 5 }) {
-                    Row({ space: 6 }) {
+                    Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) } }) {
                       Text(MODES[0])
                         .fontColor(this.settings.tagType === 'FUID' ? D.brandText : D.ink)
                         .fontSize(D.body)
                         .fontWeight(this.settings.tagType === 'FUID' ? 600 : FontWeight.Medium)
                         .fontFamily('monospace')
-                      statusPill($r('app.string.settings_fuid_badge'), StatusTone.Safe)
-                    }.alignItems(VerticalAlign.Center)
+                      StatusPill({ text: $r('app.string.settings_fuid_badge'), tone: StatusTone.Safe })
+                    }.width('100%')
                     Text($r('app.string.mode_desc_fuid'))
                       .fontColor(D.muted)
                       .fontSize(12)
@@ -215,13 +241,13 @@ export struct SettingsPage {
                 // CUID Experimental row
                 Row({ space: 10 }) {
                   Column({ space: 5 }) {
-                    Row({ space: 6 }) {
+                    Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) } }) {
                       Text($r('app.string.settings_cuid_title'))
                         .fontColor(this.settings.tagType === 'CUID' ? D.warningText : D.ink)
                         .fontSize(D.body)
                         .fontWeight(this.settings.tagType === 'CUID' ? 600 : FontWeight.Medium)
-                      statusPill($r('app.string.settings_cuid_badge'), StatusTone.Warning)
-                    }.alignItems(VerticalAlign.Center)
+                      StatusPill({ text: $r('app.string.settings_cuid_badge'), tone: StatusTone.Warning })
+                    }.width('100%')
                     Text($r('app.string.settings_cuid_sub'))
                       .fontColor(D.muted)
                       .fontSize(12)
@@ -261,14 +287,14 @@ export struct SettingsPage {
                   // 8F 07 87 Reusable Experimental
                   Row({ space: 10 }) {
                     Column({ space: 5 }) {
-                      Row({ space: 6 }) {
+                      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) } }) {
                         Text(MODES[1])
                           .fontColor(this.settings.cuidAccessMode !== 'ORIGINAL_878787' ? D.warningText : D.ink)
                           .fontSize(D.body)
                           .fontWeight(this.settings.cuidAccessMode !== 'ORIGINAL_878787' ? 600 : FontWeight.Medium)
                           .fontFamily('monospace')
-                        statusPill($r('app.string.mode_badge_experimental'), StatusTone.Warning)
-                      }.alignItems(VerticalAlign.Center)
+                        StatusPill({ text: $r('app.string.mode_badge_experimental'), tone: StatusTone.Warning })
+                      }.width('100%')
                       Text($r('app.string.mode_desc_cuid_8f'))
                         .fontColor(D.muted)
                         .fontSize(12)
@@ -296,14 +322,14 @@ export struct SettingsPage {
                   // 87 87 87 Original ACL Experimental Control
                   Row({ space: 10 }) {
                     Column({ space: 5 }) {
-                      Row({ space: 6 }) {
+                      Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) } }) {
                         Text(MODES[2])
                           .fontColor(this.settings.cuidAccessMode === 'ORIGINAL_878787' ? D.warningText : D.ink)
                           .fontSize(D.body)
                           .fontWeight(this.settings.cuidAccessMode === 'ORIGINAL_878787' ? 600 : FontWeight.Medium)
                           .fontFamily('monospace')
-                        statusPill($r('app.string.mode_badge_experimental'), StatusTone.Warning)
-                      }.alignItems(VerticalAlign.Center)
+                        StatusPill({ text: $r('app.string.mode_badge_experimental'), tone: StatusTone.Warning })
+                      }.width('100%')
                       Text($r('app.string.mode_desc_cuid_87'))
                         .fontColor(D.muted)
                         .fontSize(12)
@@ -340,13 +366,21 @@ export struct SettingsPage {
             sectionHeader($r('app.string.settings_section_feedback'))
             Column() {
               if (sliderHapticsAvailable()) {
-                this.toggleRow($r('app.string.haptics'), this.settings.hapticsEnabled, (value: boolean) => {
-                  this.onUpdateSettings(cloneSettings(this.settings, { hapticsEnabled: value }))
+                SettingsToggleRow({
+                  label: $r('app.string.haptics'),
+                  enabledState: this.settings.hapticsEnabled,
+                  change: (value: boolean) => {
+                    this.onUpdateSettings(cloneSettings(this.settings, { hapticsEnabled: value }))
+                  }
                 })
                 Divider().color(D.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
               }
-              this.toggleRow($r('app.string.sound'), this.settings.soundEnabled, (value: boolean) => {
-                this.onUpdateSettings(cloneSettings(this.settings, { soundEnabled: value }))
+              SettingsToggleRow({
+                label: $r('app.string.sound'),
+                enabledState: this.settings.soundEnabled,
+                change: (value: boolean) => {
+                  this.onUpdateSettings(cloneSettings(this.settings, { soundEnabled: value }))
+                }
               })
             }
             .width('100%')
@@ -359,14 +393,22 @@ export struct SettingsPage {
           Column({ space: 6 }) {
             sectionHeader($r('app.string.settings_section_about'))
             Column() {
-              this.linkRow($r('app.string.privacy'), $r('app.string.offline'), () => {
-                this.license = false
-                this.showNotice = true
+              SettingsLinkRow({
+                label: $r('app.string.privacy'),
+                trailingText: $r('app.string.offline'),
+                action: () => {
+                  this.license = false
+                  this.showNotice = true
+                }
               })
               Divider().color(D.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
-              this.linkRow($r('app.string.license'), 'GPL-3.0', () => {
-                this.license = true
-                this.showNotice = true
+              SettingsLinkRow({
+                label: $r('app.string.license'),
+                trailingText: 'GPL-3.0',
+                action: () => {
+                  this.license = true
+                  this.showNotice = true
+                }
               })
             }
             .width('100%')
@@ -381,7 +423,7 @@ export struct SettingsPage {
               .fontSize(13)
               .fontWeight(600)
               .fontColor(D.muted)
-            Text('v1.0.0 · 100% Offline · HarmonyOS')
+            Text($r('app.string.settings_footer_version', this.appVersion))
               .fontSize(11)
               .fontColor(D.tertiary)
           }
@@ -392,8 +434,8 @@ export struct SettingsPage {
         .width('100%')
         .constraintSize({ maxWidth: contentMaxWidth(this.layout.widthBp) })
         .padding({
-          left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
-          right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
+          left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
+          right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
           top: 4
         })
       }

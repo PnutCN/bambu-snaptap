@@ -2,7 +2,7 @@
 import type { OverwriteConsent } from '../../io/OverwriteGuard'
 import { protectContents } from '../../io/OverwriteGuard'
 import { rgba } from '../../Bytes'
-import { PageTagIo } from '../../io/NtagTagIo'
+import { PageTagIo, UnsupportedChipError } from '../../io/NtagTagIo'
 import type { NtagTagIo } from '../../io/NtagTagIo'
 import type { FilamentWriteProfile } from '../../MultiProtocolModels'
 import { openMaterial, finishCode, fit } from '../Profile'
@@ -13,6 +13,9 @@ export class TigerTagEngine {
   static async probeAndRead(io: NtagTagIo): Promise<TigerTagData> {
     try {
       const p = await PageTagIo.open(io)
+      if (p.maxUserBytes < 144) {
+        throw new UnsupportedChipError('TigerTag requires NTAG213 or larger')
+      }
       return Codec.decode(await p.readUser(144))
     } finally {
       await io.close()
@@ -21,8 +24,12 @@ export class TigerTagEngine {
   static async writeTag(io: NtagTagIo, d: TigerTagData, consent?: OverwriteConsent): Promise<void> {
     try {
       const p = await PageTagIo.open(io)
+      const b = Codec.encode(d)
+      if (p.maxUserBytes < b.length) {
+        throw new UnsupportedChipError('TigerTag requires NTAG213 or larger')
+      }
       protectContents(io.uid, await p.readUser(), consent)
-      await p.writeVerified(Codec.encode(d))
+      await p.writeVerified(b)
     } finally {
       await io.close()
     }

@@ -10,6 +10,14 @@ import { HarmonyNtagTagIo } from './HarmonyNtagTagIo'
 import { HarmonyNfcVTagIo } from './HarmonyNfcVTagIo'
 import { failure } from './HarmonySession'
 
+function isType2NfcA(info: tag.TagInfo): boolean {
+  try {
+    return (tag.getNfcA(info).getSak() & 255) === 0
+  } catch {
+    return false
+  }
+}
+
 export type DispatchResult = UnifiedDecodedTag | MultiProtocolWriteOutcome | undefined
 export class NfcReaderBridge {
   private registry: ProtocolAdapterRegistry
@@ -34,8 +42,8 @@ export class NfcReaderBridge {
         target.classic = new HarmonyMifareTagIo(info)
       } else if (
         family === TagChipFamily.NTAG_21X &&
-        (tech.includes(tag.MIFARE_ULTRALIGHT) || tech.includes(tag.NFC_A)) &&
-        !tech.includes(tag.MIFARE_CLASSIC)
+        !tech.includes(tag.MIFARE_CLASSIC) &&
+        (tech.includes(tag.MIFARE_ULTRALIGHT) || (tech.includes(tag.NFC_A) && isType2NfcA(info)))
       ) {
         target.ntag = new HarmonyNtagTagIo(info)
       } else if (family === TagChipFamily.ISO_15693_NFCV && tech.includes(tag.NFC_V)) {

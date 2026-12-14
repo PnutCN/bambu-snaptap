@@ -13,6 +13,7 @@
     { "name": "danger", "value": "#FF5E47" },
     { "name": "danger_text", "value": "#FF8C7A" },
     { "name": "danger_tint", "value": "#3D1612" },
+    { "name": "danger_on", "value": "#1C1D20" },
     { "name": "warning", "value": "#FF9642" },
     { "name": "warning_text", "value": "#FFB87A" },
     { "name": "warning_tint", "value": "#382312" },

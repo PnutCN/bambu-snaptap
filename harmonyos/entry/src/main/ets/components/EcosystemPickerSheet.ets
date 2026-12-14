@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { LengthMetrics } from '@kit.ArkUI'
 import { PrinterEcosystem as Eco } from './UiModels'
 import { chipLabel, Protocol, protocols } from './Ecosystems'
-import { detail, sectionHeader, SheetPanel, statusPill, StatusTone } from './Shared'
+import { DetailText, sectionHeader, SheetPanel, StatusPill, StatusTone } from './Shared'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
 
 @ComponentV2
@@ -22,12 +23,12 @@ export struct EcosystemPickerSheet {
             }
             Row({ space: 10 }) {
               Column({ space: 5 }) {
-                Row({ space: 6 }) {
+                Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) } }) {
                   Text(p.name)
                     .fontSize(D.cardTitle)
                     .fontWeight(this.active === p.id ? 600 : FontWeight.Medium)
                     .fontColor(this.active === p.id ? D.brandText : D.ink)
-                  statusPill(chipLabel(p.chip), StatusTone.Neutral)
+                  StatusPill({ text: chipLabel(p.chip), tone: StatusTone.Neutral })
                   if (p.id === Eco.AMS_COMPATIBLE) {
                     Text($r('app.string.default_protocol'))
                       .fontSize(11)
@@ -37,8 +38,8 @@ export struct EcosystemPickerSheet {
                       .backgroundColor(this.active === p.id ? D.brand : D.brandTint)
                       .borderRadius(D.badgeRadius)
                   }
-                }.alignItems(VerticalAlign.Center)
-                detail(p.note)
+                }.width('100%')
+                DetailText({ text: p.note })
               }.layoutWeight(1).alignItems(HorizontalAlign.Start)
 
               if (this.active === p.id) {

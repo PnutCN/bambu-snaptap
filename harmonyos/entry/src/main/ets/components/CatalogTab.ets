@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { cardListLanes, pageHorizontalMargin, useInlineToolbar } from '../theme/BreakpointSystem'
+import { cardListLanes, pageHorizontalMargin, useInlineToolbar, useSideRailTabs } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
 import { FilamentVariant, PrinterEcosystem as Eco, VariantCapacity } from './UiModels'
 import { searchText } from './CatalogData'
 import { materials } from './Ecosystems'
-import { CatalogVariantCard, detail, Filters, SegmentedToggle } from './Shared'
+import { CatalogVariantCard, DetailText, Filters, SegmentedToggle } from './Shared'
 
 @ComponentV2
 export struct CatalogTab {
@@ -131,7 +131,7 @@ export struct CatalogTab {
 
       if (this.results.length === 0) {
         Column({ space: 12 }) {
-          detail($r('app.string.no_results'))
+          DetailText({ text: $r('app.string.no_results') })
           if (this.query || this.material || this.subMaterial || this.writableOnly === 1) {
             Button($r('app.string.clear_filters'))
               .height(40)
@@ -168,14 +168,14 @@ export struct CatalogTab {
         .width('100%')
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
-        .padding({ bottom: 16 })
+        .padding({ bottom: 16 + (useSideRailTabs(this.layout.widthBp) ? this.layout.safeBottomVp : 0) })
       }
     }
     .width('100%')
     .height('100%')
     .padding({
-      left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
-      right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
+      left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
+      right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
       top: 6
     })
   }

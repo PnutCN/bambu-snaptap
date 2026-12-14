@@ -2,7 +2,7 @@
 import type { OverwriteConsent } from '../../io/OverwriteGuard'
 import { protectContents } from '../../io/OverwriteGuard'
 import type { NtagTagIo } from '../../io/NtagTagIo'
-import { PageTagIo } from '../../io/NtagTagIo'
+import { PageTagIo, UnsupportedChipError } from '../../io/NtagTagIo'
 import type { ElegooTagData } from './ElegooCodec'
 import { ElegooCodec as Codec } from './ElegooCodec'
 
@@ -19,6 +19,9 @@ export class ElegooTagEngine {
     try {
       const pages = await PageTagIo.open(io)
       const b = Codec.encode(d)
+      if (pages.maxUserBytes < b.length) {
+        throw new UnsupportedChipError('Elegoo requires NTAG213 or larger')
+      }
       if (b.length === 144 && pages.maxUserBytes !== 144) b.fill(0, 0, 5)
       const padded = new Uint8Array(pages.maxUserBytes >= 144 ? 144 : b.length)
       padded.set(b)

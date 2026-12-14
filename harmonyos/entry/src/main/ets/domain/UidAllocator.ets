@@ -220,6 +220,10 @@ export class UidAllocator {
     return this.ledger.markTagFailed(id, side)
   }
 
+  releaseUnburnedInFlight(id: string, side: number): Promise<boolean> {
+    return this.ledger.releaseUnburnedInFlight(id, side)
+  }
+
   cancelUnwrittenSpool(id: string): Promise<boolean> {
     return this.ledger.cancelUnwrittenSpool(id)
   }

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { LengthMetrics } from '@kit.ArkUI'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { pageHorizontalMargin, useSplitInspectorLayout } from '../theme/BreakpointSystem'
+import { pageHorizontalMargin, useSideRailTabs, useSplitInspectorLayout } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
 import { AppSettings, defaults, FilamentVariant, PrinterEcosystem as Eco, TagAction, UiServices, UnifiedDecodedTag, WriteStatus } from './UiModels'
-import { bilingualTitle, detail, sectionHeader, statusPill, StatusTone } from './Shared'
+import { bilingualTitle, DetailText, sectionHeader, StatusPill, StatusTone } from './Shared'
 import { protocol } from './Ecosystems'
 import { FilamentSwatch } from './SwatchView'
 
@@ -41,6 +41,7 @@ export struct InspectorTab {
       UiServices.actions?.cancel()
     }
     this.busy = false
+    this.pulse = false
     this.decoded = undefined
     this.notice = $r('app.string.inspect_hint')
     this.noticeIsError = false
@@ -59,6 +60,7 @@ export struct InspectorTab {
     }
     const token = ++this.generation
     this.busy = true
+    this.pulse = true
     this.decoded = undefined
     this.notice = $r('app.string.hold_tag')
     this.noticeIsError = false
@@ -80,6 +82,7 @@ export struct InspectorTab {
     } finally {
       if (token === this.generation) {
         this.busy = false
+        this.pulse = false
       }
     }
   }
@@ -95,6 +98,7 @@ export struct InspectorTab {
     }
     const token = ++this.generation
     this.busy = true
+    this.pulse = true
     this.noticeIsError = false
     this.notice = action === TagAction.Backup ? $r('app.string.saving') : $r('app.string.retap')
     try {
@@ -118,6 +122,7 @@ export struct InspectorTab {
     } finally {
       if (token === this.generation) {
         this.busy = false
+        this.pulse = false
       }
     }
   }
@@ -163,21 +168,11 @@ export struct InspectorTab {
     return D.dangerText
   }
 
-  private thermalSpec(tag: UnifiedDecodedTag): string {
-    const parts: string[] = []
-    if (tag.minHotendC !== undefined && tag.maxHotendC !== undefined && tag.maxHotendC > 0) {
-      parts.push(tag.minHotendC + '–' + tag.maxHotendC + '°C')
-    }
-    if (tag.bedTempC !== undefined && tag.bedTempC > 0) {
-      parts.push('Bed ' + tag.bedTempC + '°C')
-    }
-    if (tag.spoolWeightG !== undefined && tag.spoolWeightG > 0) {
-      parts.push(tag.spoolWeightG + 'g')
-    }
-    if (tag.filamentLengthM !== undefined && tag.filamentLengthM > 0) {
-      parts.push(tag.filamentLengthM + 'm')
-    }
-    return parts.join(' · ')
+  private hasThermalSpecs(tag: UnifiedDecodedTag): boolean {
+    return (tag.minHotendC !== undefined && tag.maxHotendC !== undefined && tag.maxHotendC > 0) ||
+      (tag.bedTempC !== undefined && tag.bedTempC > 0) ||
+      (tag.spoolWeightG !== undefined && tag.spoolWeightG > 0) ||
+      (tag.filamentLengthM !== undefined && tag.filamentLengthM > 0)
   }
 
   @Builder
@@ -190,12 +185,9 @@ export struct InspectorTab {
             .height(52)
             .borderRadius(26)
             .backgroundColor(D.brandTint)
-            .scale({ x: this.busy && this.pulse ? 1.08 : 0.94, y: this.busy && this.pulse ? 1.08 : 0.94 })
+            .scale({ x: this.busy && this.pulse ? 1.08 : 0.96, y: this.busy && this.pulse ? 1.08 : 0.96 })
             .opacity(this.busy && this.pulse ? 0.55 : 1)
-            .animation({ duration: 1000, iterations: -1, playMode: PlayMode.Alternate, curve: Curve.EaseInOut })
-            .onAppear(() => {
-              this.pulse = true
-            })
+            .animation(this.busy ? { duration: 1000, iterations: -1, playMode: PlayMode.Alternate, curve: Curve.EaseInOut } : undefined)
           if (this.busy) {
             LoadingProgress().width(26).height(26).color(D.brand)
           } else {
@@ -282,16 +274,21 @@ export struct InspectorTab {
           .fontColor(D.muted)
 
         Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
-          statusPill(protocol(tag.ecosystem).badge, StatusTone.Info)
+          StatusPill({ text: protocol(tag.ecosystem).badge, tone: StatusTone.Info })
           if (tag.amsAccessMode) {
-            statusPill(tag.amsAccessMode,
-              tag.amsAccessMode === '878787' ? StatusTone.Safe :
-                (tag.amsAccessMode === '8F0787' ? StatusTone.Info : StatusTone.Warning), true)
+            StatusPill({
+              text: tag.amsAccessMode,
+              tone: tag.amsAccessMode === '878787' ? StatusTone.Safe :
+                (tag.amsAccessMode === '8F0787' ? StatusTone.Info : StatusTone.Warning),
+              mono: true
+            })
           }
           if (tag.ecosystem === Eco.SNAPMAKER_U1 || tag.isReadOnlyStockSignature) {
-            statusPill($r('app.string.signature'), StatusTone.Warning)
-            statusPill($r('app.string.signature_status', tag.signatureStatus ?? 'UNKNOWN'),
-              tag.signatureStatus === 'VALID' ? StatusTone.Safe : StatusTone.Danger)
+            StatusPill({ text: $r('app.string.signature'), tone: StatusTone.Warning })
+            StatusPill({
+              text: $r('app.string.signature_status', tag.signatureStatus ?? 'UNKNOWN'),
+              tone: tag.signatureStatus === 'VALID' ? StatusTone.Safe : StatusTone.Danger
+            })
           }
         }.width('100%')
       }.width('100%').alignItems(HorizontalAlign.Start)
@@ -317,11 +314,21 @@ export struct InspectorTab {
             .maxLines(2)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
 
-          if (this.thermalSpec(tag)) {
-            Text(this.thermalSpec(tag))
-              .fontSize(13)
-              .fontColor(D.muted)
-              .fontFeature(D.tabularFeature)
+          if (this.hasThermalSpecs(tag)) {
+            Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) } }) {
+              if (tag.minHotendC !== undefined && tag.maxHotendC !== undefined && tag.maxHotendC > 0) {
+                StatusPill({ text: $r('app.string.hotend', tag.minHotendC, tag.maxHotendC), tone: StatusTone.Neutral })
+              }
+              if (tag.bedTempC !== undefined && tag.bedTempC > 0) {
+                StatusPill({ text: $r('app.string.bed', tag.bedTempC), tone: StatusTone.Neutral })
+              }
+              if (tag.spoolWeightG !== undefined && tag.spoolWeightG > 0) {
+                StatusPill({ text: $r('app.string.weight', tag.spoolWeightG), tone: StatusTone.Neutral })
+              }
+              if (tag.filamentLengthM !== undefined && tag.filamentLengthM > 0) {
+                StatusPill({ text: tag.filamentLengthM + ' m', tone: StatusTone.Neutral })
+              }
+            }.width('100%')
           }
 
           if (tag.materialId || tag.variantId || tag.productionDate) {
@@ -466,7 +473,7 @@ export struct InspectorTab {
           .height(D.touch)
           .fontSize(14)
           .fontWeight(600)
-          .fontColor('#FFFFFF')
+          .fontColor(D.dangerOn)
           .backgroundColor(D.danger)
           .borderRadius(D.pill)
           .enabled(!this.busy)
@@ -504,7 +511,7 @@ export struct InspectorTab {
 
       if (this.viewing) {
         Divider().color(D.divider).strokeWidth(0.5)
-        detail(this.backups.length ? $r('app.string.copy_backup') : $r('app.string.no_backups'))
+        DetailText({ text: this.backups.length ? $r('app.string.copy_backup') : $r('app.string.no_backups') })
         ForEach(this.backups, (snapshot: string) => {
           Text(snapshot)
             .fontSize(12)
@@ -553,10 +560,10 @@ export struct InspectorTab {
         .constraintSize({ maxWidth: 1120 })
         .alignItems(VerticalAlign.Top)
         .padding({
-          left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
-          right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
+          left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
+          right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
           top: 8,
-          bottom: 24
+          bottom: 24 + (useSideRailTabs(this.layout.widthBp) ? this.layout.safeBottomVp : 0)
         })
       } else {
         Column({ space: 14 }) {
@@ -573,10 +580,10 @@ export struct InspectorTab {
         }
         .width('100%')
         .padding({
-          left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
-          right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp),
+          left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
+          right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
           top: 8,
-          bottom: 24
+          bottom: 24 + (useSideRailTabs(this.layout.widthBp) ? this.layout.safeBottomVp : 0)
         })
       }
     }

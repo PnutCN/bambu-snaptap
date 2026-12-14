@@ -2,7 +2,7 @@
 import type { OverwriteConsent } from '../../io/OverwriteGuard'
 import { protectContents } from '../../io/OverwriteGuard'
 import { rgba } from '../../Bytes'
-import { PageTagIo } from '../../io/NtagTagIo'
+import { PageTagIo, UnsupportedChipError } from '../../io/NtagTagIo'
 import type { NtagTagIo } from '../../io/NtagTagIo'
 import type { FilamentWriteProfile } from '../../MultiProtocolModels'
 import { openMaterial } from '../Profile'
@@ -22,10 +22,12 @@ export class OpenSpoolTagEngine {
     try {
       const p = await PageTagIo.open(io)
       const b = Codec.encodeTlv(d, textRecord === true)
+      const payload = textRecord === undefined && b.length > p.maxUserBytes ? Codec.encodeTlv(d, true) : b
+      if (payload.length > p.maxUserBytes) {
+        throw new UnsupportedChipError('OpenSpool requires NTAG213 or larger')
+      }
       protectContents(io.uid, await p.readUser(), consent)
-      await p.writeVerified(
-        textRecord === undefined && b.length > p.maxUserBytes ? Codec.encodeTlv(d, true) : b
-      )
+      await p.writeVerified(payload)
     } finally {
       await io.close()
     }

@@ -233,3 +233,87 @@ test('CUID wipe verifies zeroed blocks before changing UID', async () => {
   await assert.rejects(Wipe.wipeToBlank(io), /Wipe data mismatch/)
   assert.equal(hex(io.uid), uid)
 })
+
+test('Read-only Block 0 flags uidUnchangedReadOnlyBlock0 so runtime can reclaim IN_FLIGHT UID', async () => {
+  const io = new FakeMifareTagIo('readonly')
+  const r = await write(io, 'FUID')
+  assert.equal(r.status, 'Error')
+  assert.equal(r.uidUnchangedReadOnlyBlock0, true)
+})
+
+test('One-tap CUID self-test reconnect failure on changed UID requests retap and finishes cleanly', async () => {
+  const io = new FakeMifareTagIo()
+  const auth = io.authenticateSector.bind(io)
+  let reconnectedDuringSelfTest = false
+  const close = io.close.bind(io)
+  io.close = async () => {
+    if (io.writes.includes(3)) reconnectedDuringSelfTest = true
+    return close()
+  }
+  io.authenticateSector = async (...args) => {
+    if (reconnectedDuringSelfTest && args[0] === 0) return false
+    return auth(...args)
+  }
+  const first = await write(io, 'CUID', Mode.CUID_REUSABLE_8F0787)
+  assert.equal(first.status, 'PendingReTapFinish')
+  assert.ok(first.updatedSession)
+  assert.equal(first.updatedSession.resumeUidHex, hex(io.uid))
+
+  // Simulate fresh TagInfo discovery with the new UID
+  io.authenticateSector = auth
+  io.close = close
+  const resumed = await Engine.executeWrite(io, first.updatedSession)
+  assert.equal(resumed.status, 'Success')
+  assert.equal(resumed.selfTest, 'PASSED_AMS_SAFE')
+})
+
+test('Block-0 RF tear with uncertain readback accepts resume on either original or target UID', async () => {
+  const io = new FakeMifareTagIo('FUID')
+  const originalUid = hex(io.uid)
+  const writeBlock = io.writeSingleBlock.bind(io)
+  const readBlock = io.readSingleBlock.bind(io)
+  let dropBlock0 = true
+  io.writeSingleBlock = async (i, data) => {
+    if (i === 0 && dropBlock0) {
+      dropBlock0 = false
+      throw new Error('RF field lost before Block 0 commit')
+    }
+    return writeBlock(i, data)
+  }
+  let failFallbackRead = true
+  io.readSingleBlock = async i => {
+    if (i === 0 && !dropBlock0 && failFallbackRead) {
+      failFallbackRead = false
+      throw new Error('Card lifted during fallback readback')
+    }
+    return readBlock(i)
+  }
+  const torn = await write(io, 'FUID')
+  assert.equal(torn.status, 'PendingReTapFinish')
+  assert.deepEqual(torn.updatedSession.resumeUidCandidates, [originalUid, torn.uidHex])
+  assert.equal(hex(io.uid), originalUid)
+
+  // Resuming with the SAME physical card (still bearing originalUid) must succeed!
+  const resumed = await Engine.executeWrite(io, torn.updatedSession)
+  assert.equal(resumed.status, 'Success')
+  assert.equal(hex(io.uid), torn.uidHex)
+})
+
+test('CUID wipe succeeds when post-Block-0 re-auth throws due to instant UID switch', async () => {
+  const io = new FakeMifareTagIo()
+  await write(io)
+  const send = io.writeSingleBlock.bind(io)
+  let uidChanged = false
+  io.writeSingleBlock = async (i, b) => {
+    await send(i, b)
+    if (i === 0 && hex(b.slice(0, 4)) === '11223344') uidChanged = true
+  }
+  const auth = io.authenticateSector.bind(io)
+  io.authenticateSector = async (...args) => {
+    if (uidChanged) throw new Error('Stale TagInfo UID after Block 0 change')
+    return auth(...args)
+  }
+  const wiped = await Wipe.wipeToBlank(io)
+  assert.equal(wiped.status, 'Success')
+  assert.equal(wiped.newUidHex, '11223344')
+})

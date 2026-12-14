@@ -48,11 +48,17 @@ export interface NtagTagIo extends TagIo {
   detectChipType(): Promise<NtagChipType>
 }
 
+export class UnsupportedChipError extends Error {
+  constructor(message: string) {
+    super(message)
+  }
+}
+
 export class PageTagIo {
   private io: NtagTagIo
   readonly maxUserBytes: number
   constructor(io: NtagTagIo, chip: NtagChipType) {
-    check(chip > 0, 'Unsupported NTAG')
+    if (chip <= 0) throw new UnsupportedChipError('Unsupported NTAG')
     this.io = io
     this.maxUserBytes = chip
   }
@@ -90,9 +96,9 @@ export class PageTagIo {
     check(inRange(page, 4, end) && end <= 3 + this.maxUserBytes / 4, 'Tag capacity exceeded')
     const system = await this.read4(2)
     check(system[4] !== 225 || (system[7] & 15) === 0, 'Read-only CC')
-    const group = this.maxUserBytes === 144 ? 2 : 16
+    const group = this.maxUserBytes === 128 ? 1 : this.maxUserBytes === 144 ? 2 : 16
     const dynamic =
-      end >= 16 && this.maxUserBytes >= 144 ? await this.read4(1 + this.maxUserBytes / 4) : new Uint8Array(16)
+      end >= 16 && this.maxUserBytes >= 128 ? await this.read4(1 + this.maxUserBytes / 4) : new Uint8Array(16)
     for (let p = page; p <= end; p++) {
       const bit = p < 16 ? p : Math.floor((p - 16) / group)
       const v = p < 16 ? system[2 + (bit >> 3)] : dynamic[12 + (bit >> 3)]

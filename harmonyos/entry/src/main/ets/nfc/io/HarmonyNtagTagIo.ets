@@ -21,21 +21,34 @@ export class HarmonyNtagTagIo extends HarmonySession implements NtagTagIo {
   async detectChipType(): Promise<NtagChipType> {
     const cc = fromCapabilityContainer(await this.readMultiplePages(3))
     if (cc !== NtagChipType.UNKNOWN) return cc
-    if (!this.ultra) return fromVersion(await this.exchange(new Uint8Array([96])))
+    if (!this.ultra) {
+      try {
+        return fromVersion(await this.exchange(new Uint8Array([96])))
+      } catch {
+        try {
+          await this.close()
+          await this.connect()
+        } catch {
+          // Best-effort RF recovery after unsupported GET_VERSION on legacy Ultralight.
+        }
+        return NtagChipType.UNKNOWN
+      }
+    }
     if (!this.info.technology.includes(tag.NFC_A)) return NtagChipType.UNKNOWN
     await this.close()
     const a = tag.getNfcA(this.info)
     try {
       a.connect()
       return fromVersion(new Uint8Array(await a.transmit([96])))
-    } catch (e) {
-      throw failure(e as BusinessError)
+    } catch {
+      return NtagChipType.UNKNOWN
     } finally {
       try {
         a.resetConnection()
-      } finally {
-        await this.connect()
+      } catch {
+        // Ignore reset failure if card already halted on unsupported GET_VERSION.
       }
+      await this.connect()
     }
   }
   async readMultiplePages(page: number): Promise<Uint8Array> {

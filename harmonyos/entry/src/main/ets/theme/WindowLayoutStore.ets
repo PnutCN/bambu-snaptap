@@ -17,6 +17,11 @@ export class WindowLayoutState {
   @Trace foldStatus: number = 0
   @Trace safeTopVp: number = 36
   @Trace safeBottomVp: number = 16
+  @Trace safeLeftVp: number = 0
+  @Trace safeRightVp: number = 0
+  @Trace foldCreaseTopVp: number = 0
+  @Trace foldCreaseBottomVp: number = 0
+  @Trace displayRotationDeg: number = 0
 
   apply(metrics: WindowLayoutMetrics): void {
     this.widthBp = metrics.widthBp
@@ -28,6 +33,11 @@ export class WindowLayoutState {
     this.foldStatus = metrics.foldStatus
     this.safeTopVp = metrics.safeTopVp
     this.safeBottomVp = metrics.safeBottomVp
+    this.safeLeftVp = metrics.safeLeftVp
+    this.safeRightVp = metrics.safeRightVp
+    this.foldCreaseTopVp = metrics.foldCreaseTopVp
+    this.foldCreaseBottomVp = metrics.foldCreaseBottomVp
+    this.displayRotationDeg = metrics.displayRotationDeg
   }
 }
 

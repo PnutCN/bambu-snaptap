@@ -24,6 +24,11 @@ export interface WindowLayoutMetrics {
   foldStatus: number
   safeTopVp: number
   safeBottomVp: number
+  safeLeftVp: number
+  safeRightVp: number
+  foldCreaseTopVp: number
+  foldCreaseBottomVp: number
+  displayRotationDeg: number
 }
 
 export interface CameraSurfaceRect {
@@ -53,7 +58,12 @@ export function defaultWindowLayoutMetrics(): WindowLayoutMetrics {
     isFoldable: false,
     foldStatus: 0,
     safeTopVp: 36,
-    safeBottomVp: 16
+    safeBottomVp: 16,
+    safeLeftVp: 0,
+    safeRightVp: 0,
+    foldCreaseTopVp: 0,
+    foldCreaseBottomVp: 0,
+    displayRotationDeg: 0
   }
 }
 
@@ -173,6 +183,22 @@ export function useSplitSnapLayout(bp: string, widthVp: number, heightVp: number
     return true
   }
   return widthVp >= 540 && widthVp > heightVp
+}
+
+/**
+ * Half-folded tabletop hover layout (悬停态): when a foldable device is half-folded (foldStatus === 3)
+ * with a horizontal hinge crease, split the viewfinder strictly above the crease and controls below it.
+ */
+export function useHoverSplitSnapLayout(
+  foldStatus: number,
+  creaseTopVp: number,
+  creaseBottomVp: number,
+  winHeightVp: number
+): boolean {
+  return foldStatus === 3 &&
+    creaseTopVp >= 120 &&
+    creaseBottomVp > creaseTopVp &&
+    (winHeightVp - creaseBottomVp) >= 160
 }
 
 /**

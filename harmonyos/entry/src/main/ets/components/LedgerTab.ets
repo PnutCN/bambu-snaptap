@@ -145,6 +145,9 @@ export struct LedgerTab {
         TextInput({ text: this.noteDraft, placeholder: $r('app.string.ledger_note_placeholder') })
           .height(44)
           .backgroundColor(D.cardElevated)
+          .fontColor(D.ink)
+          .placeholderColor(D.muted)
+          .caretStyle({ color: D.brand })
           .borderRadius(12)
           .onChange((val: string) => {
             this.noteDraft = val
@@ -346,6 +349,10 @@ export struct LedgerTab {
             Search({ value: this.searchQuery, placeholder: $r('app.string.ledger_search_placeholder') })
               .height(44)
               .backgroundColor(D.card)
+              .fontColor(D.ink)
+              .placeholderColor(D.muted)
+              .searchIcon({ color: D.muted })
+              .caretStyle({ color: D.brand })
               .borderRadius(D.pill)
               .border({ width: 0.5, color: D.divider })
               .onChange((s: string) => {
@@ -366,6 +373,10 @@ export struct LedgerTab {
         Search({ value: this.searchQuery, placeholder: $r('app.string.ledger_search_placeholder') })
           .height(44)
           .backgroundColor(D.card)
+          .fontColor(D.ink)
+          .placeholderColor(D.muted)
+          .searchIcon({ color: D.muted })
+          .caretStyle({ color: D.brand })
           .borderRadius(D.pill)
           .border({ width: 0.5, color: D.divider })
           .onChange((s: string) => {

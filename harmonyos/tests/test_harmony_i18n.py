@@ -125,15 +125,26 @@ class HarmonyResourceTests(unittest.TestCase):
         self.rejected("app_name belongs in AppScope")
 
     def test_launcher_pngs_match(self):
-        icons = []
+        bundles = []
         for root in (MAIN, MAIN.parents[2] / "AppScope"):
             media = root / "resources/base/media"
             self.assertEqual(list(media.glob("app_icon.*")), [media / "app_icon.png"])
-            data = (media / "app_icon.png").read_bytes()
-            self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
-            self.assertEqual(data[16:24], (512).to_bytes(4, "big") * 2)
-            icons.append(data)
-        self.assertEqual(*icons)
+            layered = json.loads((media / "layered_image.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                layered,
+                {"layered-image": {"background": "$media:background", "foreground": "$media:foreground"}},
+            )
+            start_data = (media / "app_icon.png").read_bytes()
+            bg_data = (media / "background.png").read_bytes()
+            fg_data = (media / "foreground.png").read_bytes()
+            for data, size in ((start_data, 512), (bg_data, 1024), (fg_data, 1024)):
+                self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+                self.assertEqual(data[16:24], size.to_bytes(4, "big") * 2)
+            # Background must be 100% opaque RGB (PNG color_type == 2), foreground must be RGBA (6)
+            self.assertEqual(bg_data[25], 2)
+            self.assertEqual(fg_data[25], 6)
+            bundles.append((start_data, bg_data, fg_data))
+        self.assertEqual(*bundles)
 
     def test_missing_file_invalid_json_and_schema(self):
         file = self.path("zh_CN")

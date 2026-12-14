@@ -17,11 +17,13 @@
       {
         "name": "EntryAbility",
         "srcEntry": "./ets/entryability/EntryAbility.ets",
+        "description": "$string:ability_desc",
         "label": "$string:entry_ability_label",
-        "icon": "$media:app_icon",
+        "icon": "$media:layered_image",
         "startWindowIcon": "$media:app_icon",
         "startWindowBackground": "$color:canvas",
         "orientation": "auto_rotation_unspecified",
+        "supportWindowMode": ["fullscreen", "split", "floating"],
         "exported": true,
         "skills": [
           { "entities": ["entity.system.home"], "actions": ["ohos.want.action.home"] }

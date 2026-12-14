@@ -102,6 +102,7 @@ struct PrivacyLicenseSheet {
         detail($r('app.string.privacy_body'))
         detail($r('app.string.reason_camera'))
         detail($r('app.string.reason_nfc_tag'))
+        detail($r('app.string.reason_vibrate'))
         detail($r('app.string.retention'))
         detail($r('app.string.contact'))
         Text('https://github.com/PnutCN/bambu-snaptap/issues')

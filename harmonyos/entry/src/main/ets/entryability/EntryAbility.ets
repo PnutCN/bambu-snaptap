@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { UIAbility } from '@kit.AbilityKit'
+import { ConfigurationConstant, UIAbility } from '@kit.AbilityKit'
 import type { bundleManager, Configuration, Want } from '@kit.AbilityKit'
 import { display, window } from '@kit.ArkUI'
 import { deviceInfo } from '@kit.BasicServicesKit'
@@ -311,8 +311,13 @@ export default class EntryAbility extends UIAbility {
       return
     }
     const mode = colorModeOverride !== undefined ? colorModeOverride : this.context.config?.colorMode
-    const isDarkTheme = mode === 0
+    const isDarkTheme = mode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK
     const contentColor = darkContent && !isDarkTheme ? '#182431' : '#FFFFFF'
+    try {
+      win.setWindowBackgroundColor(isDarkTheme || !darkContent ? '#000000' : '#F1F3F5')
+    } catch {
+      // Optional on mock/headless windows.
+    }
     win.setWindowSystemBarProperties({
       statusBarColor: '#00000000',
       statusBarContentColor: contentColor,

@@ -13,7 +13,12 @@ test('Stage product targets API 26 (min 12) and requests only offline NFC, vibra
   assert.equal(app.vendor, 'spoolsnaptap')
   assert.equal(app.versionCode, 1000000)
   assert.equal(app.versionName, '1.0.0')
+  assert.equal(app.icon, '$media:layered_image')
   assert.equal(app.label, '$string:app_name')
+  assert.equal(app.configuration, '$profile:configuration')
+  const appConfig = config('AppScope/resources/base/profile/configuration.json').configuration
+  assert.equal(appConfig.fontSizeScale, 'followSystem')
+  assert.equal(appConfig.fontSizeMaxScale, '1.45')
   const expectedNames = { base: '耗材拍碰', zh_CN: '耗材拍碰', en_US: 'Spool SnapTap' }
   for (const locale of ['base', 'zh_CN', 'en_US']) {
     const { string } = config('AppScope/resources/' + locale + '/element/string.json')
@@ -23,6 +28,11 @@ test('Stage product targets API 26 (min 12) and requests only offline NFC, vibra
   assert.equal(product.compatibleSdkVersion, '5.0.0(12)')
   assert.equal(product.targetSdkVersion, '26.0.1')
   const manifest = config('entry/src/main/module.json5').module
+  const entryAbility = manifest.abilities[0]
+  assert.equal(entryAbility.description, '$string:ability_desc')
+  assert.equal(entryAbility.icon, '$media:layered_image')
+  assert.equal(entryAbility.startWindowIcon, '$media:app_icon')
+  assert.deepEqual(entryAbility.supportWindowMode, ['fullscreen', 'split', 'floating'])
   assert.deepEqual(manifest.metadata, [
     { name: 'ohos.arkui.UIMaterial.state', value: 'enable' }
   ])

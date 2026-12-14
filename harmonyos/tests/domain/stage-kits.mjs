@@ -8,6 +8,9 @@ export const util = {
 export class UIAbility {
   context = { abilityInfo: { bundleName: 'com.spoolsnaptap.harmony', moduleName: 'entry', name: 'EntryAbility' } }
 }
+export const ConfigurationConstant = {
+  ColorMode: { COLOR_MODE_NOT_SET: -1, COLOR_MODE_DARK: 0, COLOR_MODE_LIGHT: 1 }
+}
 
 export const tag = { ...nfc, on() {}, off() {} }
 export const nfcController = { NfcState: { STATE_ON: 3 }, on() {}, off() {}, isNfcOpen() { return true } }

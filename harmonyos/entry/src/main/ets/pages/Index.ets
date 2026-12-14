@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import type { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
 import { HarmonyDesignTokens as D, sheetOptions } from '../theme/HarmonyDesignTokens'
 import { pageHorizontalMargin, useSideRailTabs } from '../theme/BreakpointSystem'
@@ -17,7 +16,6 @@ import { EcosystemPickerSheet } from '../components/EcosystemPickerSheet'
 import { CandidateSheet } from '../components/CandidateSheet'
 import { TapWriteSheet } from '../components/TapWriteSheet'
 import { NfcHardwareGuardBanner } from '../components/NfcHardwareGuardBanner'
-import { PrivacyConsentOverlay } from '../components/PrivacyConsentOverlay'
 import { CircularIconBtn } from '../components/Shared'
 import { SettingsPage } from './SettingsPage'
 
@@ -35,7 +33,6 @@ struct Index {
   @Local private tab: number = 0
   @Local private foreground: boolean = true
   @Local private configuring: boolean = false
-  @Local private privacyAccepted: boolean = false
   @Local private showPanel: boolean = false
   @Local private sheetLocked: boolean = false
   @Local private panel: SpoolPanelKind = SpoolPanelKind.Ecosystems
@@ -48,7 +45,6 @@ struct Index {
   }
 
   private store?: preferences.Preferences
-  private consentStore?: preferences.Preferences
   private manualRecords: SpoolRecord[] = []
   private manualLoadFailed: boolean = false
   private manualSeq: number = 0
@@ -74,8 +70,6 @@ struct Index {
     try {
       const hostContext = this.getUIContext().getHostContext()
       if (hostContext) {
-        this.consentStore = preferences.getPreferencesSync(hostContext, { name: 'spool_app_consent' })
-        this.privacyAccepted = this.consentStore.getSync('privacy_accepted_v1', false) === true
         this.store = preferences.getPreferencesSync(hostContext, { name: 'spool_manual_records' })
         const rows = this.store.getSync('manual', []) as string[]
         const parsed: SpoolRecord[] = []
@@ -120,9 +114,6 @@ struct Index {
   }
 
   onBackPress(): boolean {
-    if (!this.privacyAccepted) {
-      return true
-    }
     if (this.showPanel) {
       if (this.sheetLocked) {
         return true
@@ -139,26 +130,8 @@ struct Index {
   }
 
   private syncStatusBar(): void {
-    // Dark status bar text on light pages (Privacy gate/Catalog/Inspector/Ledger/Settings); light icons on dark Snap tab
-    UiServices.setStatusBarDarkContent?.(!this.privacyAccepted || this.configuring || this.tab !== 0)
-  }
-
-  private async acceptPrivacy(): Promise<void> {
-    this.privacyAccepted = true
-    this.syncStatusBar()
-    if (this.consentStore) {
-      try {
-        this.consentStore.putSync('privacy_accepted_v1', true)
-        await this.consentStore.flush()
-      } catch {
-        // Consent already active in memory for this session; retry on next launch if disk flush failed.
-      }
-    }
-  }
-
-  private declinePrivacy(): void {
-    const hostContext = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined
-    hostContext?.terminateSelf().catch(() => {})
+    // Dark status bar text on light pages (Catalog/Inspector/Ledger/Settings); light icons on dark Snap tab
+    UiServices.setStatusBarDarkContent?.(this.configuring || this.tab !== 0)
   }
 
   private variantMap(): Map<string, FilamentVariant> {
@@ -400,10 +373,11 @@ struct Index {
           .fontWeight(600)
           .fontColor(D.brandText)
           .maxLines(1)
+          .maxFontScale(1.2)
         Image($r('app.media.chevron_down')).width(14).height(14).fillColor(D.brandText)
       }
-      .height(36)
-      .padding({ left: 12, right: 10 })
+      .constraintSize({ minHeight: 36 })
+      .padding({ left: 12, right: 10, top: 6, bottom: 6 })
       .backgroundColor(D.brandTint)
       .borderRadius(D.pill)
       .responseRegion({ x: 0, y: -6, width: '100%', height: 48 })
@@ -448,6 +422,7 @@ struct Index {
           ? (this.isImmersiveTab() ? D.cameraBrand : D.brandText)
           : (this.isImmersiveTab() ? '#99FFFFFF' : D.muted))
         .maxLines(1)
+        .maxFontScale(1.15)
     }
     .width('100%')
     .height(useSideRailTabs(this.layout.widthBp) ? 68 : (this.layout.widthBp === 'xs' ? 48 : 56))
@@ -465,7 +440,7 @@ struct Index {
     }) {
       TabContent() {
         SnapTab({
-          active: this.privacyAccepted && this.foreground && this.tab === 0 && !this.configuring,
+          active: this.foreground && this.tab === 0 && !this.configuring,
           paused: this.showPanel,
           ecosystem: this.settings.selectedEcosystemId,
           hardware: this.hardware,
@@ -517,7 +492,7 @@ struct Index {
             settings: this.settings,
             ecosystem: this.settings.selectedEcosystemId,
             catalog: this.catalog,
-            active: this.privacyAccepted && this.foreground && this.tab === 2 && !this.showPanel && !this.configuring,
+            active: this.foreground && this.tab === 2 && !this.showPanel && !this.configuring,
             choose: () => this.choose(),
             refresh: () => this.refresh(),
             cloneVariant: (v: FilamentVariant) => this.pick(v)
@@ -571,16 +546,7 @@ struct Index {
 
   build() {
     Navigation() {
-      if (!this.privacyAccepted) {
-        PrivacyConsentOverlay({
-          onAgree: () => {
-            this.acceptPrivacy()
-          },
-          onDisagree: () => {
-            this.declinePrivacy()
-          }
-        })
-      } else if (this.configuring) {
+      if (this.configuring) {
         SettingsPage({
           settings: this.settings,
           onUpdateSettings: (next: AppSettings) => {
@@ -599,7 +565,7 @@ struct Index {
     }
     .mode(NavigationMode.Stack)
     .hideTitleBar(true)
-    .backgroundColor(this.privacyAccepted && this.isImmersiveTab() && !this.configuring ? '#000000' : D.canvas)
+    .backgroundColor(this.isImmersiveTab() && !this.configuring ? '#000000' : D.canvas)
     .bindSheet(this.showPanel!!, this.sheet(), sheetOptions(this.layout.widthBp, this.sheetLocked))
   }
 }

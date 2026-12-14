@@ -73,6 +73,10 @@ export struct CatalogTab {
     Search({ value: this.query, placeholder: $r('app.string.catalog_search') })
       .height(44)
       .backgroundColor(D.card)
+      .fontColor(D.ink)
+      .placeholderColor(D.muted)
+      .searchIcon({ color: D.muted })
+      .caretStyle({ color: D.brand })
       .borderRadius(D.pill)
       .border({ width: 0.5, color: D.divider })
       .onChange((s: string) => {

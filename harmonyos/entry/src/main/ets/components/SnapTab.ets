@@ -68,6 +68,7 @@ struct SnapToolPill {
         .fontWeight(FontWeight.Medium)
         .fontColor(this.active ? D.cameraBrandOn : '#FFFFFF')
         .maxLines(1)
+        .maxFontScale(1.2)
     }
     .height(36)
     .padding({ left: 12, right: 12 })
@@ -106,6 +107,7 @@ struct SnapSideAction {
         .fontSize(this.compact ? 10 : 11)
         .fontColor('#E0FFFFFF')
         .maxLines(1)
+        .maxFontScale(1.15)
     }
     .width(this.compact ? 54 : 64)
     .height(this.compact ? 56 : 64)
@@ -1003,7 +1005,8 @@ export struct SnapTab {
         Column({ space: 10 }) {
           Button($r('app.string.enable_camera'))
             .width('100%')
-            .height(D.touch)
+            .constraintSize({ minHeight: D.touch })
+            .padding({ top: 10, bottom: 10, left: 16, right: 16 })
             .fontSize(15)
             .fontWeight(600)
             .fontColor(D.cameraBrandOn)
@@ -1016,7 +1019,8 @@ export struct SnapTab {
 
           Button($r('app.string.manual_search'))
             .width('100%')
-            .height(D.touch)
+            .constraintSize({ minHeight: D.touch })
+            .padding({ top: 10, bottom: 10, left: 16, right: 16 })
             .fontSize(15)
             .fontWeight(FontWeight.Medium)
             .fontColor('#FFFFFF')

@@ -909,28 +909,12 @@
       "value": "Suggested"
     },
     {
-      "name": "privacy_consent_title",
-      "value": "Privacy & Offline Notice"
+      "name": "ability_desc",
+      "value": "Offline 3D filament color matcher, NFC spool tag inspector, and local spool ledger"
     },
     {
-      "name": "privacy_consent_summary",
-      "value": "Welcome to Spool SnapTap. This app runs 100% offline with zero network access and never collects, uploads, or shares personal data, photos, or tag contents. Camera and NFC access are requested only when you explicitly start scanning or tap a tag."
-    },
-    {
-      "name": "privacy_consent_view_full",
-      "value": "View full privacy policy & permissions"
-    },
-    {
-      "name": "privacy_consent_hide_full",
-      "value": "Hide full details"
-    },
-    {
-      "name": "privacy_consent_agree",
-      "value": "Agree & Continue"
-    },
-    {
-      "name": "privacy_consent_disagree",
-      "value": "Disagree & Exit"
+      "name": "reason_vibrate",
+      "value": "Vibration is used solely for local haptic feedback on NFC completion, errors, and weight slider detents, and can be disabled anytime in Settings."
     }
   ]
 }

@@ -654,15 +654,15 @@
     },
     {
       "name": "mode_desc_cuid_87",
-      "value": "Factory access bits; erasable on true CUID"
+      "value": "Experimental control: matches original AMS ACL with Key B auth intact; verify post-write Block-0 self-test."
     },
     {
       "name": "mode_desc_cuid_8f",
-      "value": "Reusable & AMS-compatible; recommended for CUID"
+      "value": "Experimental: keeps Key A trailer write for erasing & reuse; disables Key B auth. Test 1 tag in AMS first."
     },
     {
       "name": "mode_desc_fuid",
-      "value": "Recommended: write-once UID lock closest to stock"
+      "value": "Hardware-locks Block 0 (UID) with original AMS access bits for highest AMS stability."
     },
     {
       "name": "overwrite_guard_title",
@@ -799,6 +799,46 @@
     {
       "name": "snap_cockpit_tip_offline",
       "value": "• 100% offline · zero network permission · 10 ecosystems"
+    },
+    {
+      "name": "settings_fuid_badge",
+      "value": "Recommended"
+    },
+    {
+      "name": "settings_cuid_title",
+      "value": "CUID (Gen2) Tag"
+    },
+    {
+      "name": "settings_cuid_badge",
+      "value": "Experimental · Test 1 Tag"
+    },
+    {
+      "name": "settings_cuid_sub",
+      "value": "Experimental reusable CUID support; runs a non-destructive Block-0 lock self-test after every write."
+    },
+    {
+      "name": "settings_section_cuid_acl",
+      "value": "CUID Access Bits (Experimental · Bytes 6–8)"
+    },
+    {
+      "name": "mode_badge_experimental",
+      "value": "Experimental"
+    },
+    {
+      "name": "mode_short_fuid",
+      "value": "FUID · 87 87 87 (Rec.)"
+    },
+    {
+      "name": "mode_short_cuid_8f",
+      "value": "CUID · 8F 07 87 (Exp. Reusable)"
+    },
+    {
+      "name": "mode_short_cuid_87",
+      "value": "CUID · 87 87 87 (Exp. Orig.)"
+    },
+    {
+      "name": "write_cuid_experimental_hint",
+      "value": "CUID is experimental: runs an automatic non-destructive Block-0 lock check after write. Test 1 tag in AMS first; leaky tags auto-halt."
     }
   ]
 }

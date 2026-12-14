@@ -74,19 +74,30 @@ function toneFg(tone: StatusTone): Resource {
   }
 }
 
+@ComponentV2
+export struct StatusPill {
+  @Param text: ResourceStr = ''
+  @Param tone: StatusTone = StatusTone.Brand
+  @Param mono: boolean = false
+
+  build() {
+    Text(this.text)
+      .fontSize(11)
+      .fontWeight(600)
+      .fontColor(toneFg(this.tone))
+      .fontFamily(this.mono ? 'monospace' : '')
+      .fontFeature(D.tabularFeature)
+      .maxLines(1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+      .backgroundColor(toneBg(this.tone))
+      .borderRadius(D.badgeRadius)
+  }
+}
+
 @Builder
 export function statusPill(text: ResourceStr, tone: StatusTone = StatusTone.Brand, mono: boolean = false) {
-  Text(text)
-    .fontSize(11)
-    .fontWeight(600)
-    .fontColor(toneFg(tone))
-    .fontFamily(mono ? 'monospace' : '')
-    .fontFeature(D.tabularFeature)
-    .maxLines(1)
-    .textOverflow({ overflow: TextOverflow.Ellipsis })
-    .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-    .backgroundColor(toneBg(tone))
-    .borderRadius(D.badgeRadius)
+  StatusPill({ text: text, tone: tone, mono: mono })
 }
 
 @Builder
@@ -428,7 +439,7 @@ export struct CatalogVariantCard {
 
           Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) } }) {
             if (this.matchBadge) {
-              statusPill(this.matchBadge, this.matchStrong ? StatusTone.Safe : StatusTone.Info)
+              StatusPill({ text: this.matchBadge, tone: this.matchStrong ? StatusTone.Safe : StatusTone.Info })
             }
             if (this.isAms()) {
               capacityPill(this.variant, this.capacity)

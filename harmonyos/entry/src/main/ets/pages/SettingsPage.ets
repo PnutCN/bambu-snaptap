@@ -3,10 +3,10 @@ import { util } from '@kit.ArkTS'
 import { HarmonyDesignTokens as D, sheetOptions } from '../theme/HarmonyDesignTokens'
 import { contentMaxWidth, pageHorizontalMargin } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
-import { AppSettings, cloneSettings, defaults, mediaLabel, MODES } from '../components/UiModels'
+import { AppSettings, cloneSettings, defaults, MODES, PrinterEcosystem as Eco } from '../components/UiModels'
 import { sliderHapticsAvailable } from '../components/WriteFeedback'
 import { chipLabel, protocol } from '../components/Ecosystems'
-import { CircularIconBtn, detail, sectionHeader, SheetPanel, statusPill, StatusTone } from '../components/Shared'
+import { CircularIconBtn, detail, sectionHeader, SheetPanel, StatusPill, statusPill, StatusTone } from '../components/Shared'
 
 @ComponentV2
 struct PrivacyLicenseSheet {
@@ -78,12 +78,6 @@ export struct SettingsPage {
   @Local layout: WindowLayoutState = connectWindowLayout()
   @Local private showNotice: boolean = false
   @Local private license: boolean = false
-
-  private modeDesc(index: number): Resource {
-    if (index === 0) return $r('app.string.mode_desc_fuid')
-    if (index === 1) return $r('app.string.mode_desc_cuid_8f')
-    return $r('app.string.mode_desc_cuid_87')
-  }
 
   @Builder
   notice() {
@@ -164,8 +158,8 @@ export struct SettingsPage {
                     .fontWeight(600)
                     .fontColor(D.ink)
                   Row({ space: 6 }) {
-                    statusPill(protocol(this.settings.selectedEcosystemId).badge, StatusTone.Brand)
-                    statusPill(chipLabel(protocol(this.settings.selectedEcosystemId).chip), StatusTone.Neutral)
+                    StatusPill({ text: protocol(this.settings.selectedEcosystemId).badge, tone: StatusTone.Brand })
+                    StatusPill({ text: chipLabel(protocol(this.settings.selectedEcosystemId).chip), tone: StatusTone.Neutral })
                   }
                 }.layoutWeight(1).alignItems(HorizontalAlign.Start)
                 Image($r('app.media.chevron_right')).width(18).height(18).fillColor(D.tertiary)
@@ -181,55 +175,165 @@ export struct SettingsPage {
             .border({ width: 0.5, color: D.divider })
           }.width('100%')
 
-          // 2. AMS Media & Access Bits
-          Column({ space: 6 }) {
-            sectionHeader($r('app.string.media_access'))
-            Column() {
-              ForEach(MODES, (mode: string, idx: number) => {
-                Column() {
-                  if (idx > 0) {
-                    Divider().color(D.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
-                  }
-                  Row({ space: 10 }) {
-                    Column({ space: 3 }) {
-                      Text(mode)
-                        .fontColor(mediaLabel(this.settings) === mode ? D.brandText : D.ink)
+          // 2. AMS Tag Type (FUID Recommended vs CUID Experimental — matches Android 1:1)
+          if (this.settings.selectedEcosystemId === Eco.AMS_COMPATIBLE) {
+            Column({ space: 6 }) {
+              sectionHeader($r('app.string.media_access'))
+              Column() {
+                // FUID Recommended row
+                Row({ space: 10 }) {
+                  Column({ space: 5 }) {
+                    Row({ space: 6 }) {
+                      Text(MODES[0])
+                        .fontColor(this.settings.tagType === 'FUID' ? D.brandText : D.ink)
                         .fontSize(D.body)
-                        .fontWeight(mediaLabel(this.settings) === mode ? 600 : FontWeight.Medium)
+                        .fontWeight(this.settings.tagType === 'FUID' ? 600 : FontWeight.Medium)
                         .fontFamily('monospace')
-                      Text(this.modeDesc(idx))
+                      statusPill($r('app.string.settings_fuid_badge'), StatusTone.Safe)
+                    }.alignItems(VerticalAlign.Center)
+                    Text($r('app.string.mode_desc_fuid'))
+                      .fontColor(D.muted)
+                      .fontSize(12)
+                      .lineHeight(18)
+                  }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+
+                  if (this.settings.tagType === 'FUID') {
+                    Image($r('app.media.check')).width(20).height(20).fillColor(D.brand)
+                  }
+                }
+                .width('100%')
+                .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+                .constraintSize({ minHeight: 60 })
+                .backgroundColor(this.settings.tagType === 'FUID' ? D.brandTint : Color.Transparent)
+                .accessibilityGroup(true)
+                .onClick(() => {
+                  this.onUpdateSettings(cloneSettings(this.settings, { tagType: 'FUID' }))
+                })
+
+                Divider().color(D.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+
+                // CUID Experimental row
+                Row({ space: 10 }) {
+                  Column({ space: 5 }) {
+                    Row({ space: 6 }) {
+                      Text($r('app.string.settings_cuid_title'))
+                        .fontColor(this.settings.tagType === 'CUID' ? D.warningText : D.ink)
+                        .fontSize(D.body)
+                        .fontWeight(this.settings.tagType === 'CUID' ? 600 : FontWeight.Medium)
+                      statusPill($r('app.string.settings_cuid_badge'), StatusTone.Warning)
+                    }.alignItems(VerticalAlign.Center)
+                    Text($r('app.string.settings_cuid_sub'))
+                      .fontColor(D.muted)
+                      .fontSize(12)
+                      .lineHeight(18)
+                  }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+
+                  if (this.settings.tagType === 'CUID') {
+                    Image($r('app.media.check')).width(20).height(20).fillColor(D.warning)
+                  }
+                }
+                .width('100%')
+                .padding({ left: 16, right: 16, top: 14, bottom: 14 })
+                .constraintSize({ minHeight: 60 })
+                .backgroundColor(this.settings.tagType === 'CUID' ? D.warningTint : Color.Transparent)
+                .accessibilityGroup(true)
+                .onClick(() => {
+                  this.onUpdateSettings(cloneSettings(this.settings, { tagType: 'CUID' }))
+                })
+
+                Divider().color(D.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+                Row() {
+                  detail($r('app.string.ams_warning'))
+                }.padding({ left: 16, right: 16, top: 10, bottom: 12 })
+              }
+              .width('100%')
+              .backgroundColor(D.card)
+              .borderRadius(D.groupRadius)
+              .clip(true)
+              .border({ width: 0.5, color: D.divider })
+            }.width('100%')
+
+            // Dedicated Experimental CUID Access Bits sub-card when CUID is selected
+            if (this.settings.tagType === 'CUID') {
+              Column({ space: 6 }) {
+                sectionHeader($r('app.string.settings_section_cuid_acl'))
+                Column() {
+                  // 8F 07 87 Reusable Experimental
+                  Row({ space: 10 }) {
+                    Column({ space: 5 }) {
+                      Row({ space: 6 }) {
+                        Text(MODES[1])
+                          .fontColor(this.settings.cuidAccessMode !== 'ORIGINAL_878787' ? D.warningText : D.ink)
+                          .fontSize(D.body)
+                          .fontWeight(this.settings.cuidAccessMode !== 'ORIGINAL_878787' ? 600 : FontWeight.Medium)
+                          .fontFamily('monospace')
+                        statusPill($r('app.string.mode_badge_experimental'), StatusTone.Warning)
+                      }.alignItems(VerticalAlign.Center)
+                      Text($r('app.string.mode_desc_cuid_8f'))
                         .fontColor(D.muted)
                         .fontSize(12)
+                        .lineHeight(18)
                     }.layoutWeight(1).alignItems(HorizontalAlign.Start)
 
-                    if (mediaLabel(this.settings) === mode) {
-                      Image($r('app.media.check')).width(20).height(20).fillColor(D.brand)
+                    if (this.settings.cuidAccessMode !== 'ORIGINAL_878787') {
+                      Image($r('app.media.check')).width(20).height(20).fillColor(D.warning)
                     }
                   }
                   .width('100%')
                   .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-                  .constraintSize({ minHeight: 56 })
+                  .constraintSize({ minHeight: 58 })
+                  .backgroundColor(this.settings.cuidAccessMode !== 'ORIGINAL_878787' ? D.warningTint : Color.Transparent)
                   .accessibilityGroup(true)
                   .onClick(() => {
-                    const next = cloneSettings(this.settings, {
-                      tagType: mode === MODES[0] ? 'FUID' : 'CUID',
-                      cuidAccessMode: mode === MODES[2] ? 'ORIGINAL_878787' : 'REUSABLE_8F0787'
-                    })
-                    this.onUpdateSettings(next)
+                    this.onUpdateSettings(cloneSettings(this.settings, {
+                      tagType: 'CUID',
+                      cuidAccessMode: 'REUSABLE_8F0787'
+                    }))
+                  })
+
+                  Divider().color(D.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
+
+                  // 87 87 87 Original ACL Experimental Control
+                  Row({ space: 10 }) {
+                    Column({ space: 5 }) {
+                      Row({ space: 6 }) {
+                        Text(MODES[2])
+                          .fontColor(this.settings.cuidAccessMode === 'ORIGINAL_878787' ? D.warningText : D.ink)
+                          .fontSize(D.body)
+                          .fontWeight(this.settings.cuidAccessMode === 'ORIGINAL_878787' ? 600 : FontWeight.Medium)
+                          .fontFamily('monospace')
+                        statusPill($r('app.string.mode_badge_experimental'), StatusTone.Warning)
+                      }.alignItems(VerticalAlign.Center)
+                      Text($r('app.string.mode_desc_cuid_87'))
+                        .fontColor(D.muted)
+                        .fontSize(12)
+                        .lineHeight(18)
+                    }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+
+                    if (this.settings.cuidAccessMode === 'ORIGINAL_878787') {
+                      Image($r('app.media.check')).width(20).height(20).fillColor(D.warning)
+                    }
+                  }
+                  .width('100%')
+                  .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+                  .constraintSize({ minHeight: 58 })
+                  .backgroundColor(this.settings.cuidAccessMode === 'ORIGINAL_878787' ? D.warningTint : Color.Transparent)
+                  .accessibilityGroup(true)
+                  .onClick(() => {
+                    this.onUpdateSettings(cloneSettings(this.settings, {
+                      tagType: 'CUID',
+                      cuidAccessMode: 'ORIGINAL_878787'
+                    }))
                   })
                 }
-              }, (mode: string) => mode)
-
-              Divider().color(D.divider).strokeWidth(0.5).margin({ left: 16, right: 16 })
-              Row() {
-                detail($r('app.string.ams_warning'))
-              }.padding({ left: 16, right: 16, top: 10, bottom: 12 })
+                .width('100%')
+                .backgroundColor(D.card)
+                .borderRadius(D.groupRadius)
+                .clip(true)
+                .border({ width: 0.5, color: D.warning })
+              }.width('100%')
             }
-            .width('100%')
-            .backgroundColor(D.card)
-            .borderRadius(D.groupRadius)
-            .border({ width: 0.5, color: D.divider })
-          }.width('100%')
+          }
 
           // 3. Feedback Preferences
           Column({ space: 6 }) {

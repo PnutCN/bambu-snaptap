@@ -654,15 +654,15 @@
     },
     {
       "name": "mode_desc_cuid_87",
-      "value": "按原厂访问位写入，可配合专用工具擦除"
+      "value": "实验性对照：与原厂权限位一致并保留 Key B 鉴权；写后自动执行无损 Block-0 自检，观察 AMS 是否覆写。"
     },
     {
       "name": "mode_desc_cuid_8f",
-      "value": "可重复擦写且兼容 AMS，推荐 CUID 卡片"
+      "value": "实验性：保留 Key A 改写扇区尾，支持本应用擦除复用；注意硬件禁用 Key B 鉴权，建议先单卡实测 AMS。"
     },
     {
       "name": "mode_desc_fuid",
-      "value": "推荐：一次性锁 UID，最贴近原厂料盘标签"
+      "value": "硬件写死 Block 0 (UID) 并写入 AMS 原厂权限位，AMS 兼容性最稳。"
     },
     {
       "name": "overwrite_guard_title",
@@ -799,6 +799,46 @@
     {
       "name": "snap_cockpit_tip_offline",
       "value": "• 100% 离线单机运行，零网络权限，兼容 10 大生态"
+    },
+    {
+      "name": "settings_fuid_badge",
+      "value": "默认推荐"
+    },
+    {
+      "name": "settings_cuid_title",
+      "value": "CUID (Gen2) 标签"
+    },
+    {
+      "name": "settings_cuid_badge",
+      "value": "实验性 · 先单卡实测 AMS"
+    },
+    {
+      "name": "settings_cuid_sub",
+      "value": "实验性支持可复写 CUID；每次写入后自动执行无损 Block-0 防改写自检。"
+    },
+    {
+      "name": "settings_section_cuid_acl",
+      "value": "CUID 扇区权限位（实验性 · Bytes 6–8）"
+    },
+    {
+      "name": "mode_badge_experimental",
+      "value": "实验性"
+    },
+    {
+      "name": "mode_short_fuid",
+      "value": "FUID · 87 87 87（推荐）"
+    },
+    {
+      "name": "mode_short_cuid_8f",
+      "value": "CUID · 8F 07 87（实验可复写）"
+    },
+    {
+      "name": "mode_short_cuid_87",
+      "value": "CUID · 87 87 87（实验对照）"
+    },
+    {
+      "name": "write_cuid_experimental_hint",
+      "value": "CUID 为实验性模式：写后自动执行无损 Block-0 防改写自检；建议先单卡实测 AMS，如检出漏写将自动中止。"
     }
   ]
 }

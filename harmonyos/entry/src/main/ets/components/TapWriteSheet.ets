@@ -5,7 +5,7 @@ import { AppSettings, cloneSettings, defaults, mediaLabel, MODES, FilamentVarian
   UiServices, WriteStatus } from './UiModels'
 import { playConfirmation, SliderFeedback } from './WriteFeedback'
 import { protocol } from './Ecosystems'
-import { bilingualTitle, detail, localizedName, SegmentedToggle, SheetPanel, statusPill, StatusTone } from './Shared'
+import { bilingualTitle, detail, localizedName, SegmentedToggle, SheetPanel, StatusPill, statusPill, StatusTone } from './Shared'
 
 @ComponentV2
 export struct TapWriteSheet {
@@ -129,7 +129,20 @@ export struct TapWriteSheet {
 
   private modeTone(): StatusTone {
     if (this.settings.tagType === 'FUID') return StatusTone.Safe
-    return this.settings.cuidAccessMode === 'ORIGINAL_878787' ? StatusTone.Warning : StatusTone.Info
+    return StatusTone.Warning
+  }
+
+  private modeShortLabel(): Resource {
+    if (this.settings.tagType === 'FUID') return $r('app.string.mode_short_fuid')
+    return this.settings.cuidAccessMode === 'ORIGINAL_878787'
+      ? $r('app.string.mode_short_cuid_87')
+      : $r('app.string.mode_short_cuid_8f')
+  }
+
+  private quickModeDesc(idx: number): Resource {
+    if (idx === 0) return $r('app.string.mode_desc_fuid')
+    if (idx === 1) return $r('app.string.mode_desc_cuid_8f')
+    return $r('app.string.mode_desc_cuid_87')
   }
 
   @Builder
@@ -248,7 +261,7 @@ export struct TapWriteSheet {
       // 1. Ecosystem & AMS medium quick chips
       Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(8), cross: LengthMetrics.vp(6) } }) {
         Row({ space: 4 }) {
-          statusPill(protocol(this.settings.selectedEcosystemId).name, StatusTone.Info)
+          StatusPill({ text: protocol(this.settings.selectedEcosystemId).name, tone: StatusTone.Info })
           if (this.editable()) {
             Text($r('app.string.quick_switch'))
               .fontSize(12)
@@ -264,7 +277,7 @@ export struct TapWriteSheet {
 
         if (this.settings.selectedEcosystemId === Eco.AMS_COMPATIBLE) {
           Row({ space: 4 }) {
-            statusPill(mediaLabel(this.settings), this.modeTone(), true)
+            StatusPill({ text: this.modeShortLabel(), tone: this.modeTone(), mono: false })
             if (this.editable()) {
               Text(this.showQuickMode ? $r('app.string.close') : $r('app.string.quick_switch'))
                 .fontSize(12)
@@ -280,30 +293,43 @@ export struct TapWriteSheet {
         }
       }.width('100%')
 
-      // Inline quick AMS medium picker
+      // Inline quick AMS medium picker (FUID Recommended vs CUID Experimental — matches Android 1:1)
       if (this.showQuickMode && this.editable() && this.settings.selectedEcosystemId === Eco.AMS_COMPATIBLE) {
         Column({ space: 4 }) {
-          ForEach(MODES, (mode: string) => {
+          ForEach(MODES, (mode: string, idx: number) => {
             Row({ space: 8 }) {
-              Text(mode)
-                .fontSize(14)
-                .fontWeight(mediaLabel(this.settings) === mode ? 600 : FontWeight.Regular)
-                .fontColor(D.ink)
-                .fontFamily('monospace')
-                .layoutWeight(1)
+              Column({ space: 4 }) {
+                Row({ space: 6 }) {
+                  Text(mode)
+                    .fontSize(14)
+                    .fontWeight(mediaLabel(this.settings) === mode ? 600 : FontWeight.Medium)
+                    .fontColor(mediaLabel(this.settings) === mode
+                      ? (idx === 0 ? D.brandText : D.warningText) : D.ink)
+                    .fontFamily('monospace')
+                  statusPill(
+                    idx === 0 ? $r('app.string.settings_fuid_badge') : $r('app.string.mode_badge_experimental'),
+                    idx === 0 ? StatusTone.Safe : StatusTone.Warning
+                  )
+                }.alignItems(VerticalAlign.Center)
+                Text(this.quickModeDesc(idx))
+                  .fontSize(12)
+                  .fontColor(D.muted)
+                  .lineHeight(17)
+              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+
               if (mediaLabel(this.settings) === mode) {
-                Image($r('app.media.check')).width(18).height(18).fillColor(D.brand)
+                Image($r('app.media.check')).width(18).height(18).fillColor(idx === 0 ? D.brand : D.warning)
               }
             }
             .width('100%')
-            .height(44)
-            .padding({ left: 12, right: 12 })
+            .padding({ left: 12, right: 12, top: 10, bottom: 10 })
             .borderRadius(10)
-            .backgroundColor(mediaLabel(this.settings) === mode ? D.brandTint : Color.Transparent)
+            .backgroundColor(mediaLabel(this.settings) === mode
+              ? (idx === 0 ? D.brandTint : D.warningTint) : Color.Transparent)
             .onClick(() => {
               const next = cloneSettings(this.settings, {
-                tagType: mode === MODES[0] ? 'FUID' : 'CUID',
-                cuidAccessMode: mode === MODES[2] ? 'ORIGINAL_878787' : 'REUSABLE_8F0787'
+                tagType: idx === 0 ? 'FUID' : 'CUID',
+                cuidAccessMode: idx === 2 ? 'ORIGINAL_878787' : 'REUSABLE_8F0787'
               })
               this.onUpdateSettings(next)
               this.showQuickMode = false
@@ -315,6 +341,28 @@ export struct TapWriteSheet {
         .backgroundColor(D.card)
         .borderRadius(D.cardRadius)
         .border({ width: 0.5, color: D.divider })
+      }
+
+      // Prominent CUID experimental warning banner whenever CUID is active
+      if (this.settings.selectedEcosystemId === Eco.AMS_COMPATIBLE &&
+        this.settings.tagType === 'CUID' &&
+        this.variant.isWritable &&
+        !this.stopped &&
+        !this.overwriteUid) {
+        Row({ space: 8 }) {
+          Image($r('app.media.warning')).width(18).height(18).fillColor(D.warning)
+          Text($r('app.string.write_cuid_experimental_hint'))
+            .fontSize(12)
+            .fontColor(D.warningText)
+            .lineHeight(18)
+            .layoutWeight(1)
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+        .backgroundColor(D.warningTint)
+        .borderRadius(12)
+        .border({ width: 0.5, color: D.warning })
+        .alignItems(VerticalAlign.Top)
       }
 
       // 2. Dual / Single tag segmented pill toggle (AMS & Creality CFS)

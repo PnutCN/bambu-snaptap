@@ -252,13 +252,14 @@ export struct SnapTab {
       return
     }
     if (this.isCameraPermissionGranted()) {
+      // Returning users who already granted CAMERA get instant automatic preview.
       this.enable(false)
-    } else if (!this.permissionPrompted && this.state !== PreviewState.Denied) {
-      this.permissionPrompted = true
-      this.enable(false)
-    } else {
-      // Permission was already denied earlier; show actionable enable/manual buttons instead of spinning forever.
+    } else if (this.permissionPrompted) {
+      // Previously denied in this session; keep actionable enable/manual buttons visible.
       this.state = PreviewState.Denied
+    } else {
+      // AppGallery compliance: never auto-prompt CAMERA on first launch without explicit user tap.
+      this.state = PreviewState.Idle
     }
   }
 
@@ -1008,7 +1009,10 @@ export struct SnapTab {
             .fontColor(D.cameraBrandOn)
             .backgroundColor(D.cameraBrand)
             .borderRadius(D.pill)
-            .onClick(() => this.enable(true))
+            .onClick(() => {
+              this.permissionPrompted = true
+              this.enable(true)
+            })
 
           Button($r('app.string.manual_search'))
             .width('100%')

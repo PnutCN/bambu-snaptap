@@ -907,6 +907,30 @@
     {
       "name": "match_reason_fallback",
       "value": "匹配推荐"
+    },
+    {
+      "name": "privacy_consent_title",
+      "value": "隐私政策与离线使用声明"
+    },
+    {
+      "name": "privacy_consent_summary",
+      "value": "欢迎使用耗材拍碰。本应用 100% 本地离线运行，未申请网络权限，不会收集、上传或共享任何个人信息、照片或标签数据。相机与 NFC 权限仅在您主动点击拍照识色或贴卡读写时按需申请。"
+    },
+    {
+      "name": "privacy_consent_view_full",
+      "value": "查看完整隐私政策与权限说明"
+    },
+    {
+      "name": "privacy_consent_hide_full",
+      "value": "收起完整说明"
+    },
+    {
+      "name": "privacy_consent_agree",
+      "value": "同意并继续"
+    },
+    {
+      "name": "privacy_consent_disagree",
+      "value": "不同意并退出"
     }
   ]
 }

@@ -62,7 +62,7 @@
     },
     {
       "name": "view_backups",
-      "value": "View and copy local backups"
+      "value": "View local backups"
     },
     {
       "name": "copy_backup",
@@ -270,7 +270,7 @@
     },
     {
       "name": "wipe",
-      "value": "Erase reusable CUID"
+      "value": "Erase tag"
     },
     {
       "name": "restore",
@@ -590,7 +590,7 @@
     },
     {
       "name": "catalog_filter_all",
-      "value": "All (%d)"
+      "value": "All %d"
     },
     {
       "name": "catalog_filter_writable",
@@ -614,7 +614,7 @@
     },
     {
       "name": "inspector_sector_grid",
-      "value": "16-sector health matrix (S00–S15)"
+      "value": "Sector access modes"
     },
     {
       "name": "inspector_wait_title",
@@ -630,15 +630,15 @@
     },
     {
       "name": "ledger_empty_reclaimed",
-      "value": "No reclaimed empty spools yet."
+      "value": "No empty spools yet."
     },
     {
       "name": "ledger_filter_active",
-      "value": "Active (%d)"
+      "value": "In use %d"
     },
     {
       "name": "ledger_filter_empty",
-      "value": "Reclaimed (%d)"
+      "value": "Empty %d"
     },
     {
       "name": "ledger_manual_pill",
@@ -646,11 +646,11 @@
     },
     {
       "name": "ledger_metric_active",
-      "value": "Active spools"
+      "value": "In use"
     },
     {
       "name": "ledger_metric_reclaimed",
-      "value": "Reclaimed"
+      "value": "Empty"
     },
     {
       "name": "ledger_metric_tags",
@@ -1222,7 +1222,7 @@
     },
     {
       "name": "media_legacy",
-      "value": "Legacy mode. Choose a supported tag before writing."
+      "value": "Legacy full lock 07 87 8F is read-only. Choose a supported mode before writing."
     },
     {
       "name": "media_label",
@@ -1382,7 +1382,7 @@
     },
     {
       "name": "inspector_sector_a11y",
-      "value": "Sector %1$d, %2$s"
+      "value": "Sector %1$d, %2$s, %3$s"
     },
     {
       "name": "inspector_stage",
@@ -1575,6 +1575,250 @@
     {
       "name": "studio_status_manual",
       "value": "Choose Log locally in spool details to save without a tag."
+    },
+    {
+      "name": "catalog_available_count",
+      "value": "Available %d"
+    },
+    {
+      "name": "catalog_refresh_capacity",
+      "value": "Refresh availability"
+    },
+    {
+      "name": "catalog_static_count",
+      "value": "With data %d"
+    },
+    {
+      "name": "eco_classic_limit",
+      "value": "This device does not support MIFARE Classic. You can still browse colors offline."
+    },
+    {
+      "name": "eco_dual",
+      "value": "Read and write one or two tags"
+    },
+    {
+      "name": "eco_migration",
+      "value": "Read and transfer to one or two tags"
+    },
+    {
+      "name": "eco_remaining",
+      "value": "Read and write net and remaining weight"
+    },
+    {
+      "name": "eco_single",
+      "value": "Read and write one tag"
+    },
+    {
+      "name": "eco_weight_local",
+      "value": "One writable tag. Weight stays in the ledger."
+    },
+    {
+      "name": "media_fuid_tech",
+      "value": "FUID uses the original 87 87 87 access settings."
+    },
+    {
+      "name": "media_future",
+      "value": "Applies to future writes"
+    },
+    {
+      "name": "media_original",
+      "value": "Original access 87 87 87"
+    },
+    {
+      "name": "media_reusable",
+      "value": "Reusable 8F 07 87"
+    },
+    {
+      "name": "media_self_test",
+      "value": "Experimental. Test a single tag in AMS first. A failed write check stops the session."
+    },
+    {
+      "name": "media_test_ams",
+      "value": "Test one tag in AMS first"
+    },
+    {
+      "name": "settings_save_error",
+      "value": "Changes are temporary until saved."
+    },
+    {
+      "name": "side_dual_a11y",
+      "value": "One tag on each side"
+    },
+    {
+      "name": "side_single_a11y",
+      "value": "One tag in total"
+    },
+    {
+      "name": "write_choose_single",
+      "value": "No pairs available. Select one tag to continue."
+    },
+    {
+      "name": "write_complete_count",
+      "value": "Sides verified and recorded in the ledger: %d"
+    },
+    {
+      "name": "write_eco",
+      "value": "Ecosystem"
+    },
+    {
+      "name": "write_end_failed",
+      "value": "Could not end the session. Try again."
+    },
+    {
+      "name": "write_existing",
+      "value": "Existing data · ends in %s"
+    },
+    {
+      "name": "write_keep_still",
+      "value": "Writing. Keep the tag still."
+    },
+    {
+      "name": "write_nearby",
+      "value": "View similar color"
+    },
+    {
+      "name": "write_preparing",
+      "value": "Checking tag"
+    },
+    {
+      "name": "write_saving_ledger",
+      "value": "Saving the ledger"
+    },
+    {
+      "name": "write_tag",
+      "value": "Write tag"
+    },
+    {
+      "name": "write_unsaved",
+      "value": "Tag written. Save the ledger before continuing. Do not write again."
+    },
+    {
+      "name": "write_wait_side",
+      "value": "Hold tag %d near your device"
+    },
+    {
+      "name": "ledger_tag_source",
+      "value": "Tag write"
+    },
+    {
+      "name": "ledger_unknown_weight",
+      "value": "Net %s · remaining unknown"
+    },
+    {
+      "name": "ledger_leaky",
+      "value": "Incomplete write"
+    },
+    {
+      "name": "ledger_self_check",
+      "value": "Check pending"
+    },
+    {
+      "name": "ledger_results",
+      "value": "%d spools found"
+    },
+    {
+      "name": "ledger_see_tag",
+      "value": "Show full tag IDs"
+    },
+    {
+      "name": "ledger_hide_tag",
+      "value": "Hide tag IDs"
+    },
+    {
+      "name": "inspector_access",
+      "value": "Access mode"
+    },
+    {
+      "name": "inspector_unknown_signature",
+      "value": "Signature unknown"
+    },
+    {
+      "name": "inspector_no_backup",
+      "value": "Inspect a tag and tap Back up locally to save a copy."
+    },
+    {
+      "name": "inspector_backup_done",
+      "value": "Backup saved on this device"
+    },
+    {
+      "name": "inspector_restore_confirm",
+      "value": "Change access settings on the tag ending in %s? This will not restore data from a backup. Tap the same tag again after confirming."
+    },
+    {
+      "name": "inspector_backup_title",
+      "value": "Local backups %d"
+    },
+    {
+      "name": "inspector_sector_num",
+      "value": "Sector %d"
+    },
+    {
+      "name": "retry",
+      "value": "Retry"
+    },
+    {
+      "name": "collapse",
+      "value": "Collapse"
+    },
+    {
+      "name": "settings_camera_use",
+      "value": "CAMERA is requested when you enable the camera. Images and recognized text are used for the current match only. They are never saved or uploaded."
+    },
+    {
+      "name": "settings_nfc_use",
+      "value": "NFC_TAG enables inspection, backup and writing when requested. VIBRATE provides slider feedback on supported devices."
+    },
+    {
+      "name": "settings_revoke",
+      "value": "Revoke camera permission, turn off NFC or clear app data in system settings. Clearing data deletes the local ledger and backups."
+    },
+    {
+      "name": "settings_saved_locally",
+      "value": "Settings, tag IDs, the ledger and backups you create are stored on this device only."
+    },
+    {
+      "name": "settings_upstream",
+      "value": "Upstream notice"
+    },
+    {
+      "name": "settings_library",
+      "value": "RFID library · GPL-3.0"
+    },
+    {
+      "name": "settings_bambu",
+      "value": "Bambu Studio · AGPL-3.0"
+    },
+    {
+      "name": "settings_read_error",
+      "value": "Could not read the local file."
+    },
+    {
+      "name": "remaining_label",
+      "value": "Remaining weight"
+    },
+    {
+      "name": "ledger_pending_notice",
+      "value": "Some tags need verification. Do not use or remove them. Scan the original tag in Inspect."
+    },
+    {
+      "name": "inspector_material_id",
+      "value": "Material ID"
+    },
+    {
+      "name": "inspector_variant_id",
+      "value": "Variant ID"
+    },
+    {
+      "name": "ledger_tag_count",
+      "value": "Tag count"
+    },
+    {
+      "name": "write_missing_variant",
+      "value": "This session’s color is missing from the current catalog. Writing has stopped."
+    },
+    {
+      "name": "catalog_capacity_fallback",
+      "value": "Availability is pending. “With data” means the catalog has records, but allocation counts are still unknown."
     }
   ]
 }

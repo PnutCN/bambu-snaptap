@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { i18n } from '@kit.LocalizationKit'
-import { LengthMetrics } from '@kit.ArkUI'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
 import { resolveHoverLayout, pageHorizontalMargin } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
 import { FilamentVariant, PrinterEcosystem as Eco, UiServices, VariantCapacity } from './UiModels'
 import { MatchReasonKind } from '../domain/FilamentMatcher'
-import { protocol } from './Ecosystems'
-import { filamentNames, capacityPresentation } from './StudioPresentation'
+import { filamentNames, capacityPresentation, CapacityView } from './StudioPresentation'
 import { Glyph, StudioGlyph } from './StudioGlyph'
 import { resolveStudioLayout, StudioLayout } from '../theme/StudioLayout'
-import { FilamentSwatch, SwatchDot } from './SwatchView'
+import { SwatchDot } from './SwatchView'
 
 export enum StatusTone {
   Brand,
@@ -70,7 +68,8 @@ export function formatSpoolTime(ts: number): string {
   const dd = d.getDate().toString().padStart(2, '0')
   const hh = d.getHours().toString().padStart(2, '0')
   const mi = d.getMinutes().toString().padStart(2, '0')
-  return d.getFullYear() + '-' + mm + '-' + dd + ' ' + hh + ':' + mi
+  const date = isZhLocale() ? d.getFullYear() + '-' + mm + '-' + dd : mm + '/' + dd + '/' + d.getFullYear()
+  return date + ' ' + hh + ':' + mi
 }
 
 function toneBg(tone: StatusTone): Resource {
@@ -165,15 +164,18 @@ export struct CapacityPill {
   @Require @Param variant: FilamentVariant
   @Param capacity: VariantCapacity | undefined = undefined
 
+  @Computed
+  get view(): CapacityView { return capacityPresentation(this.variant, this.capacity, Eco.AMS_COMPATIBLE) }
+
   build() {
-    if (capacityPresentation(this.variant, this.capacity, Eco.AMS_COMPATIBLE).kind === 'catalog') {
+    if (this.view.kind === 'catalog') {
       StatusPill({ text: $r('app.string.capacity_catalog_only'), tone: StatusTone.Neutral })
-    } else if (this.capacity && this.capacity.maxNewDualTagSpools > 0) {
-      StatusPill({ text: $r('app.string.capacity_dual', this.capacity.maxNewDualTagSpools), tone: StatusTone.Safe })
-    } else if (this.capacity && this.capacity.maxNewSingleTagSpools > 0) {
-      StatusPill({ text: $r('app.string.capacity_single', this.capacity.maxNewSingleTagSpools), tone: StatusTone.Warning })
-    } else if (this.capacity) {
-      StatusPill({ text: $r('app.string.capacity_full'), tone: StatusTone.Danger })
+    } else if (this.view.kind === 'dual') {
+      StatusPill({ text: $r('app.string.capacity_dual', this.view.dual!), tone: StatusTone.Safe })
+    } else if (this.view.kind === 'single') {
+      StatusPill({ text: $r('app.string.capacity_single', this.view.single!), tone: StatusTone.Warning })
+    } else if (this.view.kind === 'full') {
+      StatusPill({ text: $r('app.string.capacity_full'), tone: StatusTone.Neutral })
     } else {
       StatusPill({ text: $r('app.string.capacity_unknown'), tone: StatusTone.Neutral })
     }
@@ -363,164 +365,31 @@ export struct Filters {
 }
 
 @ComponentV2
-export struct CatalogVariantCard {
-  @Require @Param variant: FilamentVariant
-  @Param ecosystem: Eco = Eco.AMS_COMPATIBLE
-  @Param capacity: VariantCapacity | undefined = undefined
-  @Param closestWritable: FilamentVariant | undefined = undefined
-  @Param highlightTop: boolean = false
-  @Param matchBadge: string = ''
-  @Param matchScorePercent: number = -1
-  @Param matchReasonKind: MatchReasonKind | undefined = undefined
-  @Param matchDeltaE: number | null = null
-  @Param matchStrong: boolean = true
-  @Event pick: (variant: FilamentVariant) => void = () => {}
-
-  private isAms(): boolean {
-    return this.ecosystem === Eco.AMS_COMPATIBLE
-  }
-
-  private totalDumps(): number {
-    return this.capacity?.totalDumps ?? this.variant.dumps.length
-  }
-
-  private canSelectPrimary(): boolean {
-    return !this.isAms() || this.totalDumps() > 0
-  }
-
-  private metaSummary(): string {
-    const parts: string[] = []
-    if (this.variant.filamentCode) {
-      parts.push('#' + this.variant.filamentCode)
-    }
-    if (!this.isAms()) {
-      parts.push(protocol(this.ecosystem).badge)
-    }
-    if (this.variant.nozzleTempMinC > 0 && this.variant.nozzleTempMaxC > 0) {
-      parts.push(this.variant.nozzleTempMinC + '-' + this.variant.nozzleTempMaxC + '°C')
-    }
-    return parts.join(' · ')
-  }
+export struct FactRow {
+  @Require @Param label: ResourceStr
+  @Require @Param value: ResourceStr
 
   build() {
-    Column({ space: 10 }) {
-      Row({ space: 12 }) {
-        FilamentSwatch({
-          variantId: this.variant.id, colorsHex: this.variant.colorHexes,
-          colorType: this.variant.colorType,
-          finish: this.variant.finish,
-          alphaValue: this.variant.alpha,
-          boxSize: this.highlightTop ? 52 : 48,
-          cornerRadius: D.swatchRadius
+    Row({ space: 12 }) {
+      Text(this.label).fontColor(D.muted).fontSize(D.body).layoutWeight(2)
+      Text(this.value).fontColor(D.ink).fontSize(D.body).layoutWeight(3).textAlign(TextAlign.End)
+        .wordBreak(WordBreak.BREAK_ALL).fontFeature(D.tabularFeature)
+    }.width('100%').constraintSize({ minHeight: 44 }).accessibilityGroup(true)
+  }
+}
+
+
+@ComponentV2
+export struct WaitingPulse {
+  @Local private expanded: boolean = false
+
+  build() {
+    Stack().width(16).height(16).borderRadius(8).border({ color: D.brand, width: 1 })
+      .opacity(this.expanded ? 0 : 1).scale({ x: this.expanded ? 3 : 1, y: this.expanded ? 3 : 1 })
+      .onAppear(() => {
+        this.getUIContext().animateTo({ duration: 1100, iterations: 2, curve: Curve.EaseOut }, () => {
+          this.expanded = true
         })
-
-        Column({ space: 4 }) {
-          Row({ space: 6 }) {
-            Text(localizedName(this.variant))
-              .fontSize(D.cardTitle)
-              .fontWeight(600)
-              .fontColor(D.ink)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .constraintSize({ maxWidth: '72%' })
-            if (secondaryName(this.variant)) {
-              Text(secondaryName(this.variant))
-                .fontSize(12)
-                .fontColor(D.muted)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .layoutWeight(1)
-            }
-          }.width('100%').alignItems(VerticalAlign.Center)
-
-          Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) } }) {
-            statusPill(this.variant.material, StatusTone.Neutral)
-            if (this.metaSummary()) {
-              Text(this.metaSummary())
-                .fontSize(12)
-                .fontColor(D.muted)
-                .fontFeature(D.tabularFeature)
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-            }
-          }.width('100%')
-
-          Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(4) } }) {
-            if (this.matchScorePercent >= 0 && this.matchReasonKind !== undefined) {
-              Row({ space: 4 }) {
-                Text(this.matchScorePercent + '%')
-                  .fontSize(D.micro)
-                  .fontWeight(700)
-                  .fontColor(this.matchStrong ? D.safeText : D.infoText)
-                  .fontFeature(D.tabularFeature)
-                Text('·')
-                  .fontSize(D.micro)
-                  .fontColor(this.matchStrong ? D.safeText : D.infoText)
-                Text(matchReasonResource(this.matchReasonKind))
-                  .fontSize(D.micro)
-                  .fontWeight(600)
-                  .fontColor(this.matchStrong ? D.safeText : D.infoText)
-                  .maxLines(1)
-                if (this.matchDeltaE !== null) {
-                  Text('· ΔE ' + this.matchDeltaE.toFixed(1))
-                    .fontSize(D.micro)
-                    .fontWeight(600)
-                    .fontColor(this.matchStrong ? D.safeText : D.infoText)
-                    .fontFeature(D.tabularFeature)
-                }
-              }
-              .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-              .backgroundColor(this.matchStrong ? D.safeTint : D.infoTint)
-              .borderRadius(D.pill)
-            } else if (this.matchBadge) {
-              StatusPill({ text: this.matchBadge, tone: this.matchStrong ? StatusTone.Safe : StatusTone.Info })
-            }
-            if (this.isAms()) {
-              CapacityPill({ variant: this.variant, capacity: this.capacity })
-            }
-          }.width('100%')
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-
-        Text(this.ecosystem === Eco.SNAPMAKER_U1 ? $r('app.string.action_view') :
-          (this.canSelectPrimary() ? $r('app.string.action_write') : $r('app.string.action_ledger')))
-          .fontSize(14)
-          .fontWeight(600)
-          .fontColor(this.canSelectPrimary() ? D.brandText : D.muted)
-          .maxLines(1)
-      }.width('100%').alignItems(VerticalAlign.Center)
-
-      if (!this.canSelectPrimary()) {
-        Divider().color(D.divider).strokeWidth(0.5)
-        Text($r('app.string.catalog_only'))
-          .fontSize(12)
-          .fontColor(D.muted)
-          .width('100%')
-        if (this.closestWritable) {
-          Button($r('app.string.use_closest_writable', localizedName(this.closestWritable)))
-            .width('100%')
-            .height(40)
-            .fontSize(D.body)
-            .fontWeight(600)
-            .fontColor(D.brandText)
-            .backgroundColor(D.brandTint)
-            .borderRadius(D.pill)
-            .onClick(() => {
-              if (this.closestWritable) {
-                this.pick(this.closestWritable)
-              }
-            })
-        }
-      }
-    }
-    .width('100%')
-    .padding(14)
-    .borderRadius(D.cardRadius)
-    .backgroundColor(this.highlightTop ? D.brandTint : D.card)
-    .border({
-      width: this.highlightTop ? 1 : 0.5,
-      color: this.highlightTop ? D.brand : D.divider
-    })
-    .accessibilityGroup(true)
-    .onClick(() => this.pick(this.variant))
+      })
   }
 }

@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { HarmonyPreferencesSettingsStore } from '../domain/SettingsModels'
+import { SessionStage } from '../components/WriteStage'
 import { preferences } from '@kit.ArkData'
 import { HarmonyDesignTokens as D, sheetOptions } from '../theme/HarmonyDesignTokens'
 import { catalogPresentation, WritePhase as Phase, WriteSessionView } from '../app/WriteSession'
-import { pageHorizontalMargin, resolveModalHost, resolveNavigationMode, useSideRailTabs } from '../theme/BreakpointSystem'
+import { resolveModalHost, resolveNavigationMode, useSideRailTabs } from '../theme/BreakpointSystem'
 import type { WindowLayoutMetrics } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
-import { LedgerNotes, WriteIntents, writeDraftFor, writeSettingsFor, canAllocate, WriteStatus, WriteDraft, AppSettings, cloneSettings, defaults, FilamentVariant, HardwareState, PrinterEcosystem as Eco,
+import { displaySettings, persistSettings, CatalogFilters, LedgerBrowse, SettingsRoute, LedgerNotes, WriteIntents, writeDraftFor, writeSettingsFor, canAllocate, WriteStatus, WriteDraft, AppSettings, cloneSettings, defaults, FilamentVariant, HardwareState, PrinterEcosystem as Eco,
   SpoolRecord, UiServices, VariantCapacity } from '../components/UiModels'
 import { StudioHeader } from '../components/StudioHeader'
 import { Glyph, StudioGlyph } from '../components/StudioGlyph'
-import { hardwareStatus, statusOwner, StatusOwner } from '../components/StudioPresentation'
+import { writeBlock, canSubmitPhase, closestAvailable, hardwareStatus, statusOwner, StatusOwner } from '../components/StudioPresentation'
 import { resolveStudioLayout, StudioLayout } from '../theme/StudioLayout'
 import { OcrStatus } from '../vision/CoreVisionOcrService'
 import { SnapFrozenPayload, SnapTab } from '../components/SnapTab'
@@ -49,6 +51,18 @@ struct Index {
   @Local private panel: SpoolPanelKind = SpoolPanelKind.Ecosystems
   @Local private loadFailed: boolean = false
   @Local private ledgerFailed: boolean = false
+  @Local private catalogFilters: CatalogFilters = new CatalogFilters()
+  @Local private ledgerBrowse: LedgerBrowse = new LedgerBrowse()
+  @Local private settingsRoute: SettingsRoute = new SettingsRoute()
+  @Local private settingsFailed: boolean = false
+  @Local private ledgerLoading: boolean = true
+  @Local private manualReady: boolean = false
+  private scanned: SpoolRecord[] = []
+  @Local private loadingSettings: boolean = true
+  @Local private unreadableSettings: boolean = false
+  private preferencesStore?: HarmonyPreferencesSettingsStore
+  private settingsQueue: Promise<void> = Promise.resolve()
+  @Local private hostGeneration: number = 0
   @Local private notes: LedgerNotes = new LedgerNotes()
   @Local private storageError: boolean = false
   @Local private capacities: Map<string, VariantCapacity> = new Map<string, VariantCapacity>()
@@ -59,7 +73,6 @@ struct Index {
   private choosingForWrite: boolean = false
   private candidateMaterial: string = ''
   private candidateScroll: number = 0
-  private deviceForWrite: boolean = false
   private deviceCombined: boolean = false
   private deviceColorOnly: boolean = false
   @Local private selection: FilamentVariant | undefined = undefined
@@ -84,6 +97,7 @@ struct Index {
       this.layout.apply(UiServices.windowLayout)
     }
     UiServices.onWindowLayoutChanged = (metrics: WindowLayoutMetrics) => {
+      this.hostGeneration++
       this.layout.apply(metrics)
       this.syncHost()
     }
@@ -91,38 +105,68 @@ struct Index {
     this.settings = UiServices.actions?.settings() ?? defaults()
     this.catalog = UiServices.actions?.catalog() ?? []
     this.loadFailed = this.catalog.length === 0
-    if (this.session.isActive && this.session.params) this.resumeSession()
+    this.loadSettings()
+    this.loadManual()
+    this.syncStatusBar()
+    this.refresh()
+  }
+
+  private async loadSettings(): Promise<void> {
+    this.loadingSettings = true
+    try {
+      const context = this.getUIContext().getHostContext()
+      if (!context) throw new Error('Context unavailable')
+      this.preferencesStore = new HarmonyPreferencesSettingsStore(context)
+      this.settings = await displaySettings(this.settings, this.preferencesStore)
+      this.writeSettings = writeSettingsFor(this.settings)
+      if (this.unreadableSettings && this.selection && !this.session.isActive) {
+        this.draft = writeDraftFor(this.selection, this.writeSettings.selectedEcosystemId)
+      }
+      this.unreadableSettings = false
+    } catch {
+      this.unreadableSettings = true
+    } finally {
+      this.loadingSettings = false
+    }
+    this.draft.mediaUnknown = this.unreadableSettings
+    if (this.session.isActive) this.resumeSession(true)
+  }
+
+  private loadManual(): void {
     try {
       const hostContext = this.getUIContext().getHostContext()
       if (hostContext) {
         this.store = preferences.getPreferencesSync(hostContext, { name: 'spool_manual_records' })
         const rows = this.store.getSync('manual', []) as string[]
+        if (!Array.isArray(rows)) throw new Error('Invalid manual record list')
         const parsed: SpoolRecord[] = []
+        const seen = new Set<string>()
         let corruptCount = 0
         for (const s of rows) {
           try {
             const r = JSON.parse(s) as SpoolRecord
-            if (!r || !r.spoolId) {
+            if (!r || typeof r.spoolId !== 'string' || !r.spoolId.startsWith('manual-') ||
+              seen.has(r.spoolId) || typeof r.variantId !== 'string' || typeof r.material !== 'string' ||
+              typeof r.colorHex !== 'string' || typeof r.protocolId !== 'string' ||
+              !Number.isFinite(r.createdAt) || !Number.isFinite(r.spoolWeightG) ||
+              (r.status !== 'ACTIVE' && r.status !== 'EMPTY')) {
               corruptCount++
               continue
             }
             if (!r.category) r.category = this.catalog.find((v: FilamentVariant) => v.id === r.variantId)?.category ?? ''
+            seen.add(r.spoolId)
             parsed.push(r)
           } catch {
             corruptCount++
           }
         }
         this.manualRecords = parsed
-        if (corruptCount > 0) {
-          this.storageError = true
-        }
+        this.manualLoadFailed = corruptCount > 0
       }
     } catch {
       this.manualLoadFailed = true
-      this.storageError = true
     }
-    this.syncStatusBar()
-    this.refresh()
+    this.manualReady = !!this.store && !this.manualLoadFailed
   }
 
   onPageShow(): void {
@@ -160,6 +204,7 @@ struct Index {
   }
 
   private setPanel(open: boolean): void {
+    this.hostGeneration++
     this.showPanel = open
     this.syncHost()
   }
@@ -183,12 +228,6 @@ struct Index {
 
   private dismiss(): boolean {
     if (!this.canRoute(() => this.dismiss()) || !this.session.canDismissHost) return false
-    if (this.deviceForWrite && this.panel === SpoolPanelKind.Device) {
-      this.deviceForWrite = false
-      this.panel = SpoolPanelKind.Spool
-      this.setPanel(true)
-      return false
-    }
     if (this.choosingForWrite && this.panel === SpoolPanelKind.Ecosystems) {
       this.choosingForWrite = false
       this.panel = SpoolPanelKind.Spool
@@ -225,8 +264,21 @@ struct Index {
       return true
     }
     if (this.configuring) {
+      if (this.settingsRoute.back()) return true
       this.configuring = false
       this.syncStatusBar()
+      return true
+    }
+    if (this.tab === 3 && this.ledgerBrowse.detail && !this.studio.ledger.split) {
+      this.ledgerBrowse.detail = false
+      return true
+    }
+    if (this.tab === 3 && this.ledgerBrowse.filtering) {
+      this.ledgerBrowse.filtering = false
+      return true
+    }
+    if (this.tab === 1 && this.catalogFilters.expanded) {
+      this.catalogFilters.expanded = false
       return true
     }
     return false
@@ -245,34 +297,63 @@ struct Index {
     return map
   }
 
+  private nearby(item: FilamentVariant): FilamentVariant | undefined {
+    const id = item.closestWritableVariantId ?? ''
+    const v = this.variantMap().get(id)
+    return closestAvailable(item, v, this.capacities.get(id)) ? v : undefined
+  }
+
   private checkHardware(): void {
+    const previous = this.hardware
     this.hardware = UiServices.actions?.hardware() ?? HardwareState.Unknown
+    // A Classic capability update may have been persisted by the runtime with its RF-safe ACL.
+    if (previous !== this.hardware && this.hardware === HardwareState.NoClassic &&
+      this.settings.cuidAccessMode === 'FULL_LOCK_07878F' && !this.settings.unsupportedMifareHardware &&
+      UiServices.actions?.settings().unsupportedMifareHardware) {
+      this.settings = cloneSettings(this.settings, { unsupportedMifareHardware: true })
+      this.saveSettings()
+    }
   }
 
   private async refresh(): Promise<void> {
     const version = ++this.refreshVersion
+    this.ledgerLoading = true
+    const port = UiServices.actions
     try {
-      const scanned = await UiServices.actions?.ledger() ?? []
+      if (!port) throw new Error('Ledger unavailable')
+      const scanned = await port.ledger()
       if (version !== this.refreshVersion) return
-      const cap = await UiServices.actions?.capacities?.()
-      if (version !== this.refreshVersion) return
+      this.scanned = scanned
       this.ledgerFailed = false
-      this.records = this.manualRecords.concat(scanned)
-      if (cap) {
-        this.capacities = cap
-      }
     } catch {
-      if (version === this.refreshVersion) this.ledgerFailed = true
+      if (version !== this.refreshVersion) return
+      this.ledgerFailed = true
     }
+    this.records = this.manualRecords.concat(this.scanned)
+    this.ledgerLoading = false
     this.checkHardware()
+    try {
+      const cap = await port?.capacities?.()
+      if (version === this.refreshVersion) this.capacities = cap ?? new Map<string, VariantCapacity>()
+    } catch {
+      if (version === this.refreshVersion) this.capacities = new Map<string, VariantCapacity>()
+    }
   }
 
-  private async saveSettings(): Promise<void> {
-    try {
-      await UiServices.actions?.saveSettings(this.settings)
-    } catch {
-      this.storageError = true
-    }
+  private saveSettings(): void {
+    if (this.unreadableSettings) return
+    const next = this.settings
+    this.settingsQueue = this.settingsQueue.then(async () => {
+      try {
+        const port = UiServices.actions
+        if (!port || !this.preferencesStore) throw new Error('Settings unavailable')
+        await persistSettings(next, port, this.preferencesStore)
+        if (this.settings === next) this.settingsFailed = false
+      } catch {
+        if (this.settings === next) this.settingsFailed = true
+      }
+      this.draft.settingsFailed = this.settingsFailed
+    })
   }
 
   private enqueueManual(work: () => Promise<boolean>): Promise<boolean> {
@@ -300,7 +381,10 @@ struct Index {
   }
 
   private async markEmpty(record: SpoolRecord): Promise<void> {
-    if (this.session.isLocked || this.draft.saving || record.pendingUids) return
+    if (this.session.isLocked || this.draft.saving || record.pendingUids || record.status !== 'ACTIVE' ||
+      !this.records.some((r: SpoolRecord) => r.spoolId === record.spoolId && !r.pendingUids && r.status === 'ACTIVE')) return
+    this.draft.saving = true
+    this.storageError = false
     try {
       if (record.spoolId.startsWith('manual-')) {
         await this.enqueueManual(async () => {
@@ -320,11 +404,14 @@ struct Index {
       await this.refresh()
     } catch {
       this.storageError = true
+    } finally {
+      this.draft.saving = false
     }
   }
 
   private async updateRecordNote(record: SpoolRecord, note: string): Promise<boolean> {
     if (this.session.isLocked || this.draft.saving) return false
+    this.storageError = false
     const clean = note.trim().length > 0 ? note.trim() : null
     try {
       if (record.spoolId.startsWith('manual-')) {
@@ -360,8 +447,11 @@ struct Index {
       this.storageError = true
       return false
     }
-    if (this.draft.saving || !this.session.canEdit) return false
+    if (this.draft.saving || !this.session.canEdit || this.session.phase !== Phase.Idle ||
+      this.selectionTab !== this.tab || !this.foreground) return false
     this.draft.saving = true
+    this.draft.manualFailed = false
+    this.storageError = false
     const record: SpoolRecord = {
       spoolId: 'manual-' + Date.now() + '-' + (++this.manualSeq),
       protocolId: this.writeSettings.selectedEcosystemId,
@@ -380,11 +470,15 @@ struct Index {
     }
     try {
       const ok = await this.enqueueManual(() => this.persistManual([record].concat(this.manualRecords)))
-      if (!ok) return false
+      if (!ok) {
+        this.draft.manualFailed = true
+        return false
+      }
       await this.refresh()
     } finally {
       this.draft.saving = false
     }
+    this.ledgerBrowse.showNew(record.spoolId)
     this.switchTab(3)
     return true
   }
@@ -409,6 +503,11 @@ struct Index {
 
   private choose(): void {
     if (!this.canRoute(() => this.choose()) || !this.session.canSwitchSelection) return
+    if (this.unreadableSettings) {
+      this.choosingForWrite = false
+      this.openSettings()
+      return
+    }
     this.panel = SpoolPanelKind.Ecosystems
     this.setPanel(true)
   }
@@ -421,9 +520,10 @@ struct Index {
     this.setPanel(true)
   }
 
-  private resumeSession(): void {
+  private resumeSession(restoring: boolean = false): void {
     const p = this.session.params
-    if (!this.session.isActive || !this.canRoute(() => this.resumeSession())) return
+    // A recovered receipt must be visible even while navigation is locked for reconciliation.
+    if (!this.session.isActive || (!restoring && !this.canRoute(() => this.resumeSession()))) return
     if (!p) {
       this.selection = undefined
       this.panel = SpoolPanelKind.Spool
@@ -453,6 +553,8 @@ struct Index {
     this.selection = variant
     this.writeSettings = writeSettingsFor(this.settings, record)
     this.draft = variant ? writeDraftFor(variant, this.writeSettings.selectedEcosystemId, record) : new WriteDraft()
+    this.draft.settingsFailed = this.settingsFailed
+    this.draft.mediaUnknown = this.unreadableSettings
     if (this.tab === 1) this.syncHost()
   }
 
@@ -470,7 +572,9 @@ struct Index {
     const session = this.session
     const settings = this.writeSettings
     const eco = settings.selectedEcosystemId
-    if (!variant || this.selectionTab !== this.tab || !session.canStartTap || draft.saving ||
+    if (!this.foreground || !variant || this.selectionTab !== this.tab || !session.canStartTap || draft.saving ||
+      (this.unreadableSettings && !session.isActive) || !canSubmitPhase(session.phase, session.overwriteUid, confirmedUid) ||
+      writeBlock(settings, this.hardware, variant, this.capacities.get(variant.id), draft.count, session.isActive) !== 'none' ||
       session.completedSides >= draft.count || !canAllocate(eco, variant, draft.count, this.capacities.get(variant.id),
         session.isActive)) return
     this.returnToMatches = false
@@ -485,7 +589,11 @@ struct Index {
 
   private closeWorkbench(): void {
     if (this.inlineCatalog()) {
-      if (this.session.canEdit) UiServices.actions?.resetDraft()
+      if (this.session.canEdit) {
+        UiServices.actions?.resetDraft()
+        if (this.selection) this.draft = writeDraftFor(this.selection, this.writeSettings.selectedEcosystemId)
+        this.draft.mediaUnknown = this.unreadableSettings
+      }
     } else this.dismiss()
   }
 
@@ -494,9 +602,20 @@ struct Index {
     confirmOverwrite: (uid: string) => this.submit(uid),
     cancelTap: () => UiServices.actions?.cancelTap(this.session.operationId, this.session.tapEpoch),
     abandonSession: async () => {
-      if (await UiServices.actions?.abandonSession(this.session.sessionId)) {
+      const id = this.session.sessionId
+      if (this.draft.saving || !this.session.canLeaveTab) return
+      this.draft.saving = true
+      try {
+        this.draft.endingFailed = !await UiServices.actions?.abandonSession(id)
+      } catch {
+        this.draft.endingFailed = true
+      } finally {
+        this.draft.saving = false
+      }
+      if (!this.draft.endingFailed) {
         this.refresh()
-        this.closeWorkbench()
+        if (this.session.isActive && this.session.sessionId !== id) this.resumeSession()
+        else if (!this.session.isActive) this.closeWorkbench()
       }
     },
     saveManual: () => this.addRecord(this.draft.weight, this.draft.remaining),
@@ -514,10 +633,21 @@ struct Index {
     updateSettings: (next: AppSettings) => {
       if (!this.session.canEdit || this.draft.saving) return
       this.writeSettings = next
-      this.settings = cloneSettings(next, { selectedEcosystemId: this.settings.selectedEcosystemId })
+      this.settings = cloneSettings(next, { selectedEcosystemId: this.settings.selectedEcosystemId,
+        unsupportedMifareHardware: this.settings.unsupportedMifareHardware })
       this.saveSettings()
     },
-    closest: (variant: FilamentVariant) => this.pick(variant),
+    closest: (variant: FilamentVariant) => {
+      if (!this.selection || !closestAvailable(this.selection, variant, this.capacities.get(variant.id)) ||
+        !this.session.canSwitchSelection || this.draft.saving) return
+      const target = this.draft.targetSpoolId
+      if (this.tab === 1) this.catalogFilters.clear()
+      this.selection = variant
+      this.draft = writeDraftFor(variant, this.writeSettings.selectedEcosystemId)
+      this.draft.targetSpoolId = target
+      this.draft.mediaUnknown = this.unreadableSettings
+      this.draft.settingsFailed = this.settingsFailed
+    },
     close: () => this.closeWorkbench(),
     refresh: () => this.refresh()
   }
@@ -536,38 +666,44 @@ struct Index {
   @Builder
   sheet() {
     if (this.panel === SpoolPanelKind.Device) {
-      DevicePanel({ state: hardwareStatus(this.hardware, this.deviceForWrite ?
-        this.writeSettings.selectedEcosystemId : this.settings.selectedEcosystemId), workbench: this.deviceForWrite,
+      DevicePanel({ state: hardwareStatus(this.hardware, this.settings.selectedEcosystemId),
         colorOnly: this.deviceColorOnly, combined: this.deviceCombined, close: () => this.dismiss(),
         settings: () => this.openSettings(), choose: () => {
-          this.choosingForWrite = this.deviceForWrite
-          this.deviceForWrite = false
+          this.choosingForWrite = false
           this.choose()
         }, manual: () => this.switchTab(1),
         retry: () => { this.checkHardware(); this.dismiss() } })
     } else if (this.panel === SpoolPanelKind.Confirmation) {
       SheetPanel({ title: $r('app.string.confirm'), close: () => this.dismiss() }) {
         Text(this.confirmation).fontColor(D.ink)
-        Button($r('app.string.confirm')).onClick(() => {
-          this.dismiss()
-          if (this.session.canEdit) this.accept()
-        })
-        Button($r('app.string.cancel')).onClick(() => this.dismiss())
+        Button($r('app.string.confirm')).height(48).width('100%').fontColor(D.dangerOn).backgroundColor(D.danger)
+          .onClick(() => {
+            const accept = this.accept
+            if (this.dismiss() && this.session.canEdit && this.foreground) accept()
+          })
+        Button($r('app.string.cancel')).height(48).width('100%').fontColor(D.ink).backgroundColor(D.card).onClick(() => this.dismiss())
       }
     } else if (this.panel === SpoolPanelKind.Ecosystems) {
       EcosystemPickerSheet({
+        forWrite: this.choosingForWrite, hardware: this.hardware,
         active: this.choosingForWrite ? this.writeSettings.selectedEcosystemId : this.settings.selectedEcosystemId,
         close: () => this.dismiss(),
         select: (eco: Eco) => {
           if (!this.session.canSwitchSelection || this.draft.saving) return
           if (this.choosingForWrite && this.selection) {
             this.writeSettings = cloneSettings(this.writeSettings, { selectedEcosystemId: eco })
-            this.draft = writeDraftFor(this.selection, eco)
+            const target = this.draft.targetSpoolId
+            this.draft = writeDraftFor(this.selection, eco, this.records.find((r: SpoolRecord) => r.spoolId === target))
+            this.draft.targetSpoolId = target
+            this.draft.settingsFailed = this.settingsFailed
             this.dismiss()
             return
           }
           this.settings = cloneSettings(this.settings, { selectedEcosystemId: eco })
-          if (this.tab === 1) this.writeSettings = writeSettingsFor(this.settings)
+          if (this.selectionTab === 1 && this.selection) {
+            this.writeSettings = writeSettingsFor(this.settings)
+            this.draft = writeDraftFor(this.selection, eco)
+          }
           this.saveSettings()
           this.setPanel(false)
         }
@@ -585,19 +721,20 @@ struct Index {
       })
     } else if (!this.selection && this.session.isActive) {
       SheetPanel({ title: $r('app.string.write_safety_stop'), close: () => this.dismiss() }) {
-        Text($r('app.string.unknown_write')).fontColor(D.dangerText)
-        Button($r('app.string.confirm')).onClick(async () => {
-          if (await UiServices.actions?.abandonSession(this.session.sessionId)) this.dismiss()
-        })
+        if (this.session.params) {
+          Text($r('app.string.write_missing_variant')).fontColor(D.dangerText)
+        }
+        SessionStage({ session: this.session, draft: this.draft, intents: this.intents, ready: false,
+          variantId: this.session.params?.variantId ?? '' })
       }
     } else if (this.selection) {
       TapWriteSheet({
-        device: () => this.device(false, false, true),
+        manualReady: this.manualReady,
         variant: this.selection,
         settings: this.writeSettings,
         intents: this.intents, session: this.session, draft: this.draft, hardware: this.hardware,
         capacity: this.capacities.get(this.selection.id),
-        closest: this.variantMap().get(this.selection.closestWritableVariantId ?? '')
+        closest: this.nearby(this.selection)
       })
     }
   }
@@ -620,14 +757,20 @@ struct Index {
     return $r('app.string.resume_session')
   }
 
-  private device(combined: boolean, colorOnly: boolean, workbench: boolean = false): void {
-    if (this.session.isActive || !this.canRoute(() => this.device(combined, colorOnly, workbench))) return
+  private device(combined: boolean, colorOnly: boolean): void {
+    if (this.session.isActive || !this.canRoute(() => this.device(combined, colorOnly))) return
     this.snapMore = false
-    this.deviceForWrite = workbench
     this.deviceCombined = combined
     this.deviceColorOnly = colorOnly
     this.panel = SpoolPanelKind.Device
     this.setPanel(true)
+  }
+
+  private dismissCallback(): () => boolean {
+    const generation = this.hostGeneration
+    const panel = this.panel
+    return () => generation === this.hostGeneration && panel === this.panel &&
+      this.showPanel && !this.customHost() && this.dismiss()
   }
 
   private customHost(): boolean {
@@ -638,6 +781,7 @@ struct Index {
   structuredHeaderBar() {
     StudioHeader({ title: this.currentPageTitle(), ecosystem: this.settings.selectedEcosystemId,
       available: this.studio.content.width - this.studio.margin * 2, headerHeight: this.studio.header,
+      handoff: this.inlineCatalog() && this.selectionTab === 1 && !!this.selection,
       workbenchLocked: this.session.isActive && this.owner() === 'workbench',
       state: hardwareStatus(this.hardware, this.settings.selectedEcosystemId), showStatus: this.owner() === 'header',
       resumeLabel: this.resumeLabel(), resume: () => this.resumeSession(), device: (combined: boolean) => this.device(combined, false),
@@ -712,33 +856,28 @@ struct Index {
         Column() {
           this.structuredHeaderBar()
           if (this.loadFailed) {
-            Text($r('app.string.catalog_missing'))
-              .fontColor(D.dangerText)
-              .fontSize(13)
-              .width('100%')
-              .padding({
-                left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
-                right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
-                bottom: 8
-              })
-              .onClick(() => this.retryCatalogLoad())
+            Column({ space: 12 }) {
+              Text($r('app.string.catalog_missing')).fontColor(D.dangerText).fontSize(D.body)
+              Button($r('app.string.catalog_reload')).height(48).backgroundColor(D.brand).fontColor(D.brandOn)
+                .onClick(() => this.retryCatalogLoad())
+            }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center).padding(16)
+          } else {
+            CatalogTab({
+              manualReady: this.manualReady, filters: this.catalogFilters,
+              active: this.tab === 1, settings: this.writeSettings, draft: this.draft, session: this.session,
+              hardware: this.hardware, intents: this.intents,
+              selected: this.selectionTab === 1 ? this.selection : undefined,
+              browse: (v?: FilamentVariant) => { if (this.tab === 1 && !this.showPanel) this.browse(v) },
+              splitChanged: (split: boolean) => {
+                this.catalogSplit = split
+                this.syncHost()
+              },
+              catalog: this.catalog,
+              ecosystem: this.settings.selectedEcosystemId,
+              capacities: this.capacities,
+              pick: (v: FilamentVariant) => this.pick(v)
+            }).layoutWeight(1)
           }
-          CatalogTab({
-            device: () => this.device(false, false, true),
-            active: this.tab === 1, settings: this.writeSettings, draft: this.draft, session: this.session,
-            hardware: this.hardware, intents: this.intents,
-            selected: this.selectionTab === 1 ? this.selection : undefined,
-            browse: (v?: FilamentVariant) => { if (this.tab === 1 && !this.showPanel) this.browse(v) },
-            resume: () => this.resumeSession(),
-            splitChanged: (split: boolean) => {
-              this.catalogSplit = split
-              this.syncHost()
-            },
-            catalog: this.catalog,
-            ecosystem: this.settings.selectedEcosystemId,
-            capacities: this.capacities,
-            pick: (v: FilamentVariant) => this.pick(v)
-          }).layoutWeight(1)
         }.width('100%').height('100%').backgroundColor(D.canvas)
       }.tabBar(this.tabLabel(1, Glyph.Colors, $r('app.string.tab_catalog')))
 
@@ -746,7 +885,7 @@ struct Index {
         Column() {
           this.structuredHeaderBar()
           InspectorTab({
-            locked: this.session.isActive, device: () => this.device(false, false),
+            mediaReady: !this.unreadableSettings, locked: this.session.isActive, choose: () => this.choose(), openCatalog: () => this.switchTab(1),
             confirmRecovery: (message: Resource, accept: () => void) => this.confirmAction(message, accept),
             settings: this.settings,
             ecosystem: this.settings.selectedEcosystemId,
@@ -769,10 +908,14 @@ struct Index {
               .padding({ left: 16, right: 16, bottom: 6 })
           }
           LedgerTab({
-            records: this.records, notes: this.notes, loadFailed: this.ledgerFailed, retry: () => this.refresh(),
+            records: this.records, notes: this.notes, loadFailed: this.ledgerFailed || !this.manualReady,
+            browse: this.ledgerBrowse, hardware: this.hardware, loading: this.ledgerLoading,
+            snap: () => this.switchTab(0), openCatalog: () => this.switchTab(1),
+            retry: () => { if (!this.manualReady) this.loadManual(); this.refresh() },
             catalog: this.catalog,
-            locked: this.session.isLocked,
-            confirmEmpty: (r: SpoolRecord) => this.confirmAction($r('app.string.confirm_empty'), () => this.markEmpty(r)),
+            locked: this.session.isLocked || this.draft.saving,
+            confirmEmpty: (r: SpoolRecord) => this.confirmAction(r.spoolId.startsWith('manual-') ?
+              $r('app.string.ledger_mark_manual') : $r('app.string.ledger_reclaim'), () => this.markEmpty(r)),
             editNote: (r: SpoolRecord, note: string) => this.updateRecordNote(r, note),
             writeAgain: (v: FilamentVariant, r: SpoolRecord) => this.pick(v, r)
           }).layoutWeight(1)
@@ -804,12 +947,20 @@ struct Index {
   build() {
     Stack() {
       Navigation() {
-        if (this.configuring) {
+        if (this.loadingSettings) {
+          Column() {
+            LoadingProgress().width(48).height(48)
+          }.width('100%').height('100%').justifyContent(FlexAlign.Center).backgroundColor(D.canvas)
+        } else if (this.configuring) {
           SettingsPage({
+            route: this.settingsRoute, saveFailed: this.settingsFailed, readFailed: this.unreadableSettings,
+            retry: () => { if (this.unreadableSettings) this.loadSettings(); else this.saveSettings() },
             settings: this.settings,
             onUpdateSettings: (next: AppSettings) => {
               this.settings = next
-              if (this.tab === 1 && this.session.canEdit) this.writeSettings = writeSettingsFor(next)
+              if (this.selectionTab === 1 && this.session.canEdit) {
+                this.writeSettings = cloneSettings(next, { selectedEcosystemId: this.writeSettings.selectedEcosystemId })
+              }
               this.saveSettings()
             },
             back: () => {
@@ -836,7 +987,7 @@ struct Index {
     .width('100%')
     .height('100%')
     .bindSheet(this.showPanel && !this.customHost(), this.sheet(),
-      sheetOptions(this.layout.metrics, () => this.showPanel && !this.customHost() && this.dismiss(),
+      sheetOptions(this.layout.metrics, this.dismissCallback(),
         !this.session.canDismissHost || this.draft.saving, this.panel === SpoolPanelKind.Matches))
   }
 }

@@ -4,7 +4,7 @@ import { finishLabel } from './Ecosystems'
 import { filamentColor, FilamentColor } from './StudioPresentation'
 import { StudioAppearance, UiServices } from './UiModels'
 
-type VisualMode = 'hero' | 'sample' | 'mini'
+type VisualMode = 'empty' | 'hero' | 'sample' | 'mini'
 const TURN: number = Math.PI * 2
 
 class StrandPainter {
@@ -169,7 +169,7 @@ class StrandPainter {
     c.fillRect(0, 0, w, h)
   }
 
-  hero(): void {
+  hero(empty: boolean): void {
     const c = this.c
     const flange = this.dark ? '#42504C' : '#D9E3DF'
     const wall = this.dark ? '#24312E' : '#97ABA4'
@@ -187,9 +187,25 @@ class StrandPainter {
     c.lineWidth = 2
     c.stroke()
     c.clip()
-    this.wind(160, 128, true)
+    if (empty) {
+      c.fillStyle = wall
+      c.fillRect(0, 0, 160, 128)
+      c.beginPath()
+      c.ellipse(57, 56, 14, 19, 0, 1.3, 4.45)
+      c.ellipse(102, 72, 14, 19, 0, 4.45, TURN + 1.3)
+      c.fillStyle = flange
+      c.fill()
+    } else this.wind(160, 128, true)
     if (this.finish === 'glow') this.ellipse(102, 72, 31, 42, '', '#ECFFDD', 2)
     c.restore()
+    if (empty) {
+      c.beginPath()
+      c.moveTo(77, 81)
+      c.bezierCurveTo(71, 123, 42, 86, 5, 119)
+      c.strokeStyle = this.dark ? '#63E4BA' : '#006A50'
+      c.lineWidth = 3
+      c.stroke()
+    }
     this.ellipse(98, 71, 35.5, 46.5, '', wall, 7)
     this.ellipse(102, 72, 35.5, 46.5, '', flange, 7)
     this.ellipse(102, 72, 39, 50, '', rim)
@@ -257,11 +273,11 @@ export struct FilamentVisual {
     c.save()
     try {
       const painter = new StrandPainter(c, this.appearance.dark, this.finish, colors, this.colorType)
-      if (this.mode === 'hero') {
+      if (this.mode === 'hero' || this.mode === 'empty') {
         const scale = Math.min(w / 160, h / 128)
         c.translate((w - 160 * scale) / 2, (h - 128 * scale) / 2)
         c.scale(scale, scale)
-        painter.hero()
+        painter.hero(this.mode === 'empty')
       } else painter.sample(w, h)
       this.paintKey = next
     } catch {
@@ -279,7 +295,7 @@ export struct FilamentVisual {
           this.paintKey = ''
           this.redraw()
         }).onAreaChange(() => this.redraw())
-      if (this.failed || !this.colorsHex.some((hex: string) => !!filamentColor(hex))) {
+      if (this.failed || this.mode !== 'empty' && !this.colorsHex.some((hex: string) => !!filamentColor(hex))) {
         Column() {
           if (this.failed) {
             Row() {
@@ -292,8 +308,8 @@ export struct FilamentVisual {
             .fontSize(D.micro).fontColor(D.ink).backgroundColor(D.card).borderRadius(4).padding(2)
         }
       }
-    }.width(this.visualWidth).height(this.visualHeight).borderRadius(this.mode === 'hero' ? 0 : this.radius)
-      .clip(true).border({ width: this.mode === 'hero' ? 0 : 1, color: D.outline })
+    }.width(this.visualWidth).height(this.visualHeight).borderRadius((this.mode === 'hero' || this.mode === 'empty') ? 0 : this.radius)
+      .clip(true).border({ width: (this.mode === 'hero' || this.mode === 'empty') ? 0 : 1, color: D.outline })
       .accessibilityText(finishLabel(this.finish))
   }
 }

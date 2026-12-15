@@ -62,7 +62,7 @@
     },
     {
       "name": "view_backups",
-      "value": "查看与复制本机备份"
+      "value": "查看本机备份"
     },
     {
       "name": "copy_backup",
@@ -270,7 +270,7 @@
     },
     {
       "name": "wipe",
-      "value": "擦除可复写 CUID"
+      "value": "擦除标签"
     },
     {
       "name": "restore",
@@ -590,7 +590,7 @@
     },
     {
       "name": "catalog_filter_all",
-      "value": "全部色卡 (%d)"
+      "value": "全部 %d"
     },
     {
       "name": "catalog_filter_writable",
@@ -614,7 +614,7 @@
     },
     {
       "name": "inspector_sector_grid",
-      "value": "16 扇区访问位矩阵 (S00–S15)"
+      "value": "扇区访问模式"
     },
     {
       "name": "inspector_wait_title",
@@ -630,31 +630,31 @@
     },
     {
       "name": "ledger_empty_reclaimed",
-      "value": "暂无已回收空卷记录。"
+      "value": "暂无已用完的卷。"
     },
     {
       "name": "ledger_filter_active",
-      "value": "在用料卷 (%d)"
+      "value": "在用 %d"
     },
     {
       "name": "ledger_filter_empty",
-      "value": "已回收 (%d)"
+      "value": "已用完 %d"
     },
     {
       "name": "ledger_manual_pill",
-      "value": "本地台账"
+      "value": "手工登记"
     },
     {
       "name": "ledger_metric_active",
-      "value": "在用料卷"
+      "value": "在用"
     },
     {
       "name": "ledger_metric_reclaimed",
-      "value": "已回收空卷"
+      "value": "已用完"
     },
     {
       "name": "ledger_metric_tags",
-      "value": "占用标签"
+      "value": "在用标签"
     },
     {
       "name": "ledger_note_placeholder",
@@ -1222,7 +1222,7 @@
     },
     {
       "name": "media_legacy",
-      "value": "历史模式，请重新选择受支持的介质"
+      "value": "历史全锁模式 07 87 8F · 只读，请明确选择其他模式后再写入。"
     },
     {
       "name": "media_label",
@@ -1382,7 +1382,7 @@
     },
     {
       "name": "inspector_sector_a11y",
-      "value": "扇区 %1$d，%2$s"
+      "value": "扇区 %1$d，%2$s，%3$s"
     },
     {
       "name": "inspector_stage",
@@ -1575,6 +1575,250 @@
     {
       "name": "studio_status_manual",
       "value": "可在这卷耗材的详情中选择仅登记。"
+    },
+    {
+      "name": "catalog_available_count",
+      "value": "可分配 %d"
+    },
+    {
+      "name": "catalog_refresh_capacity",
+      "value": "刷新容量"
+    },
+    {
+      "name": "catalog_static_count",
+      "value": "有资料 %d"
+    },
+    {
+      "name": "eco_classic_limit",
+      "value": "本机不支持 MIFARE Classic，可离线浏览相关色卡。"
+    },
+    {
+      "name": "eco_dual",
+      "value": "读写 · 单标或双标"
+    },
+    {
+      "name": "eco_migration",
+      "value": "读取与迁移 · 单标或双标"
+    },
+    {
+      "name": "eco_remaining",
+      "value": "读写 · 净重与余量"
+    },
+    {
+      "name": "eco_single",
+      "value": "读写 · 单标"
+    },
+    {
+      "name": "eco_weight_local",
+      "value": "读写 · 单标，重量仅记账"
+    },
+    {
+      "name": "media_fuid_tech",
+      "value": "FUID 使用原始访问设置 87 87 87。"
+    },
+    {
+      "name": "media_future",
+      "value": "将用于后续写入"
+    },
+    {
+      "name": "media_original",
+      "value": "原始权限对照 87 87 87"
+    },
+    {
+      "name": "media_reusable",
+      "value": "可复用 8F 07 87"
+    },
+    {
+      "name": "media_self_test",
+      "value": "实验性，请先单卡实测 AMS。写后自动自检，发现漏写会停止。"
+    },
+    {
+      "name": "media_test_ams",
+      "value": "先单卡实测 AMS"
+    },
+    {
+      "name": "settings_save_error",
+      "value": "设置未保存，当前仅临时生效。"
+    },
+    {
+      "name": "side_dual_a11y",
+      "value": "左侧一枚，右侧一枚"
+    },
+    {
+      "name": "side_single_a11y",
+      "value": "共一枚"
+    },
+    {
+      "name": "write_choose_single",
+      "value": "双标暂无可分配，请改选单标签。"
+    },
+    {
+      "name": "write_complete_count",
+      "value": "已核验 %d 面并记入台账"
+    },
+    {
+      "name": "write_eco",
+      "value": "生态"
+    },
+    {
+      "name": "write_end_failed",
+      "value": "未能结束，请重试。"
+    },
+    {
+      "name": "write_existing",
+      "value": "已有资料 · 尾号 %s"
+    },
+    {
+      "name": "write_keep_still",
+      "value": "正在写入，请勿移动"
+    },
+    {
+      "name": "write_nearby",
+      "value": "查看近似色"
+    },
+    {
+      "name": "write_preparing",
+      "value": "正在核对"
+    },
+    {
+      "name": "write_saving_ledger",
+      "value": "正在保存台账"
+    },
+    {
+      "name": "write_tag",
+      "value": "写入标签"
+    },
+    {
+      "name": "write_unsaved",
+      "value": "标签已写，台账待同步。请勿重复写入。"
+    },
+    {
+      "name": "write_wait_side",
+      "value": "贴近第 %d 枚标签"
+    },
+    {
+      "name": "ledger_tag_source",
+      "value": "标签写入"
+    },
+    {
+      "name": "ledger_unknown_weight",
+      "value": "净重 %s · 余量未记录"
+    },
+    {
+      "name": "ledger_leaky",
+      "value": "漏写"
+    },
+    {
+      "name": "ledger_self_check",
+      "value": "自检待定"
+    },
+    {
+      "name": "ledger_results",
+      "value": "找到 %d 卷"
+    },
+    {
+      "name": "ledger_see_tag",
+      "value": "展开完整标签标识"
+    },
+    {
+      "name": "ledger_hide_tag",
+      "value": "收起标签标识"
+    },
+    {
+      "name": "inspector_access",
+      "value": "访问模式"
+    },
+    {
+      "name": "inspector_unknown_signature",
+      "value": "签名未知"
+    },
+    {
+      "name": "inspector_no_backup",
+      "value": "检查标签后，点按“备份至本机”保存一份副本。"
+    },
+    {
+      "name": "inspector_backup_done",
+      "value": "已备份至本机"
+    },
+    {
+      "name": "inspector_restore_confirm",
+      "value": "将更改尾号为 %s 的标签访问设置，不会从备份还原资料。确认后请再次贴近同一枚标签。"
+    },
+    {
+      "name": "inspector_backup_title",
+      "value": "本机备份 %d"
+    },
+    {
+      "name": "inspector_sector_num",
+      "value": "扇区 %d"
+    },
+    {
+      "name": "retry",
+      "value": "重试"
+    },
+    {
+      "name": "collapse",
+      "value": "收起"
+    },
+    {
+      "name": "settings_camera_use",
+      "value": "开启相机时请求 CAMERA。画面和识别文字仅用于本次配色，不会保存或上传。"
+    },
+    {
+      "name": "settings_nfc_use",
+      "value": "NFC_TAG 用于按需检查、备份和写入标签。支持的设备通过 VIBRATE 提供滑杆触感。"
+    },
+    {
+      "name": "settings_revoke",
+      "value": "可在系统设置中撤销相机权限、关闭 NFC 或清除应用数据。清除后将失去本机台账和备份。"
+    },
+    {
+      "name": "settings_saved_locally",
+      "value": "设置、标签标识、台账和主动保存的备份仅保存在本机。"
+    },
+    {
+      "name": "settings_upstream",
+      "value": "上游声明"
+    },
+    {
+      "name": "settings_library",
+      "value": "RFID 数据库 · GPL-3.0"
+    },
+    {
+      "name": "settings_bambu",
+      "value": "Bambu Studio · AGPL-3.0"
+    },
+    {
+      "name": "settings_read_error",
+      "value": "未能读取本机文件。"
+    },
+    {
+      "name": "remaining_label",
+      "value": "余量"
+    },
+    {
+      "name": "ledger_pending_notice",
+      "value": "有标签待核验。请勿使用或移除标签，请在“检查”中复扫原卡。"
+    },
+    {
+      "name": "inspector_material_id",
+      "value": "材料编号"
+    },
+    {
+      "name": "inspector_variant_id",
+      "value": "变体编号"
+    },
+    {
+      "name": "ledger_tag_count",
+      "value": "标签数"
+    },
+    {
+      "name": "write_missing_variant",
+      "value": "本次写入的色卡与当前目录不匹配，已停止写入。"
+    },
+    {
+      "name": "catalog_capacity_fallback",
+      "value": "容量待更新。“有资料”仅表示收录了资料，实际可分配数量尚未确认。"
     }
   ]
 }

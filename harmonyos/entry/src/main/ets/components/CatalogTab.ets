@@ -1,14 +1,161 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { resolvePaneBudget, PaneBudget, pageHorizontalMargin, useSideRailTabs } from '../theme/BreakpointSystem'
+import { resolvePaneBudget, PaneBudget } from '../theme/BreakpointSystem'
+import { resolveStudioLayout, StudioLayout } from '../theme/StudioLayout'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
 import { TapWriteWorkbench } from './TapWriteWorkbench'
-import { WriteSessionView } from '../app/WriteSession'
-import { FilamentSwatch } from './SwatchView'
-import { AppSettings, WriteDraft, WriteIntents, HardwareState, FilamentVariant, PrinterEcosystem as Eco, VariantCapacity, UiServices } from './UiModels'
+import { WritePhase, WriteSessionView } from '../app/WriteSession'
+import { FilamentVisual } from './SwatchView'
+import { AppSettings, WriteDraft, WriteIntents, HardwareState, FilamentVariant, PrinterEcosystem as Eco,
+  VariantCapacity, UiServices, StudioDataSource, CatalogFilters } from './UiModels'
 import { searchText } from './CatalogData'
-import { materials } from './Ecosystems'
-import { CapacityPill, localizedName, CatalogVariantCard, DetailText, Filters, SegmentedToggle } from './Shared'
+import { availableInCatalog, closestAvailable } from './StudioPresentation'
+import { CapacityPill, localizedName, Filters, SegmentedToggle, StatusPill, StatusTone } from './Shared'
+import { StudioGlyph, Glyph } from './StudioGlyph'
+
+@ComponentV2
+struct SampleCard {
+  @Require @Param variant: FilamentVariant
+  @Param selected: boolean = false
+  @Param wide: boolean = false
+  @Param ecosystem: Eco = Eco.AMS_COMPATIBLE
+  @Param capacity: VariantCapacity | undefined = undefined
+  @Event select: () => void = () => {}
+
+  @Builder
+  strand() {
+    FilamentVisual({ mode: 'sample', variantId: this.variant.id, colorsHex: this.variant.colorHexes,
+      colorType: this.variant.colorType, finish: this.variant.finish, alphaValue: this.variant.alpha,
+      visualWidth: this.wide ? '100%' : 64, visualHeight: this.wide ? 88 : 64, radius: this.wide ? 0 : 8 })
+  }
+
+  @Builder
+  caption() {
+    Column({ space: 4 }) {
+      Row({ space: 4 }) {
+        Text(localizedName(this.variant)).fontSize(D.cardTitle).fontWeight(FontWeight.Medium)
+          .fontColor(D.ink).layoutWeight(1)
+        if (this.selected) {
+          StudioGlyph({ icon: Glyph.Check, diameter: 18, tint: D.brand, selected: true })
+        }
+      }.width('100%')
+      Text(this.variant.material + (this.variant.filamentCode ? ' · #' + this.variant.filamentCode : ''))
+        .fontSize(D.body).fontColor(D.muted).fontFeature(D.tabularFeature)
+      if (this.variant.nozzleTempMinC > 0 && this.variant.nozzleTempMaxC > 0) {
+        Text(this.variant.nozzleTempMinC + '–' + this.variant.nozzleTempMaxC + ' °C').fontColor(D.tertiary)
+          .fontSize(D.micro).fontFeature(D.tabularFeature)
+      }
+      if (this.ecosystem === Eco.AMS_COMPATIBLE) {
+        CapacityPill({ variant: this.variant, capacity: this.capacity })
+      } else if (this.ecosystem === Eco.SNAPMAKER_U1) {
+        StatusPill({ text: $r('app.string.capacity_read_only'), tone: StatusTone.Neutral })
+      }
+    }.width('100%').padding(12).alignItems(HorizontalAlign.Start).backgroundColor(this.selected ? D.brandTint : D.card)
+  }
+
+  build() {
+    Column() {
+      if (this.wide) {
+        this.strand()
+        this.caption()
+      } else {
+        Row({ space: 12 }) {
+          this.strand()
+          Column() { this.caption() }.layoutWeight(1)
+        }.padding({ left: 12 }).width('100%')
+      }
+    }.width('100%').borderRadius(D.cardRadius).clip(true).backgroundColor(D.card)
+      .border({ width: 2, color: this.selected ? D.brand : Color.Transparent }).animation({ duration: 160 })
+      .accessibilityGroup(true).onClick(() => this.select())
+  }
+}
+
+@ComponentV2
+struct CatalogToolbar {
+  @Require @Param filters: CatalogFilters
+  @Param ams: boolean = false
+  @Param compact: boolean = false
+  @Param total: number = 0
+  @Param count: number = 0
+  @Param available: number = 0
+  @Param dynamic: boolean = false
+  @Param showMaterials: boolean = false
+  @Param categories: string[] = []
+  @Param materials: string[] = []
+  @Event retry: () => void = () => {}
+
+  private activeCount(): number {
+    return (this.filters.category ? 1 : 0) + (this.filters.material ? 1 : 0) +
+      (this.ams && this.filters.available ? 1 : 0)
+  }
+
+  @Builder
+  segment() {
+    SegmentedToggle({ leftLabel: $r('app.string.catalog_filter_all', this.total),
+      rightLabel: this.dynamic ? $r('app.string.catalog_available_count', this.available) :
+        $r('app.string.catalog_static_count', this.available), selectedIndex: this.filters.available ? 1 : 0,
+      onSelect: (index: number) => { this.filters.available = index === 1 } })
+  }
+
+  build() {
+    Column({ space: 8 }) {
+      Row({ space: 8 }) {
+        Search({ value: this.filters.query, placeholder: $r('app.string.catalog_search') })
+          .layoutWeight(1).height(48).backgroundColor(D.card).borderRadius(16)
+          .onChange((value: string) => { this.filters.query = value })
+        Button({ type: ButtonType.Normal }) {
+          Row({ space: 4 }) {
+            StudioGlyph({ icon: Glyph.Tools, tint: this.activeCount() ? D.brandText : D.ink })
+            if (this.activeCount()) {
+              Text(String(this.activeCount())).fontSize(D.micro).fontColor(D.brandText)
+            }
+          }
+        }.height(48).constraintSize({ minWidth: 48 }).borderRadius(16)
+          .backgroundColor(this.filters.expanded || this.activeCount() ? D.brandTint : D.card)
+          .accessibilityText($r('app.string.catalog_filters')).onClick(() => { this.filters.expanded = !this.filters.expanded })
+      }.width('100%')
+      if (this.ams && !this.compact) this.segment()
+      if (this.compact && !this.filters.expanded) {
+        Text($r('app.string.catalog_results', this.count)).fontSize(D.micro).fontColor(D.muted).width('100%')
+      }
+      if (this.filters.expanded) {
+        Scroll() {
+          Column({ space: 8 }) {
+            if (this.ams && this.compact) this.segment()
+            Filters({ options: this.categories, selected: this.filters.category, choose: (category: string) => {
+              this.filters.category = category
+              this.filters.material = ''
+            } })
+            if (this.materials.length > 1) {
+              Filters({ options: this.materials, selected: this.filters.material,
+                choose: (material: string) => { this.filters.material = material } })
+            }
+            if (this.ams && !this.dynamic) {
+              Text($r('app.string.catalog_capacity_fallback')).fontSize(D.body).fontColor(D.warningText)
+              Button($r('app.string.catalog_refresh_capacity')).height(48).fontColor(D.warningText)
+                .backgroundColor(D.warningTint).onClick(() => this.retry())
+            }
+            Row() {
+              Button($r('app.string.clear_filters')).fontColor(D.brandText).backgroundColor(Color.Transparent)
+                .height(48).layoutWeight(1).onClick(() => this.filters.clear())
+              Button($r('app.string.catalog_results', this.count)).backgroundColor(D.brand).fontColor(D.brandOn)
+                .height(48).layoutWeight(1).onClick(() => { this.filters.expanded = false })
+            }.width('100%')
+          }.width('100%')
+        }.width('100%').layoutWeight(1).align(Alignment.Top)
+      } else if (this.showMaterials) {
+        Row({ space: 8 }) {
+          Column() {
+            Filters({ options: this.categories.slice(0, 4), selected: this.filters.category,
+              choose: (category: string) => { this.filters.category = category; this.filters.material = '' } })
+          }.layoutWeight(1)
+          Button($r('app.string.catalog_more')).fontSize(D.body).fontColor(D.brandText)
+            .backgroundColor(D.brandTint).height(48).onClick(() => { this.filters.expanded = true })
+        }.width('100%')
+      }
+    }.width('100%').height(this.filters.expanded ? '100%' : 'auto')
+  }
+}
 
 @ComponentV2
 export struct CatalogTab {
@@ -16,258 +163,153 @@ export struct CatalogTab {
   @Param ecosystem: Eco = Eco.AMS_COMPATIBLE
   @Param capacities: Map<string, VariantCapacity> = new Map<string, VariantCapacity>()
   @Event pick: (variant: FilamentVariant) => void = () => {}
-
+  @Require @Param filters: CatalogFilters
   @Require @Param session: WriteSessionView
   @Require @Param draft: WriteDraft
   @Require @Param settings: AppSettings
   @Require @Param intents: WriteIntents
-  @Event device: () => void = () => {}
+  @Param manualReady: boolean = false
   @Param hardware: HardwareState = HardwareState.Unknown
   @Param active: boolean = false
   @Param selected: FilamentVariant | undefined = undefined
   @Event browse: (variant?: FilamentVariant) => void = () => {}
   @Event splitChanged: (split: boolean) => void = () => {}
-  @Event resume: () => void = () => {}
-  @Local private netHeight: number = 0
-
-  @Computed
-  get budget(): PaneBudget { return resolvePaneBudget('Catalog', this.layout.metrics, this.netHeight, UiServices.appearance.fontScale) }
-
-  @Computed
-  get split(): boolean { return this.budget.split }
-
-  @Monitor('active', 'split', 'results', 'ecosystem', 'session.canSwitchSelection', 'draft.saving')
-  syncPreview(): void {
-    if (!this.active || !this.netHeight) return
-    this.splitChanged(this.split)
-    if (!this.split || !this.session.canSwitchSelection || this.draft.saving) return
-    const visible = this.results.find((v: FilamentVariant) => v.id === this.selected?.id)
-    if (!visible || this.settings.selectedEcosystemId !== this.ecosystem) this.browse(visible ?? this.results[0])
-  }
-
   @Local layout: WindowLayoutState = connectWindowLayout()
-  @Local private query: string = ''
-  @Local private material: string = ''
-  @Local private subMaterial: string = ''
-  @Local private writableOnly: number = 0
+  @Local private netHeight: number = 0
+  private source: StudioDataSource = new StudioDataSource()
+  private scroller: Scroller = new Scroller()
+
+  @Computed
+  get studio(): StudioLayout { return resolveStudioLayout(this.layout.metrics, undefined, UiServices.appearance.fontScale) }
+
+  @Computed
+  get budget(): PaneBudget {
+    return resolvePaneBudget('Catalog', this.layout.metrics, this.netHeight, UiServices.appearance.fontScale)
+  }
 
   @Computed
   get variantMap(): Map<string, FilamentVariant> {
-    const map = new Map<string, FilamentVariant>()
-    for (const v of this.catalog) {
-      map.set(v.id, v)
-    }
-    return map
+    const result = new Map<string, FilamentVariant>()
+    for (const v of this.catalog) result.set(v.id, v)
+    return result
   }
 
   @Computed
-  get writableCount(): number {
-    let n = 0
-    for (const v of this.catalog) {
-      if (v.isWritable) n++
-    }
-    return n
+  get categories(): string[] {
+    const categories = new Set<string>(['', 'PLA', 'PETG', 'ABS'])
+    for (const v of this.catalog) categories.add(v.category)
+    return Array.from(categories)
   }
 
   @Computed
-  get subMaterials(): string[] {
-    if (!this.material) return []
-    const set: string[] = []
-    for (const v of this.catalog) {
-      if (v.category === this.material && !set.includes(v.material)) {
-        set.push(v.material)
-      }
-    }
-    return set.length > 1 ? [''].concat(set) : []
+  get materials(): string[] {
+    const values = new Set<string>([''])
+    for (const v of this.catalog) if (v.category === this.filters.category) values.add(v.material)
+    return Array.from(values)
   }
 
   @Computed
-  get results(): FilamentVariant[] {
-    const text = this.query.trim().toLowerCase()
-    const onlyWritable = this.ecosystem === Eco.AMS_COMPATIBLE && this.writableOnly === 1
-    return this.catalog.filter((item: FilamentVariant) =>
-      (!onlyWritable || item.isWritable) &&
-      (!this.material || item.category === this.material) &&
-      (!this.subMaterial || item.material === this.subMaterial) &&
-      (!text || searchText(item).includes(text)))
+  get available(): FilamentVariant[] {
+    return this.catalog.filter((v: FilamentVariant) => availableInCatalog(v, this.capacities))
   }
 
-  private clearAll(): void {
-    this.query = ''
-    this.material = ''
-    this.subMaterial = ''
-    this.writableOnly = 0
+  @Computed
+  get results(): string[] {
+    const q = this.filters.query.trim().toLowerCase()
+    const list = this.ecosystem === Eco.AMS_COMPATIBLE && this.filters.available ? this.available : this.catalog
+    return list.filter((v: FilamentVariant) => (!this.filters.category || v.category === this.filters.category) &&
+      (!this.filters.material || v.material === this.filters.material) && (!q || v.id.toLowerCase().includes(q) || searchText(v).includes(q)))
+      .map((v: FilamentVariant) => v.id)
   }
 
-  @Builder
-  searchBox() {
-    Search({ value: this.query, placeholder: $r('app.string.catalog_search') })
-      .height(44)
-      .backgroundColor(D.card)
-      .fontColor(D.ink)
-      .placeholderColor(D.muted)
-      .searchIcon({ color: D.muted })
-      .caretStyle({ color: D.brand })
-      .borderRadius(D.pill)
-      .border({ width: 0.5, color: D.divider })
-      .onChange((s: string) => {
-        this.query = s
-      })
+  @Computed
+  get closest(): FilamentVariant | undefined {
+    const v = this.selected
+    if (!v || !v.closestWritableVariantId) return undefined
+    const target = this.variantMap.get(v.closestWritableVariantId)
+    return closestAvailable(v, target, this.capacities.get(v.closestWritableVariantId)) ? target : undefined
   }
 
-  @Builder
-  masterCard(v: FilamentVariant) {
-    Row({ space: 10 }) {
-      FilamentSwatch({ colorsHex: v.colorHexes, colorType: v.colorType, finish: v.finish, alphaValue: v.alpha,
-        boxSize: 40, cornerRadius: 10 })
-      Column({ space: 4 }) {
-        Text(localizedName(v)).fontWeight(600).fontColor(D.ink).fontSize(15).maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(v.material + (v.filamentCode ? ' · #' + v.filamentCode : '')).fontSize(12).fontColor(D.muted)
-        if (this.ecosystem === Eco.AMS_COMPATIBLE) {
-          CapacityPill({ variant: v, capacity: this.capacities.get(v.id) })
-        }
-      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-    }.width('100%').padding(12).borderRadius(D.cardRadius)
-      .border({ width: 1, color: this.selected?.id === v.id ? D.brand : D.divider })
-      .backgroundColor(this.selected?.id === v.id ? D.brandTint : D.card)
-      .onClick(() => {
-        if (this.session.canSwitchSelection && !this.draft.saving) this.browse(v)
-        else if (this.session.isActive) this.resume()
-      })
+  aboutToAppear(): void { this.reload() }
+
+  @Monitor('results', 'ecosystem', 'capacities', 'selected', 'filters.expanded', 'budget', 'settings')
+  reload(): void { this.source.reload(this.results) }
+
+  @Monitor('active', 'budget', 'results', 'session.canSwitchSelection', 'session.phase', 'draft.saving')
+  syncPreview(): void {
+    if (!this.active || this.netHeight <= 0) return
+    this.splitChanged(this.budget.split)
+    if (!this.budget.split || !this.session.canSwitchSelection || this.draft.saving ||
+      (this.session.phase === WritePhase.Completed && this.selected)) return
+    if (!this.results.includes(this.selected?.id ?? '')) {
+      this.browse(this.variantMap.get(this.results[0]))
+    }
+  }
+
+  private choose(v: FilamentVariant): void {
+    if (!this.session.canSwitchSelection || this.draft.saving) return
+    this.filters.anchor = v.id
+    if (this.budget.split) this.browse(v)
+    else this.pick(v)
   }
 
   @Builder
   master() {
-    Column({ space: 10 }) {
-      if (this.budget.inlineToolbar && this.ecosystem === Eco.AMS_COMPATIBLE && this.catalog.length > 0) {
-        Row({ space: 12 }) {
-          Column() { this.searchBox() }.layoutWeight(1)
-          Column() {
-            SegmentedToggle({
-              leftLabel: $r('app.string.catalog_filter_all', this.catalog.length),
-              rightLabel: $r('app.string.catalog_filter_writable', this.writableCount),
-              selectedIndex: this.writableOnly,
-              onSelect: (idx: number) => {
-                this.writableOnly = idx
+    Column({ space: 8 }) {
+      CatalogToolbar({ filters: this.filters, total: this.catalog.length, count: this.results.length,
+        available: this.available.length, dynamic: this.capacities.size > 0, ams: this.ecosystem === Eco.AMS_COMPATIBLE,
+        compact: this.netHeight < 400, categories: this.categories, materials: this.materials,
+        showMaterials: this.budget.left >= 432 && this.netHeight >= 500 && this.layout.safeTopVp +
+          this.studio.header + (this.ecosystem === Eco.AMS_COMPATIBLE ? 168 : 112) <= 230,
+        retry: () => this.intents.refresh() })
+      if (!this.filters.expanded) {
+        if (this.results.length) {
+          List({ scroller: this.scroller, space: D.gap, initialIndex: Math.max(0, this.results.indexOf(this.filters.anchor)) }) {
+            LazyForEach(this.source, (id: string) => {
+              ListItem() {
+                if (this.variantMap.has(id)) {
+                  SampleCard({ variant: this.variantMap.get(id)!, selected: this.selected?.id === id,
+                    wide: this.budget.lanes > 1, ecosystem: this.ecosystem, capacity: this.capacities.get(id),
+                    select: () => this.choose(this.variantMap.get(id)!) })
+                }
               }
-            })
-          }.width(Math.max(244, Math.round((this.budget.left - 12) * 0.49)))
-        }.width('100%').alignItems(VerticalAlign.Center)
-      } else {
-        this.searchBox()
-        if (this.ecosystem === Eco.AMS_COMPATIBLE && this.catalog.length > 0) {
-          SegmentedToggle({
-            leftLabel: $r('app.string.catalog_filter_all', this.catalog.length),
-            rightLabel: $r('app.string.catalog_filter_writable', this.writableCount),
-            selectedIndex: this.writableOnly,
-            onSelect: (idx: number) => {
-              this.writableOnly = idx
-            }
-          })
+            }, (id: string) => id)
+          }.lanes(this.budget.lanes, D.gap).width('100%').layoutWeight(1).cachedCount(2)
+            .onScrollIndex((first: number) => { this.filters.anchor = this.results[first] ?? '' })
+        } else {
+          Column({ space: D.gap }) {
+            Text($r('app.string.no_results')).fontColor(D.muted)
+            Button($r('app.string.clear_filters')).backgroundColor(D.brandTint).fontColor(D.brandText)
+              .height(48).onClick(() => this.filters.clear())
+          }.width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
         }
       }
-
-      Filters({
-        options: materials,
-        selected: this.material,
-        choose: (s: string) => {
-          this.material = this.material === s ? '' : s
-          this.subMaterial = ''
-        }
-      })
-
-      if (this.subMaterials.length > 0) {
-        Filters({
-          options: this.subMaterials,
-          selected: this.subMaterial,
-          choose: (s: string) => {
-            this.subMaterial = this.subMaterial === s ? '' : s
-          }
-        })
-      }
-
-      if (this.results.length === 0) {
-        Column({ space: 12 }) {
-          DetailText({ text: $r('app.string.no_results') })
-          if (this.query || this.material || this.subMaterial || this.writableOnly === 1) {
-            Button($r('app.string.clear_filters'))
-              .height(40)
-              .padding({ left: 20, right: 20 })
-              .fontSize(14)
-              .fontWeight(600)
-              .fontColor(D.brandText)
-              .backgroundColor(D.brandTint)
-              .borderRadius(D.pill)
-              .onClick(() => this.clearAll())
-          }
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
-      } else {
-        List({ space: D.gap }) {
-          ForEach(this.results, (variant: FilamentVariant) => {
-            ListItem() {
-              if (this.split) {
-                this.masterCard(variant)
-              } else {
-                CatalogVariantCard({
-                  variant: variant,
-                  ecosystem: this.ecosystem,
-                  capacity: this.capacities.get(variant.id),
-                  closestWritable: variant.closestWritableVariantId
-                    ? this.variantMap.get(variant.closestWritableVariantId) : undefined,
-                  pick: (v: FilamentVariant) => {
-                    if (this.session.isActive) this.resume()
-                    else this.pick(v)
-                  }
-                })
-              }
-            }
-          }, (variant: FilamentVariant) => variant.id + '-' + this.ecosystem + '-' + this.split)
-        }
-        .lanes(this.budget.lanes, D.gap)
-        .layoutWeight(1)
-        .width('100%')
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
-        .padding({ bottom: 16 })
-      }
-    }
-    .width(this.budget.left)
-    .height('100%')
+    }.width(this.budget.left).height('100%')
   }
 
   build() {
     Row({ space: 16 }) {
       this.master()
-      if (this.split) {
-        Column({ space: 8 }) {
+      if (this.budget.split) {
+        Column() {
           if (this.session.isActive && this.session.ownerTab !== 1) {
-            DetailText({ text: $r('app.string.studio_selection_locked') })
-          } else if (this.selected && (this.session.isActive || this.results.length)) {
-            TapWriteWorkbench({ device: () => this.device(), variant: this.selected, settings: this.settings, draft: this.draft,
+            Text($r('app.string.studio_selection_locked')).fontColor(D.muted)
+          } else if (this.selected) {
+            TapWriteWorkbench({ variant: this.selected, settings: this.settings, draft: this.draft,
               session: this.session, hardware: this.hardware, intents: this.intents, inline: true,
-              capacity: this.capacities.get(this.selected.id),
-              closest: this.variantMap.get(this.selected.closestWritableVariantId ?? '') })
+              manualReady: this.manualReady, capacity: this.capacities.get(this.selected.id), closest: this.closest })
           } else {
-            DetailText({ text: $r('app.string.no_results') })
-            Button($r('app.string.clear_filters')).onClick(() => this.clearAll())
+            StudioGlyph({ icon: Glyph.Palette, diameter: 48, tint: D.tertiary })
           }
         }.width(this.budget.right).height('100%').padding(16).justifyContent(FlexAlign.Center)
-          .backgroundColor(D.card).borderRadius(D.groupRadius).border({ width: 0.5, color: D.divider })
+          .backgroundColor(D.card).borderRadius(D.groupRadius)
       }
-    }.width('100%').height('100%').alignItems(VerticalAlign.Top)
-    .onAreaChange((_old: Area, area: Area) => {
-      this.netHeight = Number(area.height) - (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0)
-      this.syncPreview()
-    })
-    .padding({
-      left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp, this.layout.winHeightVp) + this.layout.safeLeftVp,
-      right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp, this.layout.winHeightVp) + this.layout.safeRightVp,
-      top: 6, bottom: useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0
-    })
+    }.width('100%').height('100%').justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Top)
+      .padding({ left: this.studio.margin + this.layout.safeLeftVp, right: this.studio.margin + this.layout.safeRightVp,
+        bottom: this.studio.rail ? this.layout.safeBottomVp : 0 })
+      .onAreaChange((_old: Area, area: Area) => {
+        this.netHeight = Number(area.height) - (this.studio.rail ? this.layout.safeBottomVp : 0)
+        this.syncPreview()
+      })
   }
 }

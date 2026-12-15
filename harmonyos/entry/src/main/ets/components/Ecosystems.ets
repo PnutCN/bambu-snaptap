@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { PrinterEcosystem as Eco, TagChipFamily as Chip } from './UiModels'
+import { PrinterEcosystem as Eco, TagChipFamily as Chip, ecosystemMetadata } from '../nfc/PrinterEcosystem'
 
 export interface Protocol {
   id: Eco
@@ -10,27 +10,32 @@ export interface Protocol {
   open: boolean
 }
 
+function entry(id: Eco, badge: string, name: Resource, note: Resource): Protocol {
+  const meta = ecosystemMetadata(id)
+  return { id: id, badge: badge, name: name, note: note, chip: meta.chipFamily, open: meta.isOpenStandard }
+}
+
+export function capability(id: Eco): Resource {
+  const meta = ecosystemMetadata(id)
+  if (meta.isReadOnlyOnStockFirmware) return $r('app.string.capacity_read_only')
+  if (meta.supportsRemainingWeight) return $r('app.string.eco_remaining')
+  if (!meta.supportsFreeWrite) return $r('app.string.eco_migration')
+  if (meta.supportsDualTag) return $r('app.string.eco_dual')
+  if (id === Eco.QIDI_BOX || id === Eco.OPEN_SPOOL) return $r('app.string.eco_weight_local')
+  return $r('app.string.eco_single')
+}
+
 export const protocols: Protocol[] = [
-  { id: Eco.AMS_COMPATIBLE, badge: 'AMS', chip: Chip.MIFARE_CLASSIC_1K,
-    name: $r('app.string.protocol_ams'), note: $r('app.string.note_ams'), open: false },
-  { id: Eco.CREALITY_CFS, badge: 'CFS', chip: Chip.MIFARE_CLASSIC_1K,
-    name: $r('app.string.protocol_cfs'), note: $r('app.string.note_cfs'), open: false },
-  { id: Eco.ANYCUBIC_ACE, badge: 'ACE', chip: Chip.NTAG_21X,
-    name: $r('app.string.protocol_ace'), note: $r('app.string.note_ace'), open: false },
-  { id: Eco.QIDI_BOX, badge: 'QIDI', chip: Chip.MIFARE_CLASSIC_1K,
-    name: $r('app.string.protocol_qidi'), note: $r('app.string.note_qidi'), open: false },
-  { id: Eco.ELEGOO, badge: 'ELEGOO', chip: Chip.NTAG_21X,
-    name: $r('app.string.protocol_elegoo'), note: $r('app.string.note_elegoo'), open: false },
-  { id: Eco.SNAPMAKER_U1, badge: 'U1', chip: Chip.MIFARE_CLASSIC_1K,
-    name: $r('app.string.protocol_u1'), note: $r('app.string.note_u1'), open: false },
-  { id: Eco.OPEN_PRINT_TAG, badge: 'OpenPrintTag', chip: Chip.ISO_15693_NFCV,
-    name: $r('app.string.protocol_opt'), note: $r('app.string.note_opt'), open: true },
-  { id: Eco.OPEN_TAG_3D, badge: 'OpenTag3D', chip: Chip.NTAG_21X,
-    name: $r('app.string.protocol_ot3d'), note: $r('app.string.note_ot3d'), open: true },
-  { id: Eco.OPEN_SPOOL, badge: 'OpenSpool', chip: Chip.NTAG_21X,
-    name: $r('app.string.protocol_spool'), note: $r('app.string.note_spool'), open: true },
-  { id: Eco.TIGER_TAG, badge: 'TigerTag', chip: Chip.NTAG_21X,
-    name: $r('app.string.protocol_tiger'), note: $r('app.string.note_tiger'), open: true }
+  entry(Eco.AMS_COMPATIBLE, 'AMS', $r('app.string.protocol_ams'), $r('app.string.note_ams')),
+  entry(Eco.CREALITY_CFS, 'CFS', $r('app.string.protocol_cfs'), $r('app.string.note_cfs')),
+  entry(Eco.ANYCUBIC_ACE, 'ACE', $r('app.string.protocol_ace'), $r('app.string.note_ace')),
+  entry(Eco.QIDI_BOX, 'QIDI', $r('app.string.protocol_qidi'), $r('app.string.note_qidi')),
+  entry(Eco.ELEGOO, 'ELEGOO', $r('app.string.protocol_elegoo'), $r('app.string.note_elegoo')),
+  entry(Eco.SNAPMAKER_U1, 'U1', $r('app.string.protocol_u1'), $r('app.string.note_u1')),
+  entry(Eco.OPEN_PRINT_TAG, 'OpenPrintTag', $r('app.string.protocol_opt'), $r('app.string.note_opt')),
+  entry(Eco.OPEN_TAG_3D, 'OpenTag3D', $r('app.string.protocol_ot3d'), $r('app.string.note_ot3d')),
+  entry(Eco.OPEN_SPOOL, 'OpenSpool', $r('app.string.protocol_spool'), $r('app.string.note_spool')),
+  entry(Eco.TIGER_TAG, 'TigerTag', $r('app.string.protocol_tiger'), $r('app.string.note_tiger'))
 ]
 
 export function protocol(id: Eco): Protocol {

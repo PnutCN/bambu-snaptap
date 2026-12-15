@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { HardwareState, PrinterEcosystem as Eco, TagChipFamily } from './UiModels'
-import type { FilamentVariant, SpoolRecord, VariantCapacity } from './UiModels'
+import { HardwareState, PrinterEcosystem as Eco, TagChipFamily, TagAction, canAllocate } from './UiModels'
+import type { AppSettings, FilamentVariant, SpoolRecord, UnifiedDecodedTag, VariantCapacity } from './UiModels'
+import { searchText } from './CatalogData'
+import { WritePhase as Phase } from '../app/WriteSession'
+import type { WriteSessionView } from '../app/WriteSession'
 import { ecosystemMetadata } from '../nfc/PrinterEcosystem'
 
 export interface FilamentNames {
@@ -116,6 +119,7 @@ export interface FilamentColor {
 }
 
 export function filamentColor(raw: string, fallbackAlpha: number = 255): FilamentColor | undefined {
+  if (typeof raw !== 'string') return undefined
   const hex = raw.trim().replace(/^#/, '')
   if (!/^[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(hex)) return undefined
   const alpha = hex.length === 8 ? parseInt(hex.slice(6), 16) :
@@ -124,4 +128,85 @@ export function filamentColor(raw: string, fallbackAlpha: number = 255): Filamen
   const css = 'rgba(' + parseInt(rgb.slice(0, 2), 16) + ',' + parseInt(rgb.slice(2, 4), 16) + ',' +
     parseInt(rgb.slice(4, 6), 16) + ',' + alpha / 255 + ')'
   return { css: css, argb: '#' + alpha.toString(16).padStart(2, '0') + rgb, translucent: alpha < 255 }
+}
+
+export function availableInCatalog(v: FilamentVariant, caps: Map<string, VariantCapacity>): boolean {
+  return caps.size ? capacityPresentation(v, caps.get(v.id), Eco.AMS_COMPATIBLE).allocatable : v.isWritable
+}
+
+export function closestAvailable(v: FilamentVariant, target: FilamentVariant | undefined,
+  cap: VariantCapacity | undefined): boolean {
+  return !!target && target.id !== v.id && v.closestWritableVariantId === target.id &&
+    capacityPresentation(target, cap, Eco.AMS_COMPATIBLE).allocatable
+}
+
+export function adjustedRemaining(weight: number, remaining: number, next: number): number {
+  return remaining === weight ? next : Math.max(0, Math.min(remaining, next))
+}
+
+export type WriteBlock = 'none' | 'settings' | 'legacy' | 'hardware' | 'readOnly' | 'catalog' | 'capacity' | 'single' | 'full'
+
+export function writeBlock(settings: AppSettings, hardware: HardwareState, variant: FilamentVariant,
+  cap: VariantCapacity | undefined, count: number, continuing: boolean): WriteBlock {
+  const eco = settings.selectedEcosystemId
+  if (ecosystemMetadata(eco).isReadOnlyOnStockFirmware) return 'readOnly'
+  if (hardwareStatus(hardware, eco) !== HardwareState.Ready) return 'hardware'
+  if (continuing) return 'none'
+  if (settings.cuidAccessMode === 'FULL_LOCK_07878F') return 'legacy'
+  if (eco !== Eco.AMS_COMPATIBLE) return 'none'
+  const view = capacityPresentation(variant, cap, eco)
+  if (view.kind === 'catalog') return 'catalog'
+  if (view.kind === 'unknown') return 'capacity'
+  if (canAllocate(eco, variant, count, cap, false)) return 'none'
+  return count === 2 && view.single ? 'single' : 'full'
+}
+
+export function confirmationKey(session: WriteSessionView, variantId: string, target: string = ''): string {
+  return [session.sessionId, session.operationId, String(session.tapEpoch), session.phase,
+    String(session.completedSides), session.overwriteUid, variantId, target].join('|')
+}
+
+export function canSubmitPhase(phase: Phase, overwrite: string, confirmed?: string): boolean {
+  if (phase === Phase.ConfirmOverwrite) return !!overwrite && confirmed === overwrite
+  return !confirmed && (phase === Phase.Idle || phase === Phase.AwaitingSideTwo || phase === Phase.AwaitingRetapSameTag)
+}
+
+export function allowManagement(tag: UnifiedDecodedTag, settings: AppSettings, action: TagAction): boolean {
+  if (action === TagAction.Backup) return true
+  return tag.ecosystem === Eco.AMS_COMPATIBLE && settings.selectedEcosystemId === tag.ecosystem &&
+    settings.cuidAccessMode !== 'FULL_LOCK_07878F' && settings.tagType === 'CUID' &&
+    !tag.isReadOnlyStockSignature && (action === TagAction.Wipe ? tag.canWipeCuid === true : tag.canRestoreCuid === true)
+}
+
+export function sectorGridAvailable(tag: UnifiedDecodedTag): boolean {
+  return tag.techLabel === TagChipFamily.MIFARE_CLASSIC_1K && tag.sectorModes?.length === 16 &&
+    tag.sectorModes.every((mode: string) => typeof mode === 'string')
+}
+
+export function sectorKind(raw: string): string {
+  const code = raw.replace(/\s/g, '').toUpperCase()
+  return ['878787', '8F0787', 'FF0780', '07878F', 'LOCKED'].includes(code) ? code : 'UNKNOWN'
+}
+
+export function matchesSpool(r: SpoolRecord, variant: FilamentVariant | undefined, protocolName: string, query: string): boolean {
+  const q = query.trim().toLowerCase()
+  if (!q) return true
+  return [r.category, r.material, r.variantId, r.protocolId, protocolName, r.note ?? '',
+    r.writtenUids?.join(' ') ?? '', variant ? searchText(variant) : ''].join(' ').toLowerCase().includes(q)
+}
+
+export function formattedGrams(value: number): string {
+  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ') + ' g'
+}
+
+export interface PendingTag {
+  state: string
+  suffix: string
+}
+
+export function pendingTags(raw: string): PendingTag[] {
+  return raw.split(',').map((part: string): PendingTag => {
+    const fields = part.trim().split(' …')
+    return { state: fields[0], suffix: /^[0-9a-fA-F]{4}$/.test(fields[1] ?? '') ? fields[1] : '' }
+  })
 }

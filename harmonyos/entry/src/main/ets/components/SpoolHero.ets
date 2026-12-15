@@ -8,36 +8,55 @@ import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
 
 @ComponentV2
 export struct SpoolHero {
-  @Require @Param variant: FilamentVariant
+  @Param variant: FilamentVariant | undefined = undefined
   @Param compact: boolean = false
-  @Param actualColors: string[] = []
+  // An empty array explicitly means that no color was decoded.
+  @Param actualColors: string[] | undefined = undefined
+  @Param primary: ResourceStr = ''
+  @Param identityId: string = ''
+  @Param material: string = ''
   @Local private available: number = 320
 
-  private colors(): string[] { return this.actualColors.length ? this.actualColors : this.variant.colorHexes }
+  private colors(): string[] { return this.actualColors ?? this.variant?.colorHexes ?? [] }
 
   private diameter(): number { return this.compact ? 100 : Math.max(104, Math.min(this.available * 0.36, 160)) }
 
+  private type(): string {
+    if (!this.actualColors) return this.variant?.colorType ?? 'solid'
+    return this.actualColors.length > 2 ? 'multi' : this.actualColors.length === 2 ? 'dual' : 'solid'
+  }
+
   @Builder
   spool() {
-    FilamentVisual({ mode: 'hero', variantId: this.variant.id, colorsHex: this.colors(),
-      colorType: this.variant.colorType, finish: this.variant.finish, alphaValue: this.actualColors.length ? 255 : this.variant.alpha,
+    FilamentVisual({ mode: 'hero', variantId: this.identityId || this.variant?.id || '', colorsHex: this.colors(),
+      colorType: this.type(), finish: this.variant?.finish ?? 'basic',
+      alphaValue: this.actualColors ? 255 : this.variant?.alpha ?? 255,
       visualWidth: this.diameter(), visualHeight: this.diameter() * 0.8 })
   }
 
   @Builder
   identity() {
     Column({ space: 4 }) {
-      Text(localizedName(this.variant)).fontSize(D.title).fontWeight(FontWeight.Bold).fontColor(D.ink)
-      if (secondaryName(this.variant)) {
+      Text(this.primary || (this.variant ? localizedName(this.variant) : this.material))
+        .fontSize(D.title).fontWeight(FontWeight.Bold).fontColor(D.ink)
+      if (this.variant && this.primary !== '') {
+        Text(localizedName(this.variant)).fontSize(D.body).fontColor(D.ink)
+      }
+      if (this.variant && secondaryName(this.variant)) {
         Text(secondaryName(this.variant)).fontSize(D.body).fontColor(D.muted)
       }
-      Text(this.variant.material + (this.variant.filamentCode ? ' · #' + this.variant.filamentCode : ''))
-        .fontSize(D.body).fontColor(D.muted).fontFeature(D.tabularFeature)
+      if (this.material || (this.variant && !this.primary)) {
+        Text(this.material || (this.variant?.material ?? '') +
+          (this.variant?.filamentCode ? ' · #' + this.variant.filamentCode : ''))
+          .fontSize(D.body).fontColor(D.muted).fontFeature(D.tabularFeature)
+      }
       Row({ space: 4 }) {
         ForEach(this.colors().slice(0, 4), (hex: string) => {
-          SwatchDot({ hex: hex, diameter: 16, alphaValue: this.actualColors.length ? 255 : this.variant.alpha })
-        })
-        Text(finishLabel(this.variant.finish)).fontSize(D.micro).fontColor(D.muted)
+          SwatchDot({ hex: hex, diameter: 16, alphaValue: this.actualColors ? 255 : this.variant?.alpha ?? 255 })
+        }, (hex: string, index: number) => String(index) + hex)
+        if (this.variant) {
+          Text(finishLabel(this.variant.finish)).fontSize(D.micro).fontColor(D.muted)
+        }
       }
     }.width('100%').alignItems(HorizontalAlign.Start)
   }

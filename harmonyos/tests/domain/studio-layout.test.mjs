@@ -112,3 +112,27 @@ test('whole pages fit every row, reserve gaps, and never assume a partial row', 
     assert.ok(k === 3 || (k + 1) * (Math.max(64,row) + 8) - 8 > height)
   }
 })
+
+test('D/E pages collapse independently above the camera controls and keyboard', () => {
+  const window = metrics(1061,744)
+  for (const [height,catalog,inspector,ledger] of [
+    [407,false,false,false],[408,false,true,false],[447,false,true,false],[448,true,true,true]
+  ]) {
+    const s = resolveStudioLayout(window,{left:84,top:0,width:977,height})
+    assert.deepEqual([s.catalog.split,s.inspector.split,s.ledger.split],[catalog,inspector,ledger])
+  }
+  const hover = resolveStudioLayout(fold(717,310,350))
+  for (const page of [hover.catalog,hover.ledger,hover.inspector]) assert.equal(page.split,false)
+})
+
+test('settings and workbench handoff respect safe widths and font-scale thresholds', () => {
+  const normal = resolveStudioLayout(metrics(717,781))
+  const large = resolveStudioLayout(metrics(717,781),undefined,1.45)
+  for (const key of ['catalog','inspector','ledger']) {
+    assert.equal(normal[key].split,true)
+    assert.equal(large[key].split,false)
+    assert.equal(large[key].left,669)
+  }
+  const inset = resolveStudioLayout(metrics(717,781,{safeLeftVp:10,safeRightVp:10}))
+  assert.deepEqual([inset.catalog.split,inset.inspector.split,inset.ledger.split],[true,false,true])
+})

@@ -90,3 +90,93 @@ test('theme and locale tables keep identical keys, Chinese fallback and English 
   assert.deepEqual(Object.keys(base).sort(),Object.keys(en).sort())
   for (const row of Object.values(en)) assert.doesNotMatch(row,/\p{Script=Han}/u)
 })
+
+import { adjustedRemaining, allowManagement, availableInCatalog, canSubmitPhase, closestAvailable, confirmationKey,
+  formattedGrams, matchesSpool, pendingTags, sectorGridAvailable, sectorKind, writeBlock }
+  from '../../entry/src/main/ets/components/StudioPresentation.ets'
+import { defaults, TagAction, TagChipFamily } from '../../entry/src/main/ets/components/UiModels.ets'
+import { WritePhase } from '../../entry/src/main/ets/app/WriteSession.ets'
+
+test('catalog filter and near-color promotion distinguish static data from allocatable stock', () => {
+  const v = catalog.variants.find(v => v.isWritable)
+  const origin = {...v,id:'source',isWritable:false,closestWritableVariantId:v.id}
+  const empty = {maxNewSingleTagSpools:0,maxNewDualTagSpools:0}
+  const single = {...empty,maxNewSingleTagSpools:1}
+  assert.equal(availableInCatalog(v,new Map()),true)
+  assert.equal(availableInCatalog(origin,new Map()),false)
+  assert.equal(availableInCatalog(v,new Map([[v.id,empty]])),false)
+  assert.equal(availableInCatalog(v,new Map([[v.id,single]])),true)
+  assert.equal(closestAvailable(origin,v,single),true)
+  for (const [target,cap] of [[v,empty],[v,undefined],[origin,single],[undefined,single],
+    [{...v,id:'other'},single],[{...v,isWritable:false},single]]) assert.equal(closestAvailable(origin,target,cap),false)
+})
+
+test('write gate honors hardware, U1, legacy media and single-only capacity without blocking held spools', () => {
+  const v = catalog.variants.find(v => v.isWritable)
+  const cap = {maxNewSingleTagSpools:1,maxNewDualTagSpools:0}
+  const gate = (settings={}, hardware=State.Ready, count=2, held=false, capacity=cap) =>
+    writeBlock({...defaults(),...settings},hardware,v,capacity,count,held)
+  assert.equal(gate(),'single')
+  assert.equal(gate({},State.Ready,1),'none')
+  assert.equal(gate({},State.Ready,2,true),'none')
+  assert.equal(gate({},State.Ready,2,false,{...cap,maxNewSingleTagSpools:0}),'full')
+  assert.equal(writeBlock(defaults(),State.Ready,v,undefined,1,false),'capacity')
+  assert.equal(gate({selectedEcosystemId:Eco.SNAPMAKER_U1}),'readOnly')
+  assert.equal(gate({cuidAccessMode:'FULL_LOCK_07878F'}),'legacy')
+  for (const hw of [State.NoHardware,State.NoClassic,State.Disabled,State.Unknown]) {
+    assert.equal(gate({},hw,1,true),'hardware')
+  }
+  assert.equal(gate({selectedEcosystemId:Eco.OPEN_PRINT_TAG},State.NoClassic,1),'none')
+})
+
+test('overwrite confirmation binds the complete UID and every session identity, including the target spool', () => {
+  const state = {phase:'ConfirmOverwrite',sessionId:'session',operationId:'operation',tapEpoch:1,
+    completedSides:0,overwriteUid:'0011AABB'}
+  const key = confirmationKey(state,'v','r')
+  for (const field of Object.keys(state)) assert.notEqual(confirmationKey({...state,[field]:'other'},'v','r'),key)
+  assert.notEqual(confirmationKey(state,'v','other'),key)
+  assert.notEqual(confirmationKey(state,'other','r'),key)
+  for (const phase of Object.values(WritePhase)) {
+    assert.equal(canSubmitPhase(phase,state.overwriteUid),['Idle','AwaitingSideTwo','AwaitingRetapSameTag'].includes(phase))
+    assert.equal(canSubmitPhase(phase,state.overwriteUid,'AABB'),false)
+    assert.equal(canSubmitPhase(phase,state.overwriteUid,'0011AABB'),phase==='ConfirmOverwrite')
+  }
+})
+
+test('weight changes preserve full or zero, clamp real readings, and never fabricate extra mass', () => {
+  for (const [previous,left,next,want] of [[500,500,900,900],[200,0,300,0],[1000,600,400,400],[500,100,900,100]]) {
+    assert.equal(adjustedRemaining(previous,left,next),want)
+  }
+  assert.equal(formattedGrams(1000),'1 000 g')
+})
+
+test('management requires current AMS CUID permission and a real Classic 1K sector projection', () => {
+  const tag = {ecosystem:Eco.AMS_COMPATIBLE,techLabel:TagChipFamily.MIFARE_CLASSIC_1K,sectorModes:Array(16).fill('878787'),
+    canRestoreCuid:true,canWipeCuid:true,isReadOnlyStockSignature:false}
+  const cfg = {...defaults(),tagType:'CUID'}
+  assert.equal(sectorGridAvailable(tag),true)
+  for (const n of [0,15,17]) assert.equal(sectorGridAvailable({...tag,sectorModes:Array(n)}),false)
+  assert.equal(sectorGridAvailable({...tag,techLabel:TagChipFamily.NTAG_21X}),false)
+  assert.equal(sectorKind('8f 07 87'),'8F0787')
+  for (const k of ['878787','FF0780','LOCKED','07878F']) assert.equal(sectorKind(k),k)
+  assert.equal(sectorKind('future'),'UNKNOWN')
+  for (const action of [TagAction.Wipe,TagAction.Restore]) {
+    assert.equal(allowManagement(tag,cfg,action),true)
+    assert.equal(allowManagement(tag,defaults(),action),false)
+    assert.equal(allowManagement(tag,{...cfg,selectedEcosystemId:Eco.OPEN_SPOOL},action),false)
+    assert.equal(allowManagement({...tag,isReadOnlyStockSignature:true},cfg,action),false)
+    assert.equal(allowManagement({...tag,canWipeCuid:false,canRestoreCuid:false},cfg,action),false)
+  }
+  assert.equal(allowManagement(tag,defaults(),TagAction.Backup),true)
+})
+
+test('ledger search covers bilingual data, protocol, notes and written UIDs without exposing full pending IDs', () => {
+  const v = catalog.variants.find(v=>v.nameZh && v.nameEn && v.filamentCode)
+  const r = {...spool,variantId:v.id,note:'Drawer 2',writtenUids:['AABBCCDD']}
+  for (const q of [v.id,v.nameZh,v.nameEn,v.filamentCode,'creality','bbcc','DRAWER']) {
+    assert.equal(matchesSpool(r,v,'Creality CFS',q),true)
+  }
+  assert.equal(matchesSpool(r,undefined,'','drawer'),true)
+  assert.deepEqual(pendingTags('IN_FLIGHT …AABB, SELF_TEST_PENDING …CCDD, FUTURE …00112233'),
+    [{state:'IN_FLIGHT',suffix:'AABB'},{state:'SELF_TEST_PENDING',suffix:'CCDD'},{state:'FUTURE',suffix:''}])
+})

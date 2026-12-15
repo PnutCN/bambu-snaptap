@@ -1141,3 +1141,47 @@ test('ledger Write Again opens a fresh owner-3 session using the record, preserv
   assert.equal(row.remainingWeightG,213)
   assert.deepEqual(r.settings(),original)
 })
+
+import { canSubmitPhase, writeBlock } from '../../entry/src/main/ets/components/StudioPresentation.ets'
+import { displaySettings, persistSettings } from '../../entry/src/main/ets/components/UiModels.ets'
+
+test('workbench preserves the held allocation and first UID across inline, hover and modal transitions', async t => {
+  const {r} = await setup(t)
+  const q = request(Eco.AMS_COMPATIBLE,{dualTagCount:2,sourceTab:1})
+  const first = await tap(r,r.write(q),new FakeMifareTagIo('FUID'))
+  assert.equal(first.status,WriteStatus.Success)
+  const {sessionId,operationId} = r.session
+  for (const host of ['inline','hoverLower','sheet','inline']) {
+    r.present(host)
+    assert.equal(r.session.sessionId,sessionId)
+    assert.equal(r.session.operationId,operationId)
+    assert.equal(r.session.firstUid,first.uidHex)
+    assert.equal(r.session.phase,'AwaitingSideTwo')
+    assert.equal(r.session.canSwitchSelection,false)
+    assert.equal(canSubmitPhase(r.session.phase,r.session.overwriteUid),true)
+    assert.equal(writeBlock(q.settings,r.hardware(),marine,{maxNewSingleTagSpools:0,maxNewDualTagSpools:0},2,true),'none')
+  }
+  const second = new FakeMifareTagIo('FUID')
+  second.blocks[0].set(bytes('0102030404'))
+  const result = await tap(r,r.write({...q,tagIndex:2,previousUid:first.uidHex}),second)
+  assert.equal(result.status,WriteStatus.Success)
+  assert.equal(result.record.spoolId,first.record.spoolId)
+  assert.equal(result.record.tagCount,2)
+  assert.equal(canSubmitPhase(r.session.phase,r.session.overwriteUid),false)
+})
+
+test('settings edits keep stored historical full lock until an explicit supported media choice', async t => {
+  const old = {...defaults(),tagType:'CUID',cuidAccessMode:'FULL_LOCK_07878F'}
+  const store = new InMemorySettingsStore(old)
+  const r = new SpoolSnapTapRuntime(new InMemorySpoolLedger(),store,new NfcReaderBridge(),catalog,dumps)
+  await r.initialize()
+  t.after(()=>r.pauseForBackground())
+  const settings = await displaySettings(r.settings(),store)
+  assert.deepEqual(settings,old)
+  assert.equal(writeBlock(settings,HardwareState.Ready,marine,undefined,1,false),'legacy')
+  await persistSettings({...settings,soundEnabled:false},r,store)
+  assert.deepEqual(await store.getSettings(),{...old,soundEnabled:false})
+  await persistSettings({...settings,cuidAccessMode:'ORIGINAL_878787'},r,store)
+  assert.equal((await store.getSettings()).cuidAccessMode,'ORIGINAL_878787')
+  assert.equal(r.settings().cuidAccessMode,'ORIGINAL_878787')
+})

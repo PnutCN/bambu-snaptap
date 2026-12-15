@@ -10,6 +10,7 @@ export struct HeaderTail {
   @Require @Param ecosystem: Eco
   @Param camera: boolean = false
   @Param small: boolean = false
+  @Param handoff: boolean = false
   @Param resumeLabel: ResourceStr = ''
   @Event resume: () => void = () => {}
   @Event choose: () => void = () => {}
@@ -26,19 +27,21 @@ export struct HeaderTail {
         }.height(this.small ? 40 : 48).backgroundColor(this.camera ? D.cameraBrand : D.brandTint)
           .onClick(() => this.resume())
       } else {
-        Button({ type: ButtonType.Capsule }) {
-          Row({ space: 4 }) {
-            if (this.small || protocol(this.ecosystem).badge.length > 6) {
-              StudioGlyph({ icon: Glyph.Nfc, diameter: 18, tint: this.camera ? Color.White : D.brandText })
-            } else {
-              Text(protocol(this.ecosystem).badge).fontSize(D.body).fontWeight(FontWeight.Medium)
-                .fontColor(this.camera ? Color.White : D.brandText)
-            }
-            StudioGlyph({ icon: Glyph.Down, diameter: 16, tint: this.camera ? Color.White : D.brandText })
-          }.padding({ left: 10, right: 8 })
-        }.height(36).backgroundColor(this.camera ? D.cameraGlass : D.brandTint)
-          .responseRegion({ x: 0, y: this.small ? -2 : -6, width: '100%', height: this.small ? 40 : 48 })
-          .accessibilityText(protocol(this.ecosystem).name).onClick(() => this.choose())
+        if (!this.handoff) {
+          Button({ type: ButtonType.Capsule }) {
+            Row({ space: 4 }) {
+              if (this.small || protocol(this.ecosystem).badge.length > 6) {
+                StudioGlyph({ icon: Glyph.Nfc, diameter: 18, tint: this.camera ? Color.White : D.brandText })
+              } else {
+                Text(protocol(this.ecosystem).badge).fontSize(D.body).fontWeight(FontWeight.Medium)
+                  .fontColor(this.camera ? Color.White : D.brandText)
+              }
+              StudioGlyph({ icon: Glyph.Down, diameter: 16, tint: this.camera ? Color.White : D.brandText })
+            }.padding({ left: 10, right: 8 })
+          }.height(36).backgroundColor(this.camera ? D.cameraGlass : D.brandTint)
+            .responseRegion({ x: 0, y: this.small ? -2 : -6, width: '100%', height: this.small ? 40 : 48 })
+            .accessibilityText(protocol(this.ecosystem).name).onClick(() => this.choose())
+        }
         Button({ type: ButtonType.Circle }) {
           StudioGlyph({ icon: Glyph.Settings, tint: this.camera ? Color.White : D.ink })
         }.width(this.small ? 40 : 48).height(this.small ? 40 : 48)
@@ -58,6 +61,7 @@ export struct StudioHeader {
   @Param headerHeight: number = 56
   @Param showStatus: boolean = false
   @Param workbenchLocked: boolean = false
+  @Param handoff: boolean = false
   @Param resumeLabel: ResourceStr = ''
   @Event resume: () => void = () => {}
   @Event device: (combined: boolean) => void = () => {}
@@ -72,7 +76,7 @@ export struct StudioHeader {
         .fontWeight(FontWeight.Bold).layoutWeight(1)
       if (this.workbenchLocked) {
         StudioGlyph({ icon: Glyph.Lock, tint: D.muted })
-      } else if (this.narrow() && this.resumeLabel === '') {
+      } else if (!this.handoff && this.narrow() && this.resumeLabel === '') {
         Button({ type: ButtonType.Circle }) {
           StudioGlyph({ icon: Glyph.Tools, tint: this.showStatus ? D.warningText : D.ink })
         }.width(48).height(48).backgroundColor(this.showStatus ? D.warningTint : D.card)
@@ -81,7 +85,7 @@ export struct StudioHeader {
         if (this.showStatus && this.resumeLabel === '') {
           HardwarePill({ state: this.state, brief: this.available < 600, open: () => this.device(false) })
         }
-        HeaderTail({ ecosystem: this.ecosystem, small: this.available < 320, resumeLabel: this.resumeLabel,
+        HeaderTail({ handoff: this.handoff, ecosystem: this.ecosystem, small: this.available < 320, resumeLabel: this.resumeLabel,
           resume: () => this.resume(), choose: () => this.choose(), settings: () => this.settings() })
       }
     }.width('100%').constraintSize({ minHeight: this.headerHeight })

@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   barHeight,
+  listLanes,
   resolveNavigationMode,
   resolvePaneBudget,
   resolveHoverLayout,
@@ -281,4 +282,16 @@ test('a catalog browse preview collapses silently, held operations follow the av
   assert.equal(catalogPresentation(false,true,true,false),'hoverLower')
   assert.equal(catalogPresentation(true,false,true,true),'inline')
   assert.equal(catalogPresentation(false,false,false,true),'sheet')
+})
+
+test('catalog and ledger keep their own minimum card widths with 12 vp gutters', () => {
+  for (const split of [false,true]) {
+    for (const [page,width] of [['Catalog',432],['Ledger',480]]) {
+      assert.equal(listLanes(page,width-1,split),1)
+      assert.equal(listLanes(page,width,split),2)
+      assert.equal(listLanes(page,539,split,1.151),1)
+      assert.equal(listLanes(page,540,split,1.45),2)
+      assert.equal(listLanes(page,4096,split,1.45),4)
+    }
+  }
 })

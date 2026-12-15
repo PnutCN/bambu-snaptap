@@ -2,7 +2,7 @@
 import { PrinterEcosystem } from '../nfc/PrinterEcosystem'
 import type { FilamentVariant, LabColor } from '../domain/CatalogModels'
 import type { MatchCandidate, MatchResult, SnapQuery } from '../domain/FilamentMatcher'
-import type { AppSettings as DomainSettings } from '../domain/SettingsModels'
+import type { AppSettings as DomainSettings, SettingsStore } from '../domain/SettingsModels'
 import type { VariantCapacity } from '../domain/UidAllocator'
 import type { WritePresentation, WriteSessionView } from '../app/WriteSession'
 import type { WindowLayoutMetrics } from '../theme/BreakpointSystem'
@@ -56,7 +56,20 @@ export function defaults(): AppSettings {
   }
 }
 
+// The runtime normalizes legacy ACLs for RF. Keep their original display and persistence
+// until an explicit media choice, including when changing only feedback or ecosystem.
+export async function displaySettings(current: AppSettings, store: SettingsStore): Promise<AppSettings> {
+  const original = await store.getSettings()
+  return cloneSettings(current, { cuidAccessMode: original.cuidAccessMode })
+}
+
+export async function persistSettings(next: AppSettings, port: SpoolActions, store: SettingsStore): Promise<void> {
+  if (next.cuidAccessMode === 'FULL_LOCK_07878F') await store.saveSettings(next)
+  else await port.saveSettings(next)
+}
+
 export function mediaLabel(settings: AppSettings): string {
+  if (settings.cuidAccessMode === 'FULL_LOCK_07878F') return 'CUID · 07 87 8F'
   if (settings.tagType === 'FUID') {
     return MODES[0]
   }
@@ -176,6 +189,11 @@ export class WriteDraft {
   @Trace count: number = 1
   @Trace saving: boolean = false
   @Trace targetSpoolId?: string
+  @Trace manualFailed: boolean = false
+  @Trace mediaOpen: boolean = false
+  @Trace mediaUnknown: boolean = false
+  @Trace settingsFailed: boolean = false
+  @Trace endingFailed: boolean = false
 }
 
 export interface WriteIntents {
@@ -236,7 +254,9 @@ export function recentBackups(values: string[]): BackupSummary[] {
       const data = JSON.parse(value) as BackupHeader
       const id = data.profile.uidHex
       if (typeof id !== 'string' || !/^[a-fA-F0-9]{8,32}$/.test(id)) return
-      rows.push({ index: index, time: data.createdAt ?? 0, ecosystem: data.profile.ecosystem, suffix: id.slice(-4) })
+      if (!Number.isFinite(data.createdAt) || !data.createdAt || data.createdAt <= 0 || data.createdAt > 8640000000000000 ||
+        typeof data.profile.ecosystem !== 'string' || !data.profile.ecosystem.trim()) return
+      rows.push({ index: index, time: data.createdAt, ecosystem: data.profile.ecosystem, suffix: id.slice(-4) })
     } catch {
       // A malformed snapshot must never become the fallback summary.
     }
@@ -281,5 +301,86 @@ export class LedgerNotes {
     } finally {
       draft.saving = false
     }
+  }
+}
+
+// LazyForEach keys are identities only. Cards read the current projection from the owning tab.
+export class StudioDataSource implements IDataSource {
+  private ids: string[] = []
+  private listeners: DataChangeListener[] = []
+
+  totalCount(): number { return this.ids.length }
+  getData(index: number): string { return this.ids[index] }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (!this.listeners.includes(listener)) this.listeners.push(listener)
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const index = this.listeners.indexOf(listener)
+    if (index >= 0) this.listeners.splice(index, 1)
+  }
+
+  reload(ids: string[]): void {
+    this.ids = ids
+    for (const listener of this.listeners.slice()) listener.onDataReloaded()
+  }
+}
+
+@ObservedV2
+export class CatalogFilters {
+  @Trace query: string = ''
+  @Trace category: string = ''
+  @Trace material: string = ''
+  @Trace available: boolean = false
+  @Trace expanded: boolean = false
+  anchor: string = ''
+
+  clear(): void {
+    this.query = ''
+    this.category = ''
+    this.material = ''
+    this.available = false
+    this.expanded = false
+    this.anchor = ''
+  }
+}
+
+@ObservedV2
+export class LedgerBrowse {
+  @Trace selected: string = ''
+  @Trace detail: boolean = false
+  @Trace query: string = ''
+  @Trace empty: boolean = false
+  @Trace protocolId: string = ''
+  @Trace filtering: boolean = false
+  anchor: string = ''
+
+  resetFilters(): void {
+    this.query = ''
+    this.protocolId = ''
+    this.filtering = false
+    this.anchor = ''
+  }
+
+  showNew(id: string): void {
+    this.resetFilters()
+    this.empty = false
+    this.selected = id
+    this.detail = true
+  }
+}
+
+@ObservedV2
+export class SettingsRoute {
+  @Trace notice: boolean = false
+  @Trace license: boolean = false
+  @Trace document: number = -1
+
+  back(): boolean {
+    if (this.document !== -1) this.document = -1
+    else if (this.notice) this.notice = false
+    else return false
+    return true
   }
 }

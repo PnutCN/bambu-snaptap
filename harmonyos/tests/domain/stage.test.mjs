@@ -411,3 +411,51 @@ test('a rotated raw sensor capture on API 15 converts once while an already orie
   }
   assert.deepEqual(rotations,[270])
 })
+
+import { StudioDataSource, LedgerBrowse, CatalogFilters, SettingsRoute } from '../../entry/src/main/ets/components/UiModels.ets'
+
+test('virtualized lists deliver reloads even when only selection or capacity changes', () => {
+  const source = new StudioDataSource(), snapshots = []
+  const listener = {onDataReloaded: () =>
+    snapshots.push(Array.from({length:source.totalCount()}, (_,i) => source.getData(i)))}
+  source.registerDataChangeListener(listener)
+  source.registerDataChangeListener(listener)
+  for (const rows of [['a','b'],['a','b'],['b'],['c'],[]]) source.reload(rows)
+  source.unregisterDataChangeListener(listener)
+  source.reload(['d'])
+  assert.deepEqual(snapshots,[['a','b'],['a','b'],['b'],['c'],[]])
+  assert.equal(source.getData(0),'d')
+})
+
+test('new manual records open their detail even after browsing empty filtered history', () => {
+  const state = Object.assign(new LedgerBrowse(),{query:'PETG',empty:true,selected:'old',
+    protocolId:'OPEN_SPOOL',filtering:true,anchor:'old'})
+  state.showNew('manual-42')
+  assert.deepEqual({...state},{selected:'manual-42',detail:true,query:'',empty:false,protocolId:'',filtering:false,anchor:''})
+  const catalog = Object.assign(new CatalogFilters(),{category:'PLA',material:'PLA Basic',available:true,expanded:true})
+  catalog.clear()
+  assert.deepEqual(catalog,new CatalogFilters())
+})
+
+test('return closes an open license text before closing the sheet', () => {
+  const route = Object.assign(new SettingsRoute(),{notice:true,license:true,document:2})
+  assert.equal(route.back(),true)
+  assert.equal(route.document,-1)
+  assert.equal(route.notice,true)
+  assert.equal(route.back(),true)
+  assert.equal(route.notice,false)
+  assert.equal(route.back(),false)
+})
+
+test('backup shelf keeps five newest valid summaries, retains unknown protocols and rejects malformed headers', () => {
+  assert.deepEqual(recentBackups([]),[])
+  const make = (createdAt, uidHex='FFAABBCC', ecosystem='FUTURE') =>
+    JSON.stringify({createdAt,profile:{uidHex,ecosystem},rawData48:'secret'})
+  const items = [make(0),make('bad'),make(12,'…1122'),make(11,'FFAABBCC',3),'null','{}',
+    ...[7,3,6,4,8,2,5].map(t=>make(t))]
+  const rows = recentBackups(items)
+  assert.equal(rows.length,7)
+  assert.deepEqual(rows.slice(0,5).map(r=>r.time),[8,7,6,5,4])
+  assert.equal(rows[0].ecosystem,'FUTURE')
+  assert.doesNotMatch(JSON.stringify(rows),/secret|FFAA|rawData48/)
+})

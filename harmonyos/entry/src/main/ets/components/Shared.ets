@@ -207,7 +207,7 @@ export struct CircularIconBtn {
     .height(this.btnSize)
     .backgroundColor(this.bgColor)
     .backgroundBlurStyle(this.frosted ? BlurStyle.Thin : BlurStyle.NONE)
-    .border({ width: this.ringColor === Color.Transparent ? 0 : 0.5, color: this.ringColor })
+    .border({ width: this.ringColor === Color.Transparent ? 0 : 0.5, color: this.ringColor, radius: D.pill })
     .responseRegion({ x: -4, y: -4, width: Math.max(48, this.btnSize + 8), height: Math.max(48, this.btnSize + 8) })
     .accessibilityText(this.label)
     .onClick(() => this.action())
@@ -234,7 +234,7 @@ export struct SegmentedToggle {
       }.padding(4)
     }.layoutWeight(1).constraintSize({ minHeight: D.touch }).borderRadius(12)
       .backgroundColor(!this.enabledControl ? D.disabledFill : index === this.selectedIndex ? D.card : Color.Transparent)
-      .border({ width: index === this.selectedIndex ? 2 : 0, color: D.brand })
+      .border({ width: index === this.selectedIndex ? 2 : 0, color: D.brand, radius: 12 })
       .enabled(this.enabledControl).onClick(() => this.onSelect(index))
   }
 
@@ -242,7 +242,7 @@ export struct SegmentedToggle {
     Row({ space: 4 }) {
       this.segment(0, this.leftLabel)
       this.segment(1, this.rightLabel)
-    }.width('100%').backgroundColor(D.neutralTint).borderRadius(D.cardRadius)
+    }.width('100%').padding(4).backgroundColor(D.neutralTint).borderRadius(D.cardRadius)
   }
 }
 
@@ -352,7 +352,7 @@ export struct Filters {
             .borderRadius(D.pill)
             .fontColor(option === this.selected ? D.brandOn : D.ink)
             .backgroundColor(option === this.selected ? D.brand : D.card)
-            .border({ width: option === this.selected ? 0 : 0.5, color: D.divider })
+            .border({ width: option === this.selected ? 0 : 0.5, color: D.divider, radius: D.pill })
             .onClick(() => this.choose(option))
         }, (option: string) => option)
       }.padding({ top: 2, bottom: 2 })
@@ -384,7 +384,7 @@ export struct WaitingPulse {
   @Local private expanded: boolean = false
 
   build() {
-    Stack().width(16).height(16).borderRadius(8).border({ color: D.brand, width: 1 })
+    Stack().width(16).height(16).borderRadius(8).border({ color: D.brand, width: 1, radius: 8 })
       .opacity(this.expanded ? 0 : 1).scale({ x: this.expanded ? 3 : 1, y: this.expanded ? 3 : 1 })
       .onAppear(() => {
         this.getUIContext().animateTo({ duration: 1100, iterations: 2, curve: Curve.EaseOut }, () => {

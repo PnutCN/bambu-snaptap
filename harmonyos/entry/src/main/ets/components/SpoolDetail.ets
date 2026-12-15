@@ -116,7 +116,7 @@ export struct SpoolCard {
       WeightMeter({ record: this.record })
       if (this.record.pendingUids) StatusPill({ text: $r('app.string.ledger_pending'), tone: StatusTone.Warning })
     }.width('100%').alignItems(HorizontalAlign.Start).padding(12).backgroundColor(D.card).borderRadius(D.cardRadius)
-      .border({ width: 2, color: this.selected ? D.brand : Color.Transparent })
+      .border({ width: 2, color: this.selected ? D.brand : Color.Transparent, radius: D.cardRadius })
       .accessibilityGroup(true).onClick(() => this.select())
   }
 }
@@ -259,6 +259,6 @@ export struct SpoolDetail {
             .fontColor(D.dangerText).enabled(!this.blocked).onClick(() => { if (!this.blocked) this.markEmpty(this.record) })
         }
       }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 12, bottom: 24 })
-    }.align(Alignment.Top).height('100%').width('100%')
+    }.align(Alignment.Top).height('100%').width('100%').scrollBar(BarState.Off)
   }
 }

@@ -65,7 +65,7 @@ struct TapIllustration {
       FilamentVisual({ mode: 'hero', colorsHex: ['#10A57C'], visualWidth: 106, visualHeight: 85 })
         .position({ x: 0, y: 44 })
       if (!this.archive) {
-        Stack().width(12).height(12).borderRadius(6).backgroundColor(D.brand).border({ color: D.card, width: 2 }).position({ x: 56, y: 56 })
+        Stack().width(12).height(12).borderRadius(6).backgroundColor(D.brand).border({ color: D.card, width: 2, radius: 6 }).position({ x: 56, y: 56 })
         if (this.waiting) {
           WaitingPulse().position({ x: 54, y: 54 })
         }
@@ -381,7 +381,7 @@ export struct PhysicalGrid {
           diameter: 16, tint: ['LOCKED', '07878F', 'UNKNOWN'].includes(sectorKind(raw)) ? D.warningText : D.infoText })
       }.padding(6)
     }.layoutWeight(1).constraintSize({ minWidth: 48, minHeight: 48 }).borderRadius(12)
-      .border({ color: this.selected === index ? D.brand : D.divider, width: this.selected === index ? 2 : 1 })
+      .border({ color: this.selected === index ? D.brand : D.divider, width: this.selected === index ? 2 : 1, radius: 12 })
       .backgroundColor(this.selected === index ? D.brandTint : D.neutralTint).accessibilityText(this.label(index, raw))
       .onClick(() => { this.selected = index })
   }
@@ -423,7 +423,7 @@ export struct PhysicalGrid {
       if (this.tag.sectorModes?.length) {
         Text($r('app.string.inspector_sector_grid')).fontSize(D.cardTitle).fontColor(D.ink)
         if (sectorGridAvailable(this.tag)) {
-          Scroll() { this.matrix(this.tag.sectorModes!) }.scrollable(ScrollDirection.Horizontal).width('100%')
+          Scroll() { this.matrix(this.tag.sectorModes!) }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%')
         } else {
           ForEach(this.tag.sectorModes, (raw: string, index: number) => {
             FactRow({ label: $r('app.string.inspector_sector_num', index), value: this.code(raw) })

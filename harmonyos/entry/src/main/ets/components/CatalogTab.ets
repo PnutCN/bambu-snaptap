@@ -65,7 +65,7 @@ struct SampleCard {
         }.padding({ left: 12 }).width('100%')
       }
     }.width('100%').borderRadius(D.cardRadius).clip(true).backgroundColor(D.card)
-      .border({ width: 2, color: this.selected ? D.brand : Color.Transparent }).animation({ duration: 160 })
+      .border({ width: 2, color: this.selected ? D.brand : Color.Transparent, radius: D.cardRadius }).animation({ duration: 160 })
       .accessibilityGroup(true).onClick(() => this.select())
   }
 }
@@ -142,7 +142,7 @@ struct CatalogToolbar {
                 .height(48).layoutWeight(1).onClick(() => { this.filters.expanded = false })
             }.width('100%')
           }.width('100%')
-        }.width('100%').layoutWeight(1).align(Alignment.Top)
+        }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
       } else if (this.showMaterials) {
         Row({ space: 8 }) {
           Column() {
@@ -274,7 +274,7 @@ export struct CatalogTab {
                 }
               }
             }, (id: string) => id)
-          }.lanes(this.budget.lanes, D.gap).width('100%').layoutWeight(1).cachedCount(2)
+          }.lanes(this.budget.lanes, D.gap).width('100%').layoutWeight(1).cachedCount(2).scrollBar(BarState.Off)
             .onScrollIndex((first: number) => { this.filters.anchor = this.results[first] ?? '' })
         } else {
           Column({ space: D.gap }) {

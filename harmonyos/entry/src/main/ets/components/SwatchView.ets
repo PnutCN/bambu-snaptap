@@ -94,7 +94,7 @@ class StrandPainter {
       for (const x of f === 'silk' ? [0.42] : [0.25, 0.54]) {
         const light = c.createLinearGradient(0, 0, w, h * 0.35)
         light.addColorStop(x - half, 'rgba(255,255,255,0)')
-        light.addColorStop(x, f === 'metal' ? 'rgba(205,235,255,.16)' : 'rgba(255,255,255,.16)')
+        light.addColorStop(x, f === 'metal' ? 'rgba(205,235,255,0.16)' : 'rgba(255,255,255,0.16)')
         light.addColorStop(x + half, 'rgba(255,255,255,0)')
         c.fillStyle = light
         c.fillRect(0, 0, w, h)
@@ -104,16 +104,16 @@ class StrandPainter {
         const x = (i * 37 + 17) % 89 / 100 * w
         const y = (i * 53 + 13) % 97 / 100 * h
         if (f === 'cf' || f === 'gf') {
-          c.strokeStyle = f === 'cf' ? 'rgba(0,0,0,.18)' : 'rgba(255,255,255,.16)'
+          c.strokeStyle = f === 'cf' ? 'rgba(0,0,0,0.18)' : 'rgba(255,255,255,0.16)'
           c.lineWidth = 0.9
           c.beginPath()
           c.moveTo(x, y)
           c.lineTo(x + 5, y - (i % 3))
           c.stroke()
-        } else this.ellipse(x, y, 1, 1, 'rgba(255,255,255,.65)')
+        } else this.ellipse(x, y, 1, 1, 'rgba(255,255,255,0.65)')
       }
     } else if (f === 'marble' || f === 'wood') {
-      c.strokeStyle = f === 'wood' ? 'rgba(73,38,12,.18)' : 'rgba(135,139,137,.46)'
+      c.strokeStyle = f === 'wood' ? 'rgba(73,38,12,0.18)' : 'rgba(135,139,137,0.46)'
       c.lineWidth = 1
       for (let i = 0; i < (f === 'wood' ? 2 : 3); i++) {
         const y = h * (0.29 + 0.29 * i)
@@ -123,7 +123,7 @@ class StrandPainter {
         c.stroke()
       }
     } else if (f === 'glow') {
-      c.strokeStyle = 'rgba(235,255,230,.65)'
+      c.strokeStyle = 'rgba(235,255,230,0.65)'
       c.lineWidth = 2
       c.strokeRect(2, 2, w - 4, h - 4)
     }
@@ -143,7 +143,7 @@ class StrandPainter {
     for (let i = 0; i < count; i++) {
       for (let edge = 0; edge < 2; edge++) {
         c.lineWidth = edge ? 0.8 : 1
-        c.strokeStyle = edge ? (soft ? 'rgba(255,255,255,.04)' : 'rgba(255,255,255,.14)') : 'rgba(0,0,0,.12)'
+        c.strokeStyle = edge ? (soft ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.16)') : 'rgba(0,0,0,0.12)'
         c.beginPath()
         if (spool) {
           const t = i / count
@@ -162,9 +162,9 @@ class StrandPainter {
       return
     }
     const grad = c.createLinearGradient(32, 18, 70, 114)
-    grad.addColorStop(0, soft ? 'rgba(255,255,255,.04)' : 'rgba(255,255,255,.16)')
+    grad.addColorStop(0, soft ? 'rgba(255,255,255,0.04)' : 'rgba(255,255,255,0.16)')
     grad.addColorStop(0.48, 'rgba(255,255,255,0)')
-    grad.addColorStop(1, 'rgba(0,0,0,.18)')
+    grad.addColorStop(1, 'rgba(0,0,0,0.18)')
     c.fillStyle = grad
     c.fillRect(0, 0, w, h)
   }
@@ -174,7 +174,7 @@ class StrandPainter {
     const flange = this.dark ? '#42504C' : '#D9E3DF'
     const wall = this.dark ? '#24312E' : '#97ABA4'
     const rim = this.dark ? '#97ACA5' : '#70827C'
-    for (let i = 0; i < 5; i++) this.ellipse(80, 115, 60 - i * 5, 11 - i, 'rgba(0,0,0,.04)')
+    for (let i = 0; i < 5; i++) this.ellipse(80, 115, 60 - i * 5, 11 - i, this.dark ? 'rgba(0,0,0,0.08)' : 'rgba(0,0,0,0.04)')
     this.ellipse(53, 55, 39, 50, wall, rim)
     this.ellipse(57, 56, 39, 50, flange, rim)
     this.ellipse(57, 56, 34, 45, wall)
@@ -226,7 +226,7 @@ class StrandPainter {
       c.beginPath()
       c.ellipse(102, 72, radius, radius * 1.27, 0, 3.1, 4.95)
       c.lineWidth = 2
-      c.strokeStyle = 'rgba(255,255,255,.56)'
+      c.strokeStyle = 'rgba(255,255,255,0.56)'
       c.stroke()
     }
   }
@@ -309,7 +309,8 @@ export struct FilamentVisual {
         }
       }
     }.width(this.visualWidth).height(this.visualHeight).borderRadius((this.mode === 'hero' || this.mode === 'empty') ? 0 : this.radius)
-      .clip(true).border({ width: (this.mode === 'hero' || this.mode === 'empty') ? 0 : 1, color: D.outline })
+      .clip(true).border({ width: (this.mode === 'hero' || this.mode === 'empty') ? 0 : 1, color: D.outline,
+        radius: (this.mode === 'hero' || this.mode === 'empty') ? 0 : this.radius })
       .accessibilityText(finishLabel(this.finish))
   }
 }
@@ -324,7 +325,7 @@ export struct SwatchDot {
     Stack() {
       Column().width('100%').height('100%').backgroundColor(filamentColor(this.hex, this.alphaValue)?.argb ?? D.neutralTint)
     }.width(this.diameter).height(this.diameter).borderRadius(D.pill).clip(true).backgroundColor(D.neutralTint)
-      .border({ width: 1, color: D.outline }).accessibilityText(this.hex)
+      .border({ width: 1, color: D.outline, radius: D.pill }).accessibilityText(this.hex)
   }
 }
 

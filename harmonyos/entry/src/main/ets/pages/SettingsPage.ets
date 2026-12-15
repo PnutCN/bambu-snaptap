@@ -243,11 +243,11 @@ export struct SettingsPage {
           }.width('100%')
         }
         if (this.readFailed) {
-          Scroll() { this.about() }.width('100%').layoutWeight(1).align(Alignment.Top)
+          Scroll() { this.about() }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
         } else if (this.wide) {
           Row({ space: 24 }) {
-            Scroll() { this.media() }.layoutWeight(1).height('100%').align(Alignment.Top)
-            Scroll() { this.about() }.layoutWeight(1).height('100%').align(Alignment.Top)
+            Scroll() { this.media() }.layoutWeight(1).height('100%').align(Alignment.Top).scrollBar(BarState.Off)
+            Scroll() { this.about() }.layoutWeight(1).height('100%').align(Alignment.Top).scrollBar(BarState.Off)
           }.width('100%').layoutWeight(1)
         } else {
           Scroll() {
@@ -255,7 +255,7 @@ export struct SettingsPage {
               this.media()
               this.about()
             }.width('100%')
-          }.width('100%').layoutWeight(1).align(Alignment.Top)
+          }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
         }
       }.width('100%').height('100%').constraintSize({ maxWidth: this.wide ? 1120 :
         this.layout.widthBp === 'xl' ? 720 : this.layout.widthBp === 'lg' ? 680 : 640 })

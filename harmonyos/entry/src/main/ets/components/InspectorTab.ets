@@ -250,14 +250,14 @@ export struct InspectorTab {
           if (!this.studio.inspector.split) this.information()
           if (this.decoded || !this.studio.inspector.split) this.shelf()
         }.width('100%').padding({ bottom: 16 })
-      }.width(this.studio.inspector.left).height('100%').align(this.decoded ? Alignment.Top : Alignment.Center)
+      }.width(this.studio.inspector.left).height('100%').align(this.decoded ? Alignment.Top : Alignment.Center).scrollBar(BarState.Off)
       if (this.studio.inspector.split) {
         Scroll(this.rightScroller) {
           Column({ space: 12 }) {
             this.information()
             if (!this.decoded) this.shelf()
           }.width('100%').padding({ bottom: 16 })
-        }.width(this.studio.inspector.right).height('100%').align(this.decoded ? Alignment.Top : Alignment.Center)
+        }.width(this.studio.inspector.right).height('100%').align(this.decoded ? Alignment.Top : Alignment.Center).scrollBar(BarState.Off)
       }
     }.width('100%').height('100%').justifyContent(FlexAlign.Center)
       .padding({ left: this.studio.margin + this.layout.safeLeftVp, right: this.studio.margin + this.layout.safeRightVp,

@@ -23,7 +23,7 @@ export struct SideSelector {
         Column().width(10).height(10).backgroundColor(D.brand).borderRadius(D.pill)
       }
     }.width(22).height(22).borderRadius(D.pill).backgroundColor(done ? D.brand : Color.Transparent)
-      .border({ width: current ? 3 : 1, color: filled || done || current ? D.brand : D.outline })
+      .border({ width: current ? 3 : 1, color: filled || done || current ? D.brand : D.outline, radius: D.pill })
   }
 
   @Builder
@@ -39,7 +39,7 @@ export struct SideSelector {
           .fontSize(D.body).fontColor(this.draft.count === count ? D.brandText : D.ink)
       }.padding(8)
     }.layoutWeight(1).borderRadius(16).backgroundColor(this.draft.count === count ? D.brandTint : D.neutralTint)
-      .border({ width: this.draft.count === count ? 2 : 0, color: D.brand })
+      .border({ width: this.draft.count === count ? 2 : 0, color: D.brand, radius: 16 })
       .accessibilityText(count === 2 ? $r('app.string.side_dual_a11y') : $r('app.string.side_single_a11y'))
       .enabled(this.session.canEdit && !this.draft.saving)
       .onClick(() => this.intents.updateDraft(this.draft.weight, this.draft.remaining, count))

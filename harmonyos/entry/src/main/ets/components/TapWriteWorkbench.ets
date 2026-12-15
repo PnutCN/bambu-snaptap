@@ -260,7 +260,7 @@ export struct TapWriteWorkbench {
           this.fields()
           if (this.shortHost) this.dock()
         }.width('100%').padding({ bottom: 8 }).alignItems(HorizontalAlign.Start)
-      }.width('100%').layoutWeight(1).align(Alignment.Top)
+      }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
       if (!this.shortHost) this.dock()
     }.width('100%').height('100%').onAreaChange((_old: Area, area: Area) => {
       this.slotWidth = Number(area.width)

@@ -25,7 +25,7 @@ export struct MediaChoice {
       if (active) {
         StudioGlyph({ icon: Glyph.Check, diameter: 16, tint: D.brand, selected: true })
       }
-    }.width(24).height(24).borderRadius(12).border({ width: active ? 2 : 1, color: active ? D.brand : D.outline })
+    }.width(24).height(24).borderRadius(12).border({ width: active ? 2 : 1, color: active ? D.brand : D.outline, radius: 12 })
   }
 
   @Builder
@@ -46,7 +46,7 @@ export struct MediaChoice {
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
     }.width('100%').padding(12).constraintSize({ minHeight: 56 }).borderRadius(D.cardRadius)
       .backgroundColor(selected ? D.brandTint : D.card)
-      .border({ width: selected ? 2 : 1, color: selected ? D.brand : D.divider })
+      .border({ width: selected ? 2 : 1, color: selected ? D.brand : D.divider, radius: D.cardRadius })
       .accessibilityGroup(true).onClick(() => this.choose(cuid))
   }
 

@@ -174,7 +174,7 @@ export struct LedgerTab {
           }
         }, (id: string) => id)
       }
-    }.lanes(this.studio.ledger.lanes, 12).width(this.studio.ledger.left).height('100%').cachedCount(2)
+    }.lanes(this.studio.ledger.lanes, 12).width(this.studio.ledger.left).height('100%').cachedCount(2).scrollBar(BarState.Off)
       .onAppear(() => {
         this.visibleList = true
         const index = this.results.indexOf(this.browse.anchor)
@@ -220,7 +220,7 @@ export struct LedgerTab {
             .backgroundColor(D.brandTint).onClick(() => this.openCatalog())
         }
       }.width('100%').constraintSize({ maxWidth: 360 }).padding(16)
-    }.width('100%').height('100%').align(Alignment.Center)
+    }.width('100%').height('100%').align(Alignment.Center).scrollBar(BarState.Off)
   }
 
   build() {

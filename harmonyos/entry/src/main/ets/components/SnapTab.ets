@@ -693,7 +693,7 @@ export struct SnapTab {
         if (this.lowerH < 64) {
           Scroll() {
             Column() { this.dock(52, false, true) }.width('100%')
-          }.height(this.lowerH)
+          }.height(this.lowerH).scrollBar(BarState.Off)
         } else {
           this.dock(52, false, true)
         }
@@ -742,7 +742,8 @@ export struct SnapTab {
       }
     }.width(this.studio.previewWidth).height(this.lowerH)
       .position({ x: this.layout.safeLeftVp, y: this.safeY }).hitTestBehavior(HitTestMode.Transparent)
-      .padding({ left: this.studio.margin, right: this.studio.margin, bottom: this.studio.mode === 'ShortLandscape' ? 8 : 0 })
+      .padding({ left: this.studio.margin, right: this.studio.margin,
+        bottom: this.studio.mode === 'ShortLandscape' ? 8 : (this.studio.mode === 'WideStudio' ? 12 : 0) })
     if (this.studio.mode === 'ShortLandscape') {
       Column() {
         this.dock(60, true)
@@ -799,7 +800,7 @@ export struct SnapTab {
           }
         }.width('100%').padding(12)
       }.width(this.studio.hover ? '100%' : Math.min(320, this.studio.content.width))
-        .constraintSize({ maxHeight: this.lowerH }).backgroundColor(D.cameraGlassStrong).borderRadius(20)
+        .constraintSize({ maxHeight: this.lowerH }).backgroundColor(D.cameraGlassStrong).borderRadius(20).scrollBar(BarState.Off)
     }.width(this.studio.content.width).height(this.lowerH).position({ x: this.layout.safeLeftVp, y: this.lowerY })
       .clip(true).hitTestBehavior(HitTestMode.Block)
   }
@@ -814,7 +815,7 @@ export struct SnapTab {
           starting: this.state === PreviewState.Starting, small: this.lowerH < 400,
           retry: this.state === PreviewState.Denied || this.state === PreviewState.Unavailable,
           enable: () => this.enable(true), manual: () => this.manual() })
-      }.layoutWeight(1).width('100%')
+      }.layoutWeight(1).width('100%').scrollBar(BarState.Off)
     }.width(this.studio.content.width).height(this.lowerH).padding({ left: 12, right: 12 })
       .position({ x: this.layout.safeLeftVp, y: this.lowerY }).backgroundColor(D.cameraTabBarBg).clip(true)
   }

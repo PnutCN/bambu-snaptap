@@ -26,7 +26,7 @@ export struct OpticalReticle {
     c.translate(mid, mid)
     for (let pass = 0; pass < 2; pass++) {
       c.lineWidth = pass ? 1.5 : 3.5
-      c.strokeStyle = pass ? '#FFFFFF' : 'rgba(0,0,0,.68)'
+      c.strokeStyle = pass ? '#FFFFFF' : 'rgba(0,0,0,0.68)'
       c.beginPath()
       if (this.textOnly) {
         for (const x of [-1, 1]) {
@@ -144,8 +144,8 @@ export struct SnapHud {
         }
           .height(32).padding({ left: 10, right: 10 }).borderRadius(D.pill)
           .constraintSize({ maxWidth: this.small ? '52%' : '56%' })
-          .backgroundBlurStyle(this.small || this.solid ? BlurStyle.NONE : BlurStyle.COMPONENT_THICK)
           .backgroundColor(this.small || this.solid ? D.cameraGlassStrong : D.cameraGlass)
+          .border({ width: 0.5, color: '#2EFFFFFF', radius: D.pill })
           .responseRegion({ x: 0, y: this.small ? -4 : -8, width: '100%', height: this.small ? 40 : 48 })
           .accessibilityGroup(true)
           .accessibilityText(this.warning || this.colorOnly ? $r('app.string.snap_status') : $r('app.string.snap_tools')).onClick(() => {
@@ -253,7 +253,7 @@ export struct CaptureDock {
               .backgroundColor(D.cameraBrand)
           }
         }
-      }.width(this.shutterSize).height(this.shutterSize).border({ width: 2, color: Color.White })
+      }.width(this.shutterSize).height(this.shutterSize).border({ width: 2, color: Color.White, radius: D.pill })
         .backgroundColor(D.cameraGlassStrong).enabled(!this.busy)
         .scale({ x: this.busy ? 0.94 : 1, y: this.busy ? 0.94 : 1 }).animation({ duration: 120 })
         .accessibilityText($r('app.string.snap_capture_a11y')).onClick(() => this.capture())

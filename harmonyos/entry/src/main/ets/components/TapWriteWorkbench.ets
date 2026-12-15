@@ -372,11 +372,34 @@ export struct TapWriteWorkbench {
       this.weightsCard()
     }
 
-    if ((this.variant.nozzleTempMinC > 0 && this.variant.nozzleTempMaxC > 0) || this.variant.bedTempC > 0 ||
-      (this.variant.dryingTempC && this.variant.dryingHours)) {
-      Button($r('app.string.thermal_details')).fontColor(D.brandText).backgroundColor(D.brandTint)
-        .onClick(() => { this.expanded = !this.expanded })
-      if (this.expanded) {
+    Row({ space: 8 }) {
+      if ((this.variant.nozzleTempMinC > 0 && this.variant.nozzleTempMaxC > 0) || this.variant.bedTempC > 0 ||
+        (this.variant.dryingTempC && this.variant.dryingHours)) {
+        Button($r('app.string.thermal_details'))
+          .height(34)
+          .padding({ left: 14, right: 14 })
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(D.brandText)
+          .backgroundColor(D.brandTint)
+          .borderRadius(D.pill)
+          .onClick(() => { this.expanded = !this.expanded })
+      }
+      if (this.editable()) {
+        Button($r('app.string.settings'))
+          .height(34)
+          .padding({ left: 14, right: 14 })
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(D.ink)
+          .backgroundColor(D.cardElevated)
+          .borderRadius(D.pill)
+          .border({ width: 0.5, color: D.divider })
+          .onClick(() => this.intents.openSettings())
+      }
+    }.width('100%')
+    if (this.expanded) {
+      Column({ space: 4 }) {
         if (this.variant.nozzleTempMinC > 0 && this.variant.nozzleTempMaxC > 0) {
           detail($r('app.string.hotend', this.variant.nozzleTempMinC, this.variant.nozzleTempMaxC))
         }
@@ -385,10 +408,11 @@ export struct TapWriteWorkbench {
           detail($r('app.string.drying', this.variant.dryingTempC, this.variant.dryingHours))
         }
       }
-    }
-    if (this.editable()) {
-      Button($r('app.string.settings')).backgroundColor(D.cardElevated).fontColor(D.ink)
-        .onClick(() => this.intents.openSettings())
+      .width('100%')
+      .padding(12)
+      .backgroundColor(D.cardElevated)
+      .borderRadius(12)
+      .alignItems(HorizontalAlign.Start)
     }
 
     if (this.settings.selectedEcosystemId !== Eco.SNAPMAKER_U1 &&
@@ -509,7 +533,7 @@ export struct TapWriteWorkbench {
           this.fields()
           if (this.shortHost) this.primary()
         }.alignItems(HorizontalAlign.Start).width('100%').padding({ bottom: 8 })
-      }.layoutWeight(1).width('100%').align(Alignment.Top)
+      }.layoutWeight(1).width('100%').align(Alignment.Top).scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring)
       if (!this.shortHost) this.primary()
     }.width('100%').height('100%')
       .onAreaChange((_old: Area, area: Area) => {

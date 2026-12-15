@@ -151,7 +151,7 @@ export struct CatalogTab {
                 this.writableOnly = idx
               }
             })
-          }.width(Math.max(212, (this.budget.left - 12) * 0.45))
+          }.width(Math.max(244, Math.round((this.budget.left - 12) * 0.49)))
         }.width('100%').alignItems(VerticalAlign.Center)
       } else {
         this.searchBox()
@@ -255,8 +255,8 @@ export struct CatalogTab {
             DetailText({ text: $r('app.string.no_results') })
             Button($r('app.string.clear_filters')).onClick(() => this.clearAll())
           }
-        }.width(this.budget.right).height('100%').padding(14).justifyContent(FlexAlign.Center)
-          .backgroundColor(D.cardElevated).borderRadius(D.groupRadius)
+        }.width(this.budget.right).height('100%').padding(16).justifyContent(FlexAlign.Center)
+          .backgroundColor(D.card).borderRadius(D.groupRadius).border({ width: 0.5, color: D.divider })
       }
     }.width('100%').height('100%').alignItems(VerticalAlign.Top)
     .onAreaChange((_old: Area, area: Area) => {

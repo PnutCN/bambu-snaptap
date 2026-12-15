@@ -1043,7 +1043,16 @@ export struct SnapTab {
           SnapSideAction({ icon: $r('app.media.catalog'), label: $r('app.string.snap_browse_catalog'),
             onTap: () => { this.setMore(false); this.manual() } })
         }
-        Button($r('app.string.snap_all')).fontSize(13).onClick(() => { this.setMore(false); this.sample(true) })
+        Button($r('app.string.snap_all'))
+          .height(40)
+          .padding({ left: 18, right: 18 })
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor('#FFFFFF')
+          .backgroundColor(D.cameraGlassStrong)
+          .borderRadius(D.pill)
+          .border({ width: 0.5, color: D.cameraGlassBorder })
+          .onClick(() => { this.setMore(false); this.sample(true) })
         if (!this.hover()?.twoColumns) {
           this.diagnosticBanners()
           ForEach(this.live.rows.slice(0, 3), (row: LiveRow) => {

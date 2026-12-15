@@ -96,3 +96,87 @@ test('Real bilingual labels rank Marine Blue, Silk Gold, PETG-HF and ABS first',
     }
   }
 })
+
+import { FrameClock, LiveMatches } from '../../entry/src/main/ets/domain/LiveMatches.ets'
+const row = (id,scorePercent=88,deltaE=1,reasonKind=MatchReasonKind.COLOR_ONLY) =>
+  ({variant:{id,filamentCode:'11600'},scorePercent,deltaE,reasonKind})
+
+test('virtual clock drops overlapping samples and schedules one prioritized shutter after release', () => {
+  const clock = new FrameClock()
+  const first = clock.begin(0,false)
+  assert.equal(first.ocr,true)
+  assert.equal(clock.begin(220,false),undefined)
+  assert.equal(clock.begin(300,true),undefined)
+  assert.equal(clock.begin(320,true),undefined)
+  assert.equal(clock.valid(first),false)
+  assert.equal(clock.finish(first),true)
+  const shutter = clock.begin(350,true)
+  assert.equal(shutter.ocr,true)
+  assert.equal(clock.finish(first),false)
+  assert.equal(clock.valid(shutter),true)
+  assert.equal(clock.finish(shutter),false)
+  for(const [time,ocr] of [[570,false],[790,false],[1010,true]]) {
+    assert.equal(clock.begin(time-1,false),undefined)
+    const ticket = clock.begin(time,false)
+    assert.equal(ticket.ocr,ocr)
+    clock.finish(ticket)
+  }
+})
+
+test('freeze, background and lens changes drop stale OCR callbacks including out-of-order completion', () => {
+  const clock = new FrameClock()
+  const old = clock.begin(10,false)
+  clock.invalidate()
+  assert.equal(clock.valid(old),false)
+  assert.equal(clock.begin(400,false),undefined)
+  assert.equal(clock.finish(old),false)
+  const fresh = clock.begin(500,false)
+  assert.ok(clock.valid(fresh))
+  assert.ok(!clock.valid(old))
+  clock.finish(old)
+  assert.ok(clock.valid(fresh))
+})
+
+test('stable ids, 520 ms throttle, score/ΔE thresholds, and two-frame rank hysteresis', () => {
+  const live = new LiveMatches()
+  const ab = [row('a'),row('b',85)]
+  const ba = [row('b',94),row('a')]
+  assert.ok(live.publish(ab,0))
+  const first = live.rows[0]
+  assert.ok(!live.publish([row('a',89,1.49),ab[1]],520))
+  assert.equal(first.match,ab[0])
+  assert.ok(live.publish([row('a',89,1.5),ab[1]],540))
+  assert.equal(live.rows[0],first)
+  assert.ok(!live.publish(ba,1059))
+  assert.ok(live.publish(ba,1060))
+  assert.equal(live.rows[1],first)
+  assert.ok(!live.publish(ab,1600))
+  assert.ok(!live.publish(ba,1820))
+  assert.ok(!live.publish(ab,2040))
+  assert.ok(live.publish(ab,2260))
+  assert.equal(live.rows[0],first)
+  assert.ok(live.publish([row('a',90),ab[1]],2800))
+  assert.ok(live.publish([row('a',90,1,MatchReasonKind.FUSION_MAT),ab[1]],3320))
+})
+
+test('exact 5-digit hits and filter changes publish immediately, press binds variant, version and ecosystem', () => {
+  const live = new LiveMatches()
+  live.publish([row('a')],0)
+  const exact = row('b',100,0,MatchReasonKind.EXACT_CODE)
+  assert.ok(live.publish([exact],80))
+  assert.ok(live.publish([row('a')],90,true))
+  live.bind('a','AMS')
+  assert.ok(!live.publish([exact],900))
+  assert.equal(live.take('a','CFS'),undefined)
+  live.bind('a','AMS')
+  assert.equal(live.take('b','AMS'),undefined)
+  live.bind('a','AMS')
+  assert.equal(live.take('a','AMS').variant.id,'a')
+  for (const prop of ['scrolling','focused']) {
+    live[prop]=true
+    assert.ok(!live.publish([exact],1010))
+    live[prop]=false
+  }
+  live.clear()
+  assert.equal(live.take('a','AMS'),undefined)
+})

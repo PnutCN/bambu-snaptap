@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { preferences } from '@kit.ArkData'
 import { HarmonyDesignTokens as D, sheetOptions } from '../theme/HarmonyDesignTokens'
-import { WritePhase as Phase, WriteSessionView } from '../app/WriteSession'
+import { catalogPresentation, WritePhase as Phase, WriteSessionView } from '../app/WriteSession'
 import { barHeight, pageHorizontalMargin, resolveModalHost, resolveNavigationMode, useSideRailTabs } from '../theme/BreakpointSystem'
 import type { WindowLayoutMetrics } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
-import { WriteDraft, AppSettings, cloneSettings, defaults, FilamentVariant, HardwareState, PrinterEcosystem as Eco,
+import { LedgerNotes, WriteIntents, writeDraftFor, writeSettingsFor, canAllocate, WriteStatus, WriteDraft, AppSettings, cloneSettings, defaults, FilamentVariant, HardwareState, PrinterEcosystem as Eco,
   SpoolRecord, UiServices, VariantCapacity } from '../components/UiModels'
 import { protocol } from '../components/Ecosystems'
 import { OcrStatus } from '../vision/CoreVisionOcrService'
@@ -15,6 +15,7 @@ import { InspectorTab } from '../components/InspectorTab'
 import { LedgerTab } from '../components/LedgerTab'
 import { EcosystemPickerSheet } from '../components/EcosystemPickerSheet'
 import { CandidateSheet } from '../components/CandidateSheet'
+import { playConfirmation } from '../components/WriteFeedback'
 import { TapWriteSheet } from '../components/TapWriteSheet'
 import { NfcHardwareGuardBanner } from '../components/NfcHardwareGuardBanner'
 import { CircularIconBtn, HoverSheetHost, SheetPanel } from '../components/Shared'
@@ -44,8 +45,15 @@ struct Index {
   private navigating: boolean = false
   @Local private panel: SpoolPanelKind = SpoolPanelKind.Ecosystems
   @Local private loadFailed: boolean = false
+  @Local private ledgerFailed: boolean = false
+  @Local private notes: LedgerNotes = new LedgerNotes()
   @Local private storageError: boolean = false
   @Local private capacities: Map<string, VariantCapacity> = new Map<string, VariantCapacity>()
+  @Local private snapMore: boolean = false
+  @Local private catalogSplit: boolean = false
+  @Local private selectionTab: number = -1
+  private returnToMatches: boolean = false
+  private choosingForWrite: boolean = false
   private candidateMaterial: string = ''
   @Local private selection: FilamentVariant | undefined = undefined
   @Local private frozenPayload: SnapFrozenPayload = {
@@ -125,9 +133,23 @@ struct Index {
   @Monitor('session.revision')
   onStorageChanged(): void { this.refresh() }
 
+  private inlineCatalog(): boolean {
+    return this.tab === 1 && this.catalogSplit && resolveModalHost(this.layout.metrics) !== 'hoverLower' &&
+      (!this.session.isActive || (this.session.ownerTab === 1 && !!this.selection))
+  }
+
   private syncHost(): void {
-    UiServices.actions?.present(!this.showPanel ? 'none' :
-      resolveModalHost(this.layout.metrics) === 'hoverLower' ? 'hoverLower' : 'sheet')
+    const hover = resolveModalHost(this.layout.metrics) === 'hoverLower'
+    if (this.tab === 1 && this.selectionTab === 1 && this.selection &&
+      (!this.showPanel || this.panel === SpoolPanelKind.Spool)) {
+      const handoff = this.session.ownerTab === 1 && this.session.isActive && this.session.presentation === 'inline'
+      const host = catalogPresentation(this.catalogSplit, hover, handoff, this.showPanel)
+      if (host !== 'none') this.panel = SpoolPanelKind.Spool
+      this.showPanel = host === 'sheet' || host === 'hoverLower'
+      UiServices.actions?.present(host)
+      return
+    }
+    UiServices.actions?.present(!this.showPanel ? 'none' : hover ? 'hoverLower' : 'sheet')
   }
 
   private setPanel(open: boolean): void {
@@ -154,12 +176,26 @@ struct Index {
 
   private dismiss(): boolean {
     if (!this.canRoute(() => this.dismiss()) || !this.session.canDismissHost) return false
+    if (this.choosingForWrite && this.panel === SpoolPanelKind.Ecosystems) {
+      this.choosingForWrite = false
+      this.panel = SpoolPanelKind.Spool
+      this.setPanel(true)
+      return false
+    }
+    if (this.panel === SpoolPanelKind.Spool && this.returnToMatches && !this.session.isActive &&
+      this.session.phase === Phase.Idle) {
+      this.returnToMatches = false
+      this.panel = SpoolPanelKind.Matches
+      return false
+    }
+    this.returnToMatches = false
     this.setPanel(false)
     return true
   }
 
   private openSettings(): void {
     if (!this.canRoute(() => this.openSettings()) || !this.session.canEdit) return
+    this.setPanel(false)
     this.configuring = true
     this.syncStatusBar()
   }
@@ -168,6 +204,10 @@ struct Index {
     if (!this.canRoute(() => this.onBackPress())) return true
     if (this.showPanel) {
       this.dismiss()
+      return true
+    }
+    if (this.snapMore) {
+      this.snapMore = false
       return true
     }
     if (this.configuring) {
@@ -202,12 +242,13 @@ struct Index {
       if (version !== this.refreshVersion) return
       const cap = await UiServices.actions?.capacities?.()
       if (version !== this.refreshVersion) return
+      this.ledgerFailed = false
       this.records = this.manualRecords.concat(scanned)
       if (cap) {
         this.capacities = cap
       }
     } catch {
-      this.storageError = true
+      if (version === this.refreshVersion) this.ledgerFailed = true
     }
     this.checkHardware()
   }
@@ -268,12 +309,13 @@ struct Index {
     }
   }
 
-  private async updateRecordNote(record: SpoolRecord, note: string): Promise<void> {
-    if (this.session.isLocked || this.draft.saving) return
+  private async updateRecordNote(record: SpoolRecord, note: string): Promise<boolean> {
+    if (this.session.isLocked || this.draft.saving) return false
     const clean = note.trim().length > 0 ? note.trim() : null
     try {
       if (record.spoolId.startsWith('manual-')) {
-        await this.enqueueManual(async () => {
+        const saved = await this.enqueueManual(async () => {
+          if (!this.manualRecords.some((r: SpoolRecord) => r.spoolId === record.spoolId)) return false
           const next = this.manualRecords.map((r: SpoolRecord) => {
             if (r.spoolId !== record.spoolId) return r
             const updated = JSON.parse(JSON.stringify(r)) as SpoolRecord
@@ -282,15 +324,19 @@ struct Index {
           })
           return this.persistManual(next)
         })
+        if (!saved) return false
       } else {
         const updated = await UiServices.actions?.updateNote?.(record.spoolId, clean)
-        if (updated === false) {
+        if (!updated) {
           this.storageError = true
+          return false
         }
       }
       await this.refresh()
+      return true
     } catch {
       this.storageError = true
+      return false
     }
   }
 
@@ -315,7 +361,7 @@ struct Index {
       accessMode: '',
       colorHex: item.primaryRgbaHex,
       spoolWeightG: weight,
-      remainingWeightG: remaining,
+      remainingWeightG: this.writeSettings.selectedEcosystemId === Eco.OPEN_PRINT_TAG ? remaining : undefined,
       tagCount: 0
     }
     try {
@@ -364,6 +410,7 @@ struct Index {
     const p = this.session.params
     if (!p || !this.session.isActive) return
     this.selection = this.catalog.find((v: FilamentVariant) => v.id === p.variantId)
+    this.selectionTab = p.sourceTab
     this.tab = p.sourceTab
     this.writeSettings = cloneSettings(this.settings, {
       selectedEcosystemId: p.ecosystemId, tagType: p.tagType, cuidAccessMode: p.cuidAccessMode
@@ -377,19 +424,80 @@ struct Index {
     this.syncStatusBar()
   }
 
-  private pick(variant: FilamentVariant, record?: SpoolRecord): void {
+  private browse(variant?: FilamentVariant, record?: SpoolRecord): void {
     if (!this.session.canSwitchSelection || this.draft.saving || record?.pendingUids) return
     UiServices.actions?.resetDraft()
+    this.selectionTab = this.tab
     this.selection = variant
-    const eco = record?.protocolId ?? this.settings.selectedEcosystemId
-    this.writeSettings = cloneSettings(this.settings, { selectedEcosystemId: eco })
-    this.draft = new WriteDraft()
-    this.draft.weight = record?.spoolWeightG ?? variant.defaultWeightG
-    this.draft.remaining = record?.remainingWeightG ?? this.draft.weight
-    this.draft.count = eco === Eco.AMS_COMPATIBLE || eco === Eco.CREALITY_CFS ? 2 : 1
-    this.draft.targetSpoolId = record?.spoolId
+    this.writeSettings = writeSettingsFor(this.settings, record)
+    this.draft = variant ? writeDraftFor(variant, this.writeSettings.selectedEcosystemId, record) : new WriteDraft()
+    if (this.tab === 1) this.syncHost()
+  }
+
+  private pick(variant: FilamentVariant, record?: SpoolRecord): void {
+    if (!this.session.canSwitchSelection || this.draft.saving || record?.pendingUids) return
+    this.returnToMatches = this.showPanel && this.panel === SpoolPanelKind.Matches
+    this.browse(variant, record)
     this.panel = SpoolPanelKind.Spool
     this.setPanel(true)
+  }
+
+  private async submit(confirmedUid?: string): Promise<void> {
+    const variant = this.selection
+    const draft = this.draft
+    const session = this.session
+    const settings = this.writeSettings
+    const eco = settings.selectedEcosystemId
+    if (!variant || this.selectionTab !== this.tab || !session.canStartTap || draft.saving ||
+      session.completedSides >= draft.count || !canAllocate(eco, variant, draft.count, this.capacities.get(variant.id),
+        session.isActive)) return
+    this.returnToMatches = false
+    const result = await UiServices.actions?.write({
+      sourceTab: this.tab, targetSpoolId: draft.targetSpoolId,
+      confirmedUid: confirmedUid, settings: settings, variant: variant, dualTagCount: draft.count,
+      tagIndex: session.completedSides + 1, previousUid: session.firstUid, customWeightG: draft.weight,
+      remainingWeightG: eco === Eco.OPEN_PRINT_TAG ? draft.remaining : undefined
+    })
+    if (result?.status === WriteStatus.Success && settings.soundEnabled) playConfirmation().catch(() => {})
+  }
+
+  private closeWorkbench(): void {
+    if (this.inlineCatalog()) {
+      if (this.session.canEdit) UiServices.actions?.resetDraft()
+    } else this.dismiss()
+  }
+
+  private intents: WriteIntents = {
+    startWrite: () => this.submit(),
+    confirmOverwrite: (uid: string) => this.submit(uid),
+    cancelTap: () => UiServices.actions?.cancelTap(this.session.operationId, this.session.tapEpoch),
+    abandonSession: async () => {
+      if (await UiServices.actions?.abandonSession(this.session.sessionId)) {
+        this.refresh()
+        this.closeWorkbench()
+      }
+    },
+    saveManual: () => this.addRecord(this.draft.weight, this.draft.remaining),
+    updateDraft: (weight: number, remaining: number, count: number) => {
+      if (!this.session.canEdit || this.draft.saving) return
+      this.draft.weight = weight
+      this.draft.remaining = remaining
+      this.draft.count = count
+    },
+    chooseEcosystem: () => {
+      this.choosingForWrite = this.showPanel && this.panel === SpoolPanelKind.Spool
+      this.choose()
+    },
+    openSettings: () => this.openSettings(),
+    updateSettings: (next: AppSettings) => {
+      if (!this.session.canEdit || this.draft.saving) return
+      this.writeSettings = next
+      this.settings = cloneSettings(next, { selectedEcosystemId: this.settings.selectedEcosystemId })
+      this.saveSettings()
+    },
+    closest: (variant: FilamentVariant) => this.pick(variant),
+    close: () => this.closeWorkbench(),
+    refresh: () => this.refresh()
   }
 
   private currentPageTitle(): Resource {
@@ -420,6 +528,12 @@ struct Index {
         close: () => this.dismiss(),
         select: (eco: Eco) => {
           if (!this.session.canSwitchSelection || this.draft.saving) return
+          if (this.choosingForWrite && this.selection) {
+            this.writeSettings = cloneSettings(this.writeSettings, { selectedEcosystemId: eco })
+            this.draft = writeDraftFor(this.selection, eco)
+            this.dismiss()
+            return
+          }
           this.settings = cloneSettings(this.settings, { selectedEcosystemId: eco })
           this.saveSettings()
           this.setPanel(false)
@@ -449,19 +563,9 @@ struct Index {
       TapWriteSheet({
         variant: this.selection,
         settings: this.writeSettings,
-        sourceTab: this.tab,
-        draft: this.draft,
-        session: this.session,
-        onUpdateSettings: (next: AppSettings) => {
-          if (!this.session.canEdit || this.draft.saving) return
-          this.writeSettings = next
-          this.settings = cloneSettings(next, { selectedEcosystemId: this.settings.selectedEcosystemId })
-          this.saveSettings()
-        },
-        chooseEcosystem: () => this.choose(),
-        close: () => this.dismiss(),
-        refresh: () => this.refresh(),
-        save: (g: number, left: number) => this.addRecord(g, left)
+        intents: this.intents, session: this.session, draft: this.draft, hardware: this.hardware,
+        capacity: this.capacities.get(this.selection.id),
+        closest: this.variantMap().get(this.selection.closestWritableVariantId ?? '')
       })
     }
   }
@@ -508,7 +612,7 @@ struct Index {
     .padding({
       left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
       right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
-      top: this.session.isActive && !this.showPanel ? 12 : Math.max(12, this.layout.safeTopVp + 6),
+      top: this.session.isActive && !this.showPanel && !this.inlineCatalog() ? 12 : Math.max(12, this.layout.safeTopVp + 6),
       bottom: 8
     })
   }
@@ -550,7 +654,8 @@ struct Index {
       TabContent() {
         SnapTab({
           active: this.foreground && this.tab === 0 && !this.configuring,
-          paused: this.showPanel,
+          paused: this.showPanel, capacities: this.capacities,
+          more: this.snapMore, setMore: (open: boolean) => { this.snapMore = open },
           ecosystem: this.settings.selectedEcosystemId,
           hardware: this.hardware,
           manual: () => this.switchTab(1),
@@ -584,6 +689,15 @@ struct Index {
               .onClick(() => this.retryCatalogLoad())
           }
           CatalogTab({
+            active: this.tab === 1, settings: this.writeSettings, draft: this.draft, session: this.session,
+            hardware: this.hardware, intents: this.intents,
+            selected: this.selectionTab === 1 ? this.selection : undefined,
+            browse: (v?: FilamentVariant) => { if (this.tab === 1 && !this.showPanel) this.browse(v) },
+            resume: () => this.resumeSession(),
+            splitChanged: (split: boolean) => {
+              this.catalogSplit = split
+              this.syncHost()
+            },
             catalog: this.catalog,
             ecosystem: this.settings.selectedEcosystemId,
             capacities: this.capacities,
@@ -603,7 +717,7 @@ struct Index {
             ecosystem: this.settings.selectedEcosystemId,
             catalog: this.catalog,
             active: this.foreground && this.tab === 2 && (!this.showPanel || this.panel === SpoolPanelKind.Confirmation) && !this.configuring,
-            choose: () => this.choose(),
+            hardware: this.hardware,
             refresh: () => this.refresh(),
             cloneVariant: (v: FilamentVariant) => this.pick(v)
           }).layoutWeight(1)
@@ -620,7 +734,7 @@ struct Index {
               .padding({ left: 16, right: 16, bottom: 6 })
           }
           LedgerTab({
-            records: this.records,
+            records: this.records, notes: this.notes, loadFailed: this.ledgerFailed, retry: () => this.refresh(),
             catalog: this.catalog,
             locked: this.session.isLocked,
             confirmEmpty: (r: SpoolRecord) => this.confirmAction($r('app.string.confirm_empty'), () => this.markEmpty(r)),
@@ -642,6 +756,7 @@ struct Index {
     .onContentWillChange((_from: number, to: number) => this.canRoute(() => this.switchTab(to)))
     .onChange((index: number) => {
       this.tab = index
+      this.syncHost()
       this.syncStatusBar()
       this.checkHardware()
       if (index === 3 || index === 1) {
@@ -658,6 +773,7 @@ struct Index {
             settings: this.settings,
             onUpdateSettings: (next: AppSettings) => {
               this.settings = next
+              if (this.tab === 1 && this.session.canEdit) this.writeSettings = writeSettingsFor(next)
               this.saveSettings()
             },
             back: () => {
@@ -671,7 +787,7 @@ struct Index {
             if (this.session.isActive && !this.session.params) {
               Text($r('app.string.unknown_write')).fontColor(D.dangerText)
                 .padding({ top: this.layout.safeTopVp, bottom: 8, left: 16, right: 16 })
-            } else if (this.session.isActive && !this.showPanel) {
+            } else if (this.session.isActive && !this.showPanel && !this.inlineCatalog()) {
               Button(this.session.phase === Phase.AwaitingSideTwo ?
                 $r('app.string.resume_second') : $r('app.string.resume_session'))
                 .width('100%').height(D.touch).borderRadius(0).backgroundColor(D.brand)
@@ -691,7 +807,7 @@ struct Index {
     .width('100%')
     .height('100%')
     .bindSheet(this.showPanel && resolveModalHost(this.layout.metrics) !== 'hoverLower', this.sheet(),
-      sheetOptions(this.layout.metrics, () => resolveModalHost(this.layout.metrics) !== 'hoverLower' && this.dismiss(),
+      sheetOptions(this.layout.metrics, () => this.showPanel && resolveModalHost(this.layout.metrics) !== 'hoverLower' && this.dismiss(),
         !this.session.canDismissHost || this.draft.saving))
   }
 }

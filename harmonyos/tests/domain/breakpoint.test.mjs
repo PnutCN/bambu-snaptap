@@ -259,3 +259,26 @@ test('StickyOcrAccumulator preserves exact 5-digit codes, rawFinishHints (HF/Sil
   assert.equal(acc.dismiss(codeToken.id), true)
   assert.equal(acc.buildSignals().exactCodes.has(petgHf.filamentCode), false)
 })
+
+import { resolveSnapStudioLayout } from '../../entry/src/main/ets/theme/BreakpointSystem.ets'
+import { catalogPresentation } from '../../entry/src/main/ets/app/WriteSession.ets'
+
+test('studio requires both slot and height, hover overrides all immersive modes', () => {
+  for (const [w,h,net,mode] of [[326,326,266,'SmallSquare'],[707,440,352,'ShortLandscape'],
+    [440,707,610,'Compact'],[716,780,682,'SquareFold'],[747,813,700,'SquareFold'],
+    [840,744,690,'SquareFold'],[884,744,690,'SquareFold'],[885,744,480,'ExpandedWide'],
+    [1061,744,479,'ShortLandscape'],[1061,744,480,'ExpandedWide'],[853,1888,1700,'Compact']]) {
+    assert.equal(resolveSnapStudioLayout(metrics(w,h),net,false),mode)
+    assert.equal(resolveSnapStudioLayout(metrics(w,h),net,true),'HoverTabletop')
+  }
+})
+
+test('a catalog browse preview collapses silently, held operations follow the available host', () => {
+  assert.equal(catalogPresentation(true,false,false,false),'inline')
+  assert.equal(catalogPresentation(false,false,false,false),'none')
+  assert.equal(catalogPresentation(false,true,false,false),'none')
+  assert.equal(catalogPresentation(false,false,true,false),'sheet')
+  assert.equal(catalogPresentation(false,true,true,false),'hoverLower')
+  assert.equal(catalogPresentation(true,false,true,true),'inline')
+  assert.equal(catalogPresentation(false,false,false,true),'sheet')
+})

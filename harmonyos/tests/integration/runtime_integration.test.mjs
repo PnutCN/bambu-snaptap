@@ -1089,3 +1089,55 @@ for (const eco of [Eco.AMS_COMPATIBLE, Eco.CREALITY_CFS, Eco.ANYCUBIC_ACE, Eco.O
     assert.equal(r.session.phase,'SafetyStopped')
   })
 }
+
+import { canAllocate, writeDraftFor, writeSettingsFor } from '../../entry/src/main/ets/components/UiModels.ets'
+import { catalogPresentation } from '../../entry/src/main/ets/app/WriteSession.ets'
+
+test('catalog fold handoff keeps the same waiting reader and reserved second side even at zero new capacity', async t => {
+  const {r,ledger} = await setup(t)
+  r.present(catalogPresentation(true,false,false,false))
+  assert.equal((await ledger.listSpools()).length,0)
+  const query = request(Eco.AMS_COMPATIBLE,{sourceTab:1,dualTagCount:2})
+  const waiting = r.write(query)
+  const token = [r.session.sessionId,r.session.tapEpoch,r.session.operationId]
+  for (const [split,hover] of [[false,false],[false,true],[true,false]]) {
+    r.present(catalogPresentation(split,hover,r.session.isActive,false))
+    assert.deepEqual([r.session.sessionId,r.session.tapEpoch,r.session.operationId],token)
+    assert.equal(r.session.ownerTab,1)
+    assert.equal(r.session.canSwitchSelection,false)
+  }
+  const first = await tap(r,waiting,new FakeMifareTagIo())
+  assert.equal(first.status,WriteStatus.Success)
+  const empty = {maxNewDualTagSpools:0,maxNewSingleTagSpools:0}
+  assert.ok(!canAllocate(Eco.AMS_COMPATIBLE,marine,2,empty,false))
+  assert.ok(canAllocate(Eco.AMS_COMPATIBLE,marine,2,empty,r.session.isActive))
+  r.present('sheet')
+  assert.equal(r.session.firstUid,first.uidHex)
+  assert.equal(r.session.completedSides,1)
+  assert.ok(!canAllocate(Eco.SNAPMAKER_U1,marine,1,undefined,false))
+  const single = {...empty,maxNewSingleTagSpools:1}
+  assert.ok(canAllocate(Eco.AMS_COMPATIBLE,marine,1,single,false))
+  assert.ok(!canAllocate(Eco.AMS_COMPATIBLE,marine,2,single,false))
+})
+
+test('ledger Write Again opens a fresh owner-3 session using the record, preserving global settings', async t => {
+  const {r} = await setup(t)
+  const original = Object.freeze(r.settings())
+  const record = {protocolId:Eco.OPEN_PRINT_TAG,spoolId:'source',spoolWeightG:750,remainingWeightG:213}
+  const settings = writeSettingsFor(original,record)
+  const draft = writeDraftFor(marine,settings.selectedEcosystemId,record)
+  const q = request(record.protocolId,{sourceTab:3,settings,customWeightG:draft.weight,
+    remainingWeightG:draft.remaining,targetSpoolId:draft.targetSpoolId,dualTagCount:draft.count})
+  const writing = r.write(q)
+  assert.equal(r.session.params.targetSpoolId,'source')
+  assert.equal(r.session.ownerTab,3)
+  assert.equal(r.session.params.spoolWeightG,750)
+  assert.equal(r.session.params.ecosystemId,Eco.OPEN_PRINT_TAG)
+  assert.equal((await tap(r,writing,new FakeNfcVTagIo())).status,WriteStatus.Success)
+  const [row] = await r.ledger()
+  assert.notEqual(row.spoolId,'source')
+  assert.equal(row.protocolId,record.protocolId)
+  assert.equal(row.spoolWeightG,750)
+  assert.equal(row.remainingWeightG,213)
+  assert.deepEqual(r.settings(),original)
+})

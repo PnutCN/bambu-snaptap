@@ -169,8 +169,6 @@ export struct SettingsPage {
       }
       .width('100%')
       .padding({
-        left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
-        right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
         top: Math.max(12, this.layout.safeTopVp + 6),
         bottom: 10
       })
@@ -436,12 +434,7 @@ export struct SettingsPage {
           .padding({ top: 10, bottom: Math.max(24, this.layout.safeBottomVp + 16) })
         }
         .width('100%')
-        .constraintSize({ maxWidth: contentMaxWidth(this.layout.widthBp) })
-        .padding({
-          left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
-          right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
-          top: 4
-        })
+        .padding({ top: 4 })
       }
       .width('100%')
       .layoutWeight(1)
@@ -451,12 +444,18 @@ export struct SettingsPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(D.canvas)
+    .constraintSize({ maxWidth: contentMaxWidth(this.layout.widthBp) })
   }
 
   build() {
     Stack() {
-      this.settingsContent()
+      Row() {
+        this.settingsContent()
+      }.width('100%').height('100%').justifyContent(FlexAlign.Center).backgroundColor(D.canvas)
+        .padding({
+          left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
+          right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp
+        })
       if (this.showNotice && resolveModalHost(this.layout.metrics) === 'hoverLower') {
         HoverSheetHost() { this.notice() }
       }

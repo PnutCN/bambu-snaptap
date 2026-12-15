@@ -101,3 +101,10 @@ export class WriteSessionView {
     this.canStartTap = this.canLeaveTab && phase !== WritePhase.SafetyStopped
   }
 }
+
+// A catalog preview has no session. Only a held session may open a sheet on collapse.
+export function catalogPresentation(split: boolean, hover: boolean, held: boolean, modal: boolean): WritePresentation {
+  if (split && !hover) return 'inline'
+  if (!held && !modal) return 'none'
+  return hover ? 'hoverLower' : 'sheet'
+}

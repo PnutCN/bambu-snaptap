@@ -5,7 +5,7 @@ import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
 import {
   computeCameraSurfaceRect,
   resolveHoverLayout,
-  resolvePaneBudget,
+  resolvePaneBudget, resolveSnapStudioLayout,
   isSmallSquare,
   useSideRailTabs
 } from '../theme/BreakpointSystem'
@@ -17,15 +17,15 @@ import {
   LabColor,
   MatchCandidate,
   PrinterEcosystem as Eco,
-  TagChipFamily,
+  TagChipFamily, VariantCapacity,
   UiServices
 } from './UiModels'
+import { FrameClock, LiveMatches, LiveRow } from '../domain/LiveMatches'
 import { rgbToLab } from '../domain/ColorMath'
 import { OcrSignals, StickyOcrAccumulator, StickyToken } from '../domain/OcrNormalizer'
 import { protocol } from './Ecosystems'
-import { rgbHex } from './CatalogData'
 import { FilamentSwatch } from './SwatchView'
-import { bilingualTitle, CircularIconBtn, isZhLocale, matchReasonResource } from './Shared'
+import { localizedName, CircularIconBtn, isZhLocale } from './Shared'
 
 enum PreviewState { Idle, Starting, Ready, Denied, Unavailable }
 
@@ -121,6 +121,7 @@ struct SnapSideAction {
 @ComponentV2
 export struct SnapTab {
   @Param active: boolean = false
+  @Param capacities: Map<string, VariantCapacity> = new Map<string, VariantCapacity>()
   @Param paused: boolean = false
   @Param ecosystem: Eco = Eco.AMS_COMPATIBLE
   @Param hardware: HardwareState = HardwareState.Unknown
@@ -137,9 +138,21 @@ export struct SnapTab {
   @Local private torchOn: boolean = false
   @Local private hasFlash: boolean = false
   @Local private ocrOnly: boolean = false
+  @Local private ocrChecked: boolean = false
   @Local private ocrUnsupported: boolean = false
   @Local private ocrTokens: StickyToken[] = []
-  @Local private liveTop: MatchCandidate[] = []
+  @Local private live: LiveMatches = new LiveMatches()
+  @Local private locked: boolean = false
+  @Param more: boolean = false
+  @Event setMore: (open: boolean) => void = () => {}
+  @Local private childW: number = 0
+  @Local private childH: number = 0
+  private clock: FrameClock = new FrameClock()
+  private aligned: boolean = false
+  private openingRevision: number = -1
+  private failures: number = 0
+  private warmUntil: number = 0
+  private pressTimer: number = -1
   @Local private busy: boolean = false
   @Local private containerWidthVp: number = 0
   @Local private containerHeightVp: number = 0
@@ -150,11 +163,8 @@ export struct SnapTab {
   private ocrAcc: StickyOcrAccumulator = new StickyOcrAccumulator(6)
   private timer: number = -1
   private generation: number = 0
-  private sampling: boolean = false
-  private ocrTick: number = 0
   private pending: Promise<void> = Promise.resolve()
   private surfaceReady: boolean = false
-  private activeSurfaceId: string = ''
   private permissionPrompted: boolean = false
   private surfaceWidthVp: number = 0
   private surfaceHeightVp: number = 0
@@ -168,8 +178,10 @@ export struct SnapTab {
     }
   }
 
-  @Monitor('paused')
+  @Monitor('paused', 'ecosystem')
   onPausedChanged(): void {
+    this.clock.invalidate()
+    this.busy = false
     if (this.active && !this.paused && this.state === PreviewState.Ready) {
       this.sample(false)
     }
@@ -177,8 +189,16 @@ export struct SnapTab {
 
   @Monitor('layout.metrics')
   onLayoutOrientationChanged(): void {
+    if (this.more && this.isHoverMode()) this.setMore(false)
     if (this.state === PreviewState.Ready) {
-      this.camera.syncPreviewRotation()
+      this.clock.invalidate()
+      this.busy = false
+      const ctx = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined
+      if (ctx && this.camera.lensChanged(ctx)) {
+        this.stop()
+        this.tryAutoStart()
+        return
+      }
       this.syncSurfaceAspectRect()
     }
   }
@@ -206,14 +226,21 @@ export struct SnapTab {
     return !!this.hover()
   }
 
-  private snapBudget(): PaneBudget {
-    const net = this.containerHeightVp - this.layout.safeTopVp -
+  private netHeight(): number {
+    return this.containerHeightVp - this.layout.safeTopVp -
       (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0)
-    return resolvePaneBudget('Snap', this.layout.metrics, net)
+  }
+
+  private snapBudget(): PaneBudget {
+    return resolvePaneBudget('Snap', this.layout.metrics, this.netHeight())
+  }
+
+  private mode(): string {
+    return resolveSnapStudioLayout(this.layout.metrics, this.netHeight(), this.isHoverMode())
   }
 
   private isSplitMode(): boolean {
-    return this.state === PreviewState.Ready && this.snapBudget().split
+    return this.state === PreviewState.Ready && this.mode() === 'ExpandedWide'
   }
 
   private effectiveWidthVp(): number {
@@ -226,10 +253,6 @@ export struct SnapTab {
 
   private splitCameraWidthVp(): number {
     return this.snapBudget().left + this.layout.safeLeftVp
-  }
-
-  private isTightCockpit(): boolean {
-    return this.isCompactOuter() || (this.isSplitMode() && this.cockpitWidthVp() < 320)
   }
 
   private isCameraPermissionGranted(): boolean {
@@ -272,7 +295,19 @@ export struct SnapTab {
     this.state = PreviewState.Idle
     this.torchOn = false
     this.busy = false
-    this.sampling = false
+    this.clock.invalidate()
+    this.aligned = false
+    this.locked = false
+    this.setMore(false)
+    this.live.clear()
+    this.rgb = []
+    this.ocrAcc.reset()
+    this.ocrOnly = false
+    this.ocrTokens = []
+    this.secondRgb = []
+    this.hasFlash = false
+    this.failures = 0
+    clearTimeout(this.pressTimer)
     this.pending = this.pending.then(async () => {
       await this.camera.release()
       await this.ocr.release()
@@ -291,18 +326,22 @@ export struct SnapTab {
       const uiContext = this.getUIContext()
       const containerW = uiContext.vp2px(this.surfaceWidthVp)
       const containerH = uiContext.vp2px(this.surfaceHeightVp)
-      const rot = this.camera.syncPreviewRotation()
-      const rect = computeCameraSurfaceRect(containerW, containerH, stream.width, stream.height, rot)
-      if (rect) {
-        this.surface.setXComponentSurfaceRect({
-          offsetX: rect.offsetX,
-          offsetY: rect.offsetY,
-          surfaceWidth: rect.surfaceWidth,
-          surfaceHeight: rect.surfaceHeight
-        })
+      this.aligned = this.camera.syncPreviewRotation()
+      if (!this.aligned) {
+        this.live.clear()
+        return
       }
+      const rect = computeCameraSurfaceRect(containerW, containerH, stream.width, stream.height, this.camera.previewRotation())
+      if (!rect) return
+      this.surface.setXComponentSurfaceRect({ surfaceWidth: rect.surfaceWidth, surfaceHeight: rect.surfaceHeight })
+      const actual = this.surface.getXComponentSurfaceRect()
+      // When clamped, make the child the requested size. Only its clipped parent is measured.
+      const clamped = actual.surfaceWidth !== rect.surfaceWidth || actual.surfaceHeight !== rect.surfaceHeight
+      this.childW = clamped || this.childW > 0 ? uiContext.px2vp(rect.surfaceWidth) : 0
+      this.childH = clamped || this.childH > 0 ? uiContext.px2vp(rect.surfaceHeight) : 0
     } catch {
-      // Fall back to default XComponent fill if surface rect is unavailable.
+      this.aligned = false
+      this.live.clear()
     }
   }
 
@@ -345,17 +384,26 @@ export struct SnapTab {
         return
       }
       const id = this.surface.getXComponentSurfaceId()
-      this.activeSurfaceId = id
       this.pending = this.pending.then(async () => {
         if (token !== this.generation || !this.active) {
           return
         }
-        const ok = await this.camera.start(hostContext, id)
+        this.openingRevision = this.layout.metrics.layoutRevision
+        const ok = await this.camera.start(hostContext, id, this.isHoverMode() ? this.effectiveWidthVp() :
+          this.snapBudget().left, this.hover()?.upperEnd ?? (this.containerHeightVp || this.layout.winHeightVp))
         if (token === this.generation) {
+          if (this.openingRevision !== this.layout.metrics.layoutRevision && (!ok || this.camera.lensChanged(hostContext))) {
+            this.stop()
+            this.tryAutoStart()
+            return
+          }
           this.state = ok ? PreviewState.Ready : PreviewState.Unavailable
           this.hasFlash = ok ? this.camera.hasFlash() : false
           if (ok) {
-            this.ocrTick = 0
+            // Cold camera startup may have no queued surface buffer for the first few ticks.
+            this.warmUntil = Date.now() + 6000
+            this.ocrChecked = false
+            this.ocrUnsupported = false
             this.syncSurfaceAspectRect()
             clearInterval(this.timer)
             // Smooth 220ms (~4.5 fps) live reticle color sampling with immediate first OCR check
@@ -383,7 +431,7 @@ export struct SnapTab {
     }
   }
 
-  private runMatcher(topK: number): MatchCandidate[] {
+  private runMatcher(): MatchCandidate[] {
     const primaryLab = this.rgb.length === 3 ? rgbToLab(this.rgb[0], this.rgb[1], this.rgb[2]) : null
     const secondaryLab = this.secondRgb.length === 3
       ? rgbToLab(this.secondRgb[0], this.secondRgb[1], this.secondRgb[2])
@@ -397,88 +445,86 @@ export struct SnapTab {
         ocrSignals: signals,
         ocrText: signals ? undefined : text,
         ignoreColor: this.ocrOnly,
-        topK: topK
+        topK: 6
       }).candidates
     }
     if (primaryLab && UiServices.match) {
-      return UiServices.match(primaryLab, text).slice(0, topK)
+      return UiServices.match(primaryLab, text).slice(0, 6)
     }
     return []
   }
 
+  private snapshot(candidates: MatchCandidate[]): SnapFrozenPayload {
+    return {
+      candidates: candidates,
+      status: this.ocrUnsupported ? OcrStatus.Unsupported : this.ocrTokens.length ? OcrStatus.Text : OcrStatus.Empty,
+      primaryHex: this.hex(this.rgb), secondaryHex: this.hex(this.secondRgb),
+      primaryLab: rgbToLab(this.rgb[0], this.rgb[1], this.rgb[2]),
+      secondaryLab: this.secondRgb.length === 3 ? rgbToLab(this.secondRgb[0], this.secondRgb[1], this.secondRgb[2]) : undefined,
+      ocrText: this.ocrAcc.summaryText(isZhLocale()),
+      ocrSignals: this.ocrAcc.hasActiveContent() ? this.ocrAcc.buildSignals() : undefined,
+      ocrOnly: this.ocrOnly, pills: this.ocrTokens.map((t: StickyToken) => this.pillDisplayLabel(t))
+    }
+  }
+
   private sample(capture: boolean): void {
-    if (this.state !== PreviewState.Ready || this.busy || (!capture && (this.paused || this.sampling))) {
+    if (this.state !== PreviewState.Ready || !this.active || this.paused || this.busy ||
+      (!capture && this.locked)) return
+    if (capture && this.locked && this.live.rows.length) {
+      this.matches(this.snapshot(this.live.rows.map((row: LiveRow) => row.match)))
       return
     }
-    const token = this.generation
-    this.sampling = true
+    if (!this.aligned) this.syncSurfaceAspectRect()
+    if (!this.aligned) return
+    const ticket = this.clock.begin(Date.now(), capture)
+    if (!ticket) return
     this.busy = capture
-    const tick = this.ocrTick++
-    const shouldOcr = !this.ocrUnsupported && (capture || tick === 0 || tick % 2 === 0)
-
+    const token = this.generation
+    const shouldOcr = !this.ocrUnsupported && ticket.ocr
     this.pending = this.pending.then(async () => {
-      if (this.generation !== token) {
-        return
-      }
-      const frame = await this.camera.frame()
+      if (!this.clock.valid(ticket)) return
+      const ui = this.getUIContext()
+      const frame = await this.camera.frame(ui.vp2px(this.surfaceWidthVp), ui.vp2px(this.surfaceHeightVp), shouldOcr)
       try {
+        if (!this.clock.valid(ticket)) return
         const rgb = await centerRgb(frame)
-        if (token === this.generation) {
-          this.rgb = [rgb.r, rgb.g, rgb.b]
-          let status = this.ocrUnsupported ? OcrStatus.Unsupported : OcrStatus.Empty
-          if (shouldOcr) {
-            const label = await this.ocr.recognizeFromPixelMap(frame)
-            status = label.status
-            if (token === this.generation) {
-              if (label.status === OcrStatus.Unsupported) {
-                this.ocrUnsupported = true
-                if (this.ocrOnly) {
-                  this.ocrOnly = false
-                }
-              } else if (label.text.length > 0) {
-                this.latchOcrText(label.text)
-              }
-            }
-          }
-          if (token === this.generation) {
-            const ranked = this.runMatcher(capture ? 6 : 3)
-            this.liveTop = ranked.slice(0, 3)
-            if (capture) {
-              const pLab = rgbToLab(rgb.r, rgb.g, rgb.b)
-              const sLab = this.secondRgb.length === 3
-                ? rgbToLab(this.secondRgb[0], this.secondRgb[1], this.secondRgb[2])
-                : undefined
-              const signals = this.ocrAcc.hasActiveContent() ? this.ocrAcc.buildSignals() : undefined
-              const zh = isZhLocale()
-              this.matches({
-                candidates: ranked,
-                status: this.ocrTokens.length > 0 ? OcrStatus.Text : status,
-                primaryHex: this.hex(this.rgb),
-                secondaryHex: this.secondRgb.length === 3 ? this.hex(this.secondRgb) : '',
-                primaryLab: pLab,
-                secondaryLab: sLab,
-                ocrText: this.ocrAcc.summaryText(zh),
-                ocrSignals: signals,
-                ocrOnly: this.ocrOnly,
-                pills: this.ocrTokens.map((t: StickyToken) => this.pillDisplayLabel(t))
-              })
-            }
-          }
+        if (!this.clock.valid(ticket)) return
+        if (shouldOcr) {
+          const label = await this.ocr.recognizeFromPixelMap(frame)
+          if (!this.clock.valid(ticket)) return
+          this.ocrChecked = true
+          if (label.status === OcrStatus.Unsupported) {
+            this.ocrUnsupported = true
+            this.ocrOnly = false
+          } else if (label.text) this.latchOcrText(label.text)
         }
+        this.rgb = [rgb.r, rgb.g, rgb.b]
+        this.warmUntil = 0
+        this.failures = 0
+        const ranked = this.runMatcher()
+        this.live.publish(ranked, Date.now(), capture)
+        if (capture) this.matches(this.snapshot(ranked))
       } finally {
         await frame.release()
       }
     }).catch(() => {
-      if (capture && token === this.generation) {
+      if (!this.clock.valid(ticket)) return
+      this.live.clear()
+      this.rgb = []
+      if (capture || (Date.now() > this.warmUntil && ++this.failures >= 3)) {
         this.stop()
         this.state = PreviewState.Unavailable
       }
     }).finally(() => {
-      this.sampling = false
-      if (capture && token === this.generation) {
-        this.busy = false
-      }
+      const next = this.clock.finish(ticket)
+      if (token === this.generation) this.busy = false
+      if (next) this.sample(true)
     })
+  }
+
+  private rerank(): void {
+    this.clock.invalidate()
+    if (this.rgb.length === 3) this.live.publish(this.runMatcher(), Date.now(), true)
   }
 
   private toggleTorch(): void {
@@ -494,7 +540,7 @@ export struct SnapTab {
     } else if (this.rgb.length === 3) {
       this.secondRgb = [this.rgb[0], this.rgb[1], this.rgb[2]]
     }
-    this.liveTop = this.runMatcher(3)
+    this.rerank()
   }
 
   private toggleOcrOnly(): void {
@@ -502,7 +548,7 @@ export struct SnapTab {
       return
     }
     this.ocrOnly = !this.ocrOnly
-    this.liveTop = this.runMatcher(3)
+    this.rerank()
   }
 
   private resetSignals(): void {
@@ -510,13 +556,13 @@ export struct SnapTab {
     this.ocrAcc.reset()
     this.ocrTokens = []
     this.ocrOnly = false
-    this.liveTop = this.runMatcher(3)
+    this.rerank()
   }
 
   private dismissToken(tokenId: string): void {
     if (this.ocrAcc.dismiss(tokenId)) {
       this.ocrTokens = this.ocrAcc.visibleTokens()
-      this.liveTop = this.runMatcher(3)
+      this.rerank()
     }
   }
 
@@ -705,13 +751,9 @@ export struct SnapTab {
           .backgroundColor(this.rgb.length === 3 ? this.hex(this.rgb) : '#FFFFFF')
           .border({ width: 1, color: '#88000000' })
       }
-      .onClick(() => {
-        if (this.isHoverMode()) return
-        this.camera.focusCenter()
-        this.sample(false)
-      })
 
-      if (this.ocrOnly) {
+
+      if (this.showReadout() && !this.isHoverMode() && this.ocrOnly) {
         Row({ space: 6 }) {
           Image($r('app.media.text_only')).width(14).height(14).fillColor(D.cameraBrand)
           Text($r('app.string.snap_text_only_active'))
@@ -725,7 +767,7 @@ export struct SnapTab {
         .borderRadius(D.pill)
         .border({ width: 0.5, color: D.cameraGlassBorder })
         .offset({ y: this.isCompactOuter() ? 52 : 68 })
-      } else if (this.rgb.length === 3) {
+      } else if (this.showReadout() && this.rgb.length === 3) {
         Row({ space: 8 }) {
           Column()
             .width(12)
@@ -751,227 +793,6 @@ export struct SnapTab {
     .width('100%')
     .height('100%')
     .hitTestBehavior(HitTestMode.Transparent)
-  }
-
-  @Builder
-  liveTopCard() {
-    if (this.liveTop.length > 0) {
-      Row({ space: this.isTightCockpit() ? 8 : 10 }) {
-        FilamentSwatch({
-          colorsHex: this.liveTop[0].variant.colorHexes,
-          colorType: this.liveTop[0].variant.colorType,
-          finish: this.liveTop[0].variant.finish,
-          alphaValue: this.liveTop[0].variant.alpha,
-          boxSize: this.isTightCockpit() ? 36 : 40,
-          cornerRadius: 8,
-          showFinishTag: false
-        })
-
-        Column({ space: 2 }) {
-          Row({ space: 6 }) {
-            Text(bilingualTitle(this.liveTop[0].variant))
-              .fontSize(this.isTightCockpit() ? 13 : 14)
-              .fontWeight(600)
-              .fontColor('#FFFFFF')
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
-            Text(this.liveTop[0].scorePercent + '%')
-              .fontSize(12)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(D.cameraBrand)
-              .fontFeature(D.tabularFeature)
-          }.width('100%')
-
-          Row({ space: 4 }) {
-            Text(matchReasonResource(this.liveTop[0].reasonKind))
-              .fontSize(11)
-              .fontColor('#B8FFFFFF')
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-            if (this.liveTop[0].deltaE !== null) {
-              Text('· ΔE ' + this.liveTop[0].deltaE!.toFixed(1))
-                .fontSize(11)
-                .fontColor('#B8FFFFFF')
-                .fontFeature(D.tabularFeature)
-                .maxLines(1)
-            }
-          }.width('100%')
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-
-        if (!this.isTightCockpit() && this.liveTop.length > 1) {
-          Row({ space: 4 }) {
-            ForEach(this.liveTop.slice(1, 3), (runner: MatchCandidate) => {
-              Column()
-                .width(14)
-                .height(14)
-                .borderRadius(7)
-                .backgroundColor(rgbHex(runner.variant.primaryRgbaHex))
-                .border({ width: 1, color: '#A6FFFFFF' })
-            }, (runner: MatchCandidate) => runner.variant.id)
-          }
-        }
-
-        Button(this.ecosystem === Eco.SNAPMAKER_U1 || (this.ecosystem === Eco.AMS_COMPATIBLE && !this.liveTop[0].variant.isWritable)
-          ? $r('app.string.action_view') : $r('app.string.action_write'))
-          .height(34)
-          .constraintSize({ minWidth: this.isTightCockpit() ? 50 : 58 })
-          .padding({ left: this.isTightCockpit() ? 10 : 14, right: this.isTightCockpit() ? 10 : 14 })
-          .fontSize(12)
-          .fontWeight(FontWeight.Bold)
-          .fontColor(D.cameraBrandOn)
-          .backgroundColor(D.cameraBrand)
-          .borderRadius(D.pill)
-          .responseRegion({ x: 0, y: -7, width: '100%', height: 48 })
-          .onClick(() => {
-            const top = this.liveTop[0].variant
-            if (this.ecosystem === Eco.AMS_COMPATIBLE && !top.isWritable) {
-              this.sample(true)
-            } else {
-              this.quickWrite(top)
-            }
-          })
-      }
-      .width('100%')
-      .padding({ left: this.isTightCockpit() ? 10 : 12, right: 10, top: 10, bottom: 10 })
-      .backgroundColor(D.cameraCardBg)
-      .backgroundBlurStyle(BlurStyle.Thin)
-      .borderRadius(D.cardRadius)
-      .border({ width: 0.5, color: D.cameraGlassBorder })
-      .onClick(() => this.sample(true))
-    }
-  }
-
-  @Builder
-  controlsDock() {
-    Column({ space: this.isCompactOuter() ? 8 : 12 }) {
-      // Tool pills row (reactive @ComponentV2 SnapToolPill)
-      Scroll() {
-        Row({ space: 8 }) {
-          if (this.hasFlash) {
-            SnapToolPill({
-              icon: this.torchOn ? $r('app.media.torch_on') : $r('app.media.torch_off'),
-              label: this.torchOn ? $r('app.string.snap_torch_on') : $r('app.string.snap_torch_off'),
-              active: this.torchOn,
-              dotHex: '',
-              onTap: () => this.toggleTorch()
-            })
-          }
-          SnapToolPill({
-            icon: $r('app.media.dual_color'),
-            label: this.secondRgb.length === 3 ? $r('app.string.snap_second_color_set') : $r('app.string.snap_second_color_add'),
-            active: this.secondRgb.length === 3,
-            dotHex: this.secondRgb.length === 3 ? this.hex(this.secondRgb) : '',
-            onTap: () => this.toggleSecondColor()
-          })
-          if (!this.ocrUnsupported) {
-            SnapToolPill({
-              icon: $r('app.media.text_only'),
-              label: this.ocrOnly ? $r('app.string.snap_text_only_on') : $r('app.string.snap_text_only_off'),
-              active: this.ocrOnly,
-              dotHex: '',
-              onTap: () => this.toggleOcrOnly()
-            })
-          }
-        }
-      }
-      .scrollable(ScrollDirection.Horizontal)
-      .scrollBar(BarState.Off)
-      .width('100%')
-
-      // Live top-1 preview card
-      this.liveTopCard()
-
-      // 3-slot balanced shutter deck: Reset | Big Green Shutter | Catalog
-      Row() {
-        if (this.ocrTokens.length > 0 || this.secondRgb.length === 3 || this.ocrOnly) {
-          SnapSideAction({
-            icon: $r('app.media.refresh'),
-            label: $r('app.string.snap_reset'),
-            compact: this.isCompactOuter(),
-            onTap: () => this.resetSignals()
-          })
-        } else {
-          Blank().width(this.isCompactOuter() ? 54 : 64)
-        }
-
-        Blank()
-
-        Stack() {
-          Column()
-            .width(this.isCompactOuter() ? 58 : 72)
-            .height(this.isCompactOuter() ? 58 : 72)
-            .borderRadius(this.isCompactOuter() ? 29 : 36)
-            .backgroundColor(Color.Transparent)
-            .border({ width: 3, color: this.busy ? '#73FFFFFF' : '#FFFFFF' })
-          Column()
-            .width(this.isCompactOuter() ? 46 : 58)
-            .height(this.isCompactOuter() ? 46 : 58)
-            .borderRadius(this.isCompactOuter() ? 23 : 29)
-            .backgroundColor(this.busy ? D.cameraGlass : D.cameraBrand)
-          if (this.busy) {
-            LoadingProgress().width(24).height(24).color('#FFFFFF')
-          } else {
-            Text($r('app.string.snap_shutter_short'))
-              .fontSize(this.isCompactOuter() ? 13 : 15)
-              .fontWeight(FontWeight.Bold)
-              .fontColor(D.cameraBrandOn)
-          }
-        }
-        .width(this.isCompactOuter() ? 58 : 72)
-        .height(this.isCompactOuter() ? 58 : 72)
-        .accessibilityText($r('app.string.shutter'))
-        .onClick(() => {
-          if (!this.busy) {
-            this.sample(true)
-          }
-        })
-
-        Blank()
-
-        SnapSideAction({
-          icon: $r('app.media.catalog'),
-          label: $r('app.string.snap_browse_catalog'),
-          compact: this.isCompactOuter(),
-          onTap: () => this.manual()
-        })
-      }
-      .width('100%')
-      .padding({ left: this.isCompactOuter() ? 4 : 8, right: this.isCompactOuter() ? 4 : 8 })
-      .alignItems(VerticalAlign.Center)
-    }
-    .width('100%')
-  }
-
-  @Builder
-  cockpitIdleTips() {
-    Column({ space: 10 }) {
-      Text($r('app.string.snap_cockpit_title'))
-        .fontSize(14)
-        .fontWeight(600)
-        .fontColor('#FFFFFF')
-        .width('100%')
-      Text($r('app.string.snap_cockpit_tip_ocr'))
-        .fontSize(12)
-        .fontColor('#B8FFFFFF')
-        .lineHeight(18)
-        .width('100%')
-      Text($r('app.string.snap_cockpit_tip_color'))
-        .fontSize(12)
-        .fontColor('#B8FFFFFF')
-        .lineHeight(18)
-        .width('100%')
-      Text($r('app.string.snap_cockpit_tip_offline'))
-        .fontSize(12)
-        .fontColor(D.cameraBrand)
-        .lineHeight(18)
-        .width('100%')
-    }
-    .padding(16)
-    .width('100%')
-    .backgroundColor(D.cameraGlass)
-    .borderRadius(D.cardRadius)
-    .border({ width: 0.5, color: D.cameraGlassBorder })
   }
 
   @Builder
@@ -1036,188 +857,335 @@ export struct SnapTab {
       }
     }
     .width('100%')
-    .height(this.isHoverMode() ? 'auto' : '100%')
+    .constraintSize({ maxWidth: 420 })
     .padding(this.isCompactOuter() ? 16 : 24)
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
     .backgroundColor('#0D1114')
   }
 
+  private showReadout(): boolean {
+    return this.mode() !== 'SmallSquare' && this.mode() !== 'ShortLandscape' &&
+      (this.isHoverMode() ? (this.hover()?.upperEnd ?? 0) >= 194 :
+        this.netHeight() >= (this.isSplitMode() ? 400 : 548))
+  }
+
+  private selectRow(row: LiveRow): void {
+    const selected = this.live.take(row.id, this.ecosystem)
+    if (!selected || this.state !== PreviewState.Ready || this.busy || this.paused) return
+    this.setMore(false)
+    this.quickWrite(selected.variant)
+  }
+
+  private bindRow(row: LiveRow, event: TouchEvent): void {
+    clearTimeout(this.pressTimer)
+    if (event.type === TouchType.Down) this.live.bind(row.id, this.ecosystem)
+    if (event.type === TouchType.Cancel) this.live.cancelPress()
+    if (event.type === TouchType.Up) this.pressTimer = setTimeout(() => this.live.cancelPress(), 250)
+  }
+
+  private reviewOnly(row: LiveRow): boolean {
+    return this.ecosystem === Eco.SNAPMAKER_U1 || (this.ecosystem === Eco.AMS_COMPATIBLE &&
+      (!row.match.variant.isWritable || this.capacities.get(row.id)?.maxNewSingleTagSpools === 0))
+  }
+
+  @Builder
+  matchRow(row: LiveRow, action: boolean) {
+    Row({ space: 9 }) {
+      FilamentSwatch({ colorsHex: row.match.variant.colorHexes, finish: row.match.variant.finish,
+        colorType: row.match.variant.colorType, alphaValue: row.match.variant.alpha, boxSize: 38, cornerRadius: 10 })
+      Column({ space: 3 }) {
+        Text(localizedName(row.match.variant)).fontColor('#FFFFFF').fontWeight(600).fontSize(14)
+          .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis }).width('100%')
+        Text(row.match.variant.material + ' · ' + row.match.scorePercent + '%' +
+          (row.match.deltaE === null ? '' : ' · ΔE ' + row.match.deltaE.toFixed(1)))
+          .fontSize(11).fontColor('#C7D1DB').maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%').fontFeature(D.tabularFeature)
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      if (action) {
+        Text(this.reviewOnly(row) ? $r('app.string.action_view') : $r('app.string.action_write'))
+          .fontSize(13).fontWeight(600).fontColor(D.cameraBrand).padding(10).borderRadius(D.pill)
+          .backgroundColor('#2039DA89')
+      }
+    }
+    .width('100%').height(68).padding(10).borderRadius(14).backgroundColor('#EB24292F')
+    .border({ width: 0.5, color: D.cameraGlassBorder }).focusable(true).accessibilityGroup(true)
+    .onTouch((event: TouchEvent) => this.bindRow(row, event))
+    .onFocus(() => { this.live.focused = true }).onBlur(() => { this.live.focused = false })
+    .onClick(() => this.selectRow(row))
+  }
+
+  @Builder
+  matchList(limit: number, studio: boolean) {
+    if (this.live.rows.length > 0) {
+      List({ space: 8 }) {
+        ForEach(this.live.rows.slice(0, limit), (row: LiveRow) => {
+          ListItem() { this.matchRow(row, studio) }
+        }, (row: LiveRow) => row.id)
+      }.layoutWeight(1).width('100%').onScrollStart(() => { this.live.scrolling = true })
+        .onScrollStop(() => { this.live.scrolling = false })
+    } else {
+      Column({ space: 12 }) {
+        Text($r('app.string.snap_hint')).fontSize(14).fontColor('#DDE4EB').textAlign(TextAlign.Center)
+        Button($r('app.string.snap_browse_catalog')).onClick(() => this.manual())
+      }.layoutWeight(1).justifyContent(FlexAlign.Center)
+    }
+  }
+
+  @Builder
+  shutter() {
+    Stack() {
+      if (this.busy) {
+        LoadingProgress().color(D.cameraBrandOn).width(22).height(22)
+      } else {
+        Text($r('app.string.snap_shutter_short')).fontSize(13).fontWeight(700).fontColor(D.cameraBrandOn)
+      }
+    }.width(62).height(62).borderRadius(31).backgroundColor(D.cameraBrand)
+      .border({ width: 3, color: '#FFFFFF' }).accessibilityText($r('app.string.shutter'))
+      .onClick(() => { this.setMore(false); this.sample(true) })
+  }
+
+  @Builder
+  tools() {
+    Scroll() {
+      Row({ space: 8 }) {
+        SnapToolPill({ icon: $r('app.media.dual_color'), active: this.secondRgb.length === 3,
+          dotHex: this.hex(this.secondRgb), onTap: () => this.toggleSecondColor(),
+          label: this.secondRgb.length ? $r('app.string.snap_second_color_set') : $r('app.string.snap_second_color_add') })
+        if (this.hasFlash) {
+          SnapToolPill({ icon: this.torchOn ? $r('app.media.torch_on') : $r('app.media.torch_off'),
+            active: this.torchOn, onTap: () => this.toggleTorch(),
+            label: this.torchOn ? $r('app.string.snap_torch_on') : $r('app.string.snap_torch_off') })
+        }
+        if (!this.ocrUnsupported) {
+          SnapToolPill({ icon: $r('app.media.text_only'), active: this.ocrOnly, onTap: () => this.toggleOcrOnly(),
+            label: this.ocrOnly ? $r('app.string.snap_text_only_on') : $r('app.string.snap_text_only_off') })
+        }
+        SnapToolPill({ icon: $r('app.media.refresh'), label: $r('app.string.snap_reset'), onTap: () => this.resetSignals() })
+      }.height(48)
+    }.width('100%').scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off)
+  }
+
+  @Builder
+  actions() {
+    Row({ space: 10 }) {
+      Column() { this.tools() }.layoutWeight(1)
+      this.shutter()
+      if (this.mode() === 'SquareFold' || this.isSplitMode()) {
+        Button($r('app.string.snap_all')).height(44).fontSize(13).backgroundColor(D.cameraGlassStrong)
+          .onClick(() => this.sample(true))
+      }
+      SnapSideAction({ icon: $r('app.media.catalog'), label: $r('app.string.snap_browse_catalog'),
+        compact: true, onTap: () => this.manual() })
+    }.width('100%')
+  }
+
+  @Builder
+  dock() {
+    Column({ space: 12 }) {
+      if (this.live.rows.length && !this.isSplitMode()) {
+        Row({ space: 10 }) {
+          ForEach(this.live.rows.slice(0, this.mode() === 'SquareFold' ? 3 : 1), (row: LiveRow) => {
+            Column() { this.matchRow(row, false) }.layoutWeight(1)
+          }, (row: LiveRow) => row.id)
+        }.width('100%')
+      }
+      this.actions()
+    }
+    .padding({ left: 14 + this.layout.safeLeftVp, right: 14 + (this.isSplitMode() ? 0 : this.layout.safeRightVp),
+      bottom: 12 + (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0), top: 12 })
+    .width('100%').linearGradient({ direction: GradientDirection.Top, colors: [['#E6121417', 0], ['#00121417', 1]] })
+  }
+
+  @Builder
+  studio() {
+    Column({ space: 12 }) {
+      Row({ space: 6 }) {
+        Text(this.locked ? $r('app.string.snap_locked') : $r('app.string.snap_live'))
+          .fontColor('#FFFFFF').fontWeight(700).fontSize(18).layoutWeight(1)
+        Button(this.locked ? $r('app.string.snap_live') : $r('app.string.shutter'))
+          .backgroundColor(D.cameraBrand).fontColor(D.cameraBrandOn).fontSize(13)
+          .enabled(this.live.rows.length > 0 || this.locked)
+          .onClick(() => {
+            this.clock.invalidate()
+            this.busy = false
+            this.locked = !this.locked
+            if (!this.locked) this.sample(false)
+          })
+      }.width('100%')
+      Row({ space: 8 }) {
+        ForEach([this.hex(this.rgb), this.hex(this.secondRgb)].filter((hex: string) => !!hex), (hex: string) => {
+          Row({ space: 6 }) {
+            Column().width(22).height(22).backgroundColor(hex).borderRadius(7)
+            Text(hex).fontFamily('monospace').fontSize(12).fontColor('#E9F1F5')
+          }
+        }, (hex: string, i: number) => i + hex)
+        Blank()
+        Text((this.hardware === HardwareState.Unknown ? 'NFC …' : this.hasNfcBanner() ? 'NFC –' : 'NFC ✓') +
+          (this.ocrUnsupported ? ' · OCR –' : this.ocrChecked ? ' · OCR ✓' : ' · OCR …'))
+          .fontSize(11).fontColor('#C7D1DB').backgroundColor('#252A31').padding(6).borderRadius(8)
+      }.width('100%')
+      this.topHudBar(false, false)
+      this.matchList(5, true)
+    }.width(this.cockpitWidthVp()).height('100%').backgroundColor('#121417')
+      .padding({ top: this.layout.safeTopVp + 14, bottom: 12 + this.layout.safeBottomVp,
+        left: 14, right: 14 + this.layout.safeRightVp }).position({ x: this.splitCameraWidthVp() + 1, y: 0 })
+  }
+
+  @Builder
+  lowerControls() {
+    Scroll() {
+      Column({ space: 10 }) {
+        this.topHudBar(false, false)
+        this.tools()
+        Row({ space: 12 }) {
+          this.shutter()
+          SnapSideAction({ icon: $r('app.media.catalog'), label: $r('app.string.snap_browse_catalog'),
+            onTap: () => { this.setMore(false); this.manual() } })
+        }
+        Button($r('app.string.snap_all')).fontSize(13).onClick(() => { this.setMore(false); this.sample(true) })
+        if (!this.hover()?.twoColumns) {
+          this.diagnosticBanners()
+          ForEach(this.live.rows.slice(0, 3), (row: LiveRow) => {
+            this.matchRow(row, false)
+          }, (row: LiveRow) => row.id)
+        }
+      }.width('100%').padding(8)
+    }.layoutWeight(1).height('100%').onScrollStart(() => { this.live.scrolling = true })
+      .onScrollStop(() => { this.live.scrolling = false })
+  }
+
+  @Builder
+  smallOverlay() {
+    Column() {
+      Text(this.live.rows.length ? localizedName(this.live.rows[0].match.variant) + ' · ' +
+        this.live.rows[0].match.scorePercent + '%' : $r('app.string.snap_hint'))
+        .fontSize(13).fontWeight(600).fontColor('#FFFFFF').maxLines(1)
+        .padding({ left: 14, right: 14, top: 8, bottom: 8 }).backgroundColor(D.cameraGlassStrong)
+        .borderRadius(D.pill).onClick(() => this.sample(true))
+      Blank()
+      Row({ space: 20 }) {
+        this.shutter()
+        Button($r('app.string.snap_more')).backgroundColor(D.cameraGlassStrong).onClick(() => { this.setMore(true) })
+      }
+    }.width('100%').height('100%').padding({ top: this.layout.safeTopVp + 4, bottom: 6, left: 8, right: 8 })
+      .hitTestBehavior(HitTestMode.Transparent)
+  }
+
+  @Builder
+  landscapeOverlay() {
+    Row({ space: 10 }) {
+      Column() {
+        this.topHudBar(false, false)
+        Blank()
+        Row({ space: 8 }) {
+          if (this.live.rows.length) {
+            Column() { this.matchRow(this.live.rows[0], false) }.layoutWeight(1)
+          }
+          Button($r('app.string.snap_more')).backgroundColor(D.cameraGlassStrong).onClick(() => { this.setMore(true) })
+        }.width('100%')
+      }.layoutWeight(1).height('100%')
+      this.shutter()
+    }.width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent)
+      .padding({ right: 16 + this.layout.safeRightVp, left: 14 + this.layout.safeLeftVp,
+        top: this.layout.safeTopVp, bottom: 8 + (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0) })
+  }
+
   build() {
-    // Single root Stack guarantees ONE persistent XComponent across fold/unfold/rotation/hover transitions.
     Stack({ alignContent: Alignment.TopStart }) {
-      // 1. Persistent Camera Surface (NEVER unmounted when switching portrait <-> split <-> hover!)
-      Stack() {
+      Stack({ alignContent: Alignment.Center }) {
         XComponent({ id: 'filamentPreview', type: XComponentType.SURFACE, controller: this.surface })
-          .width('100%')
-          .height('100%')
+          .width(this.childW || '100%').height(this.childH || '100%')
           .onLoad(() => {
-            this.activeSurfaceId = this.surface.getXComponentSurfaceId()
             this.surfaceReady = true
             this.tryAutoStart()
           })
           .onDestroy(() => {
-            const currentId = this.surface.getXComponentSurfaceId()
-            if (!this.activeSurfaceId || currentId === this.activeSurfaceId) {
-              this.surfaceReady = false
-              this.activeSurfaceId = ''
-              this.stop()
-            }
+            this.surfaceReady = false
+            this.stop()
           })
-          .onAreaChange((_oldArea: Area, newArea: Area) => {
-            const w = Number(newArea.width)
-            const h = Number(newArea.height)
-            if (w > 0 && h > 0) {
-              this.surfaceWidthVp = w
-              this.surfaceHeightVp = h
-              this.syncSurfaceAspectRect()
-            }
-          })
-          .onClick(() => {
-            if (!this.isHoverMode() && this.state === PreviewState.Ready) {
-              this.camera.focusCenter()
-              this.sample(false)
-            }
-          })
-
         if (this.state === PreviewState.Ready && (this.hover()?.upperEnd ?? 144) >= 144) {
           this.reticleOverlay()
-        } else if (!this.isHoverMode()) {
-          this.cameraPlaceholder()
         }
       }
       .width(this.isSplitMode() ? this.splitCameraWidthVp() : '100%')
       .height(this.hover()?.upperEnd ?? '100%')
-      .enabled(!this.isHoverMode())
-      .hitTestBehavior(this.isHoverMode() ? HitTestMode.None : HitTestMode.Default)
-      .clip(true)
-      .backgroundColor('#000000')
-
-      // 2. Subtle vertical scrim gradients only in full-bleed portrait overlay mode
-      if (!this.isSplitMode() && !this.isHoverMode() && this.state === PreviewState.Ready) {
-        Column()
-          .width('100%')
-          .height(150)
-          .position({ x: 0, y: 0 })
-          .linearGradient({
-            direction: GradientDirection.Bottom,
-            colors: [['#B8000000', 0.0], ['#00000000', 1.0]]
-          })
-          .hitTestBehavior(HitTestMode.None)
-
-        Column()
-          .width('100%')
-          .height(260)
-          .position({ x: 0, y: '100%' })
-          .translate({ y: -260 })
-          .linearGradient({
-            direction: GradientDirection.Top,
-            colors: [['#DE000000', 0.0], ['#00000000', 1.0]]
-          })
-          .hitTestBehavior(HitTestMode.None)
-      }
-
-      // 3. Adaptive HUD + Controls Dock (Hover split / Foldable-Landscape split / Full-bleed portrait overlay)
-      if (this.isHoverMode()) {
-        Scroll() {
-          Column({ space: 10 }) {
-            this.topHudBar(false, false)
-            this.diagnosticBanners()
-            if (this.state === PreviewState.Ready) {
-              this.controlsDock()
-            } else {
-              this.cameraPlaceholder()
-            }
-          }
-          .width('100%')
-          .padding({
-            left: 16 + this.layout.safeLeftVp,
-            right: 16 + this.layout.safeRightVp,
-            top: 12,
-            bottom: 16 + (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0)
-          })
+      .hitTestBehavior(this.isHoverMode() ? HitTestMode.None : HitTestMode.Default).clip(true)
+      .accessibilityLevel(this.isHoverMode() ? 'no-hide-descendants' : 'auto')
+      .onClick(() => {
+        if (!this.isHoverMode() && this.state === PreviewState.Ready) {
+          this.camera.focusCenter()
+          this.sample(false)
         }
-        .width('100%')
-        .height(this.hover()?.interactionHeight ?? 0)
-        .position({ x: 0, y: this.hover()?.interactionTop ?? 0 })
-        .clip(true)
-        .backgroundColor('#0E1012')
-        .border({ width: { top: 0.5 }, color: '#26FFFFFF' })
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
-      } else if (this.isSplitMode()) {
-        // Shift Layout (挪移布局) for md/lg/xl foldables, Pura X wide-fold, Mate XT, tablets & landscape
+      })
+      .onAreaChange((_old: Area, area: Area) => {
+        const w = Number(area.width)
+        const h = Number(area.height)
+        if (w > 0 && h > 0 && (w !== this.surfaceWidthVp || h !== this.surfaceHeightVp)) {
+          this.surfaceWidthVp = w
+          this.surfaceHeightVp = h
+          this.clock.invalidate()
+          this.busy = false
+          this.syncSurfaceAspectRect()
+        }
+      })
+
+      if (this.state !== PreviewState.Ready) {
         Scroll() {
           Column() {
-            this.topHudBar(true)
-            Blank().layoutWeight(1)
-            if (this.state === PreviewState.Ready) {
-              Column() {
-                this.controlsDock()
-              }
-              .width('100%')
-              .padding({
-                left: 14,
-                right: 14 + this.layout.safeRightVp,
-                top: 12,
-                bottom: 16 + (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0)
-              })
-            } else {
-              Column() {
-                this.cockpitIdleTips()
-              }
-              .width('100%')
-              .padding({
-                left: 14,
-                right: 14 + this.layout.safeRightVp,
-                top: 12,
-                bottom: 20 + (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0)
-              })
+            this.cameraPlaceholder()
+            Row({ space: 10 }) {
+              Button(protocol(this.ecosystem).badge).onClick(() => this.chooseEcosystem())
+              Button($r('app.string.settings')).onClick(() => this.openSettings())
             }
+          }.width('100%').padding({ top: this.isHoverMode() ? 0 : this.layout.safeTopVp, bottom: 16 })
+        }.width('100%').height(this.hover()?.interactionHeight ?? '100%')
+          .position({ x: 0, y: this.hover()?.interactionTop ?? 0 }).backgroundColor('#0D1114').clip(true)
+      } else if (this.isHoverMode()) {
+        Row({ space: 8 }) {
+          if (this.hover()?.twoColumns) {
+            Column({ space: 6 }) {
+              this.diagnosticBanners()
+              this.matchList(3, false)
+            }.width('45%').height('100%').padding(8)
           }
-          .width('100%')
-          .constraintSize({ minHeight: '100%' })
-        }
-        .width(this.cockpitWidthVp())
-        .height('100%')
-        .position({ x: this.splitCameraWidthVp() + 1, y: 0 })
-        .backgroundColor('#0E1012')
-        .border({ width: { left: 0.5 }, color: '#26FFFFFF' })
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
+          this.lowerControls()
+        }.width('100%').height(this.hover()?.interactionHeight ?? 0)
+          .padding({ left: this.layout.safeLeftVp, right: this.layout.safeRightVp,
+            bottom: useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0 })
+          .position({ x: 0, y: this.hover()?.interactionTop ?? 0 }).clip(true).backgroundColor('#121417')
+      } else if (this.mode() === 'SmallSquare') {
+        this.smallOverlay()
+      } else if (this.mode() === 'ShortLandscape') {
+        this.landscapeOverlay()
       } else {
-        // Full-bleed vertical immersive overlay for xs flip-outer & sm straight/wide-straight phones
         Column() {
-          this.topHudBar(true)
-          Blank().hitTestBehavior(HitTestMode.None)
-          if (this.state === PreviewState.Ready) {
-            Column() {
-              this.controlsDock()
-            }
-            .width('100%')
-            .padding({
-              left: (this.isCompactOuter() ? 10 : 16) + this.layout.safeLeftVp,
-              right: (this.isCompactOuter() ? 10 : 16) + this.layout.safeRightVp,
-              bottom: this.isCompactOuter() ? 10 : 16
-            })
-          }
-        }
-        .width('100%')
-        .height('100%')
-        .hitTestBehavior(HitTestMode.Transparent)
+          if (!this.isSplitMode()) this.topHudBar(true, this.netHeight() > 600)
+          Blank()
+          this.dock()
+        }.width(this.isSplitMode() ? this.splitCameraWidthVp() : '100%').height('100%')
+          .hitTestBehavior(HitTestMode.Transparent)
+        if (this.isSplitMode()) this.studio()
+      }
+      if (this.more && !this.isHoverMode() && this.state === PreviewState.Ready) {
+        Column() {
+          Row() {
+            Text($r('app.string.snap_more')).fontColor('#FFFFFF').fontSize(18).fontWeight(700)
+            Blank()
+            Button($r('app.string.close')).backgroundColor(D.cameraGlass).onClick(() => { this.setMore(false) })
+          }.width('100%').padding({ left: 16, right: 16 })
+          this.lowerControls()
+        }.width('100%').height('100%').padding({ top: this.layout.safeTopVp }).backgroundColor('#F5121417')
+          .hitTestBehavior(HitTestMode.Block)
       }
     }
-    .width('100%')
-    .height('100%')
-    .backgroundColor('#000000')
-    .onAreaChange((_oldArea: Area, newArea: Area) => {
-      const w = Number(newArea.width)
-      const h = Number(newArea.height)
-      if (w > 0 && h > 0) {
-        this.containerLeftVp = Number(newArea.globalPosition.x)
-        this.containerTopVp = Number(newArea.globalPosition.y)
-        this.containerWidthVp = w
-        this.containerHeightVp = h
+    .width('100%').height('100%').backgroundColor('#121417')
+    .onAreaChange((_old: Area, area: Area) => {
+      if (Number(area.width) > 0 && Number(area.height) > 0) {
+        this.containerLeftVp = Number(area.globalPosition.x)
+        this.containerTopVp = Number(area.globalPosition.y)
+        this.containerWidthVp = Number(area.width)
+        this.containerHeightVp = Number(area.height)
       }
     })
   }

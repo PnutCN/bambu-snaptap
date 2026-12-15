@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { RgbColor } from '../domain/ColorMath'
-import { sampleCenterSwatchRgb } from '../domain/ColorMath'
+import { sampleCenterSwatchRgb, profileCost, visibleCrop, unpackBgra } from '../domain/ColorMath'
 import { textRecognition } from '@kit.CoreVisionKit'
 import { image } from '@kit.ImageKit'
 import { camera } from '@kit.CameraKit'
@@ -92,8 +92,24 @@ export class CameraPreview {
   private session?: camera.PhotoSession
   private surface: string = ''
   private size: image.Size = { width: 0, height: 0 }
-  private sensorOrientation: number = 90
-  private activePreviewRotation: number = 90
+  private activePreviewRotation: number = 0
+  private committedDisplay: number = -1
+  private lens: string = ''
+  private legacySize?: image.Size
+  mirrored: boolean = false
+
+  private preferred(devices: camera.CameraDevice[]): camera.CameraDevice | undefined {
+    return devices.find((c: camera.CameraDevice) =>
+      c.cameraPosition === camera.CameraPosition.CAMERA_POSITION_BACK) ?? devices[0]
+  }
+
+  lensChanged(context: common.UIAbilityContext): boolean {
+    try {
+      return this.preferred(camera.getCameraManager(context).getSupportedCameras())?.cameraId !== this.lens
+    } catch {
+      return true
+    }
+  }
 
   private displayRotationDegrees(): number {
     try {
@@ -107,24 +123,23 @@ export class CameraPreview {
     return 0
   }
 
-  async start(context: common.UIAbilityContext, surface: string): Promise<boolean> {
+  async start(context: common.UIAbilityContext, surface: string, w: number, h: number): Promise<boolean> {
     await this.release()
     try {
       const manager = camera.getCameraManager(context)
       const devices = manager.getSupportedCameras()
-      const device = devices.find((c: camera.CameraDevice) =>
-        c.cameraPosition === camera.CameraPosition.CAMERA_POSITION_BACK) ?? devices[0]
-      if (!device || !surface) {
-        return false
-      }
-      this.sensorOrientation = typeof device.cameraOrientation === 'number' ? device.cameraOrientation : 90
+      const device = this.preferred(devices)
+      if (!device || !surface) return false
+      this.lens = device.cameraId
+      this.mirrored = device.cameraPosition === camera.CameraPosition.CAMERA_POSITION_FRONT
       const mode = camera.SceneMode.NORMAL_PHOTO
       const allProfiles = manager.getSupportedOutputCapability(device, mode).previewProfiles
       const yuvProfiles = allProfiles.filter((p: camera.Profile) =>
         p.format === camera.CameraFormat.CAMERA_FORMAT_YUV_420_SP)
       const profiles = yuvProfiles.length > 0 ? yuvProfiles : allProfiles
-      const profile = profiles.find((p: camera.Profile) => p.size.width === 1280 && p.size.height === 720)
-        ?? profiles.find((p: camera.Profile) => p.size.width >= 640 && p.size.width <= 1920) ?? profiles[0]
+      const profile = profiles.slice().sort((a: camera.Profile, b: camera.Profile) =>
+        profileCost({ width: a.size.width, height: a.size.height }, w, h) -
+        profileCost({ width: b.size.width, height: b.size.height }, w, h))[0]
       if (!profile) {
         return false
       }
@@ -138,7 +153,7 @@ export class CameraPreview {
       this.session.addInput(this.input)
       this.session.addOutput(this.preview)
       await this.session.commitConfig()
-      this.syncPreviewRotation()
+      if (!this.syncPreviewRotation()) throw new Error('Preview orientation unavailable')
       try {
         if (this.session.isFocusModeSupported(camera.FocusMode.FOCUS_MODE_CONTINUOUS_AUTO)) {
           this.session.setFocusMode(camera.FocusMode.FOCUS_MODE_CONTINUOUS_AUTO)
@@ -156,21 +171,48 @@ export class CameraPreview {
     }
   }
 
-  syncPreviewRotation(): number {
+  syncPreviewRotation(): boolean {
     const displayDeg = this.displayRotationDegrees()
-    let rot = ((this.sensorOrientation - displayDeg) % 360 + 360) % 360
+    if (this.committedDisplay === displayDeg) return true
+    if (!this.preview) return false
     try {
-      if (this.preview && typeof this.preview.getPreviewRotation === 'function') {
-        rot = Number(this.preview.getPreviewRotation(displayDeg))
-        if (typeof this.preview.setPreviewRotation === 'function') {
-          this.preview.setPreviewRotation(rot as camera.ImageRotation, false)
-        }
-      }
+      const angle = this.preview.getPreviewRotation(displayDeg)
+      this.preview.setPreviewRotation(angle, false)
+      this.activePreviewRotation = Number(angle)
+      this.committedDisplay = displayDeg
+      this.legacySize = undefined
+      return true
     } catch {
-      // Keep computed fallback rotation when camera driver rejects explicit rotation update.
+      // Preserve the last committed geometry. Sampling stays suspended until a successful sync.
+      return false
     }
-    this.activePreviewRotation = rot
-    return rot
+  }
+
+  private orientedSize(): image.Size {
+    return this.activePreviewRotation % 180 === 0 ? this.size :
+      { width: this.size.height, height: this.size.width }
+  }
+
+  private async legacyFrame(): Promise<image.PixelMap> {
+    // An exact rectangle in the wrong orientation exceeds one buffer axis. Never request
+    // the intersection (a top-left crop). Reject drivers that silently clip the request.
+    const sizes: image.Size[] = this.legacySize ? [this.legacySize] : [this.orientedSize(), this.size]
+    for (const size of sizes) {
+      let map: image.PixelMap | undefined = undefined
+      try {
+        map = await image.createPixelMapFromSurface(this.surface, { x: 0, y: 0, size: size })
+        const actual = (await map.getImageInfo()).size
+        if (actual.width === size.width && actual.height === size.height) {
+          this.legacySize = size
+          return map
+        }
+      } catch {
+        // Try the other full-frame orientation.
+      }
+      await map?.release()
+    }
+    this.legacySize = undefined
+    throw new Error('Full camera frame unavailable')
   }
 
   private async captureSurfacePixelMap(): Promise<image.PixelMap> {
@@ -192,49 +234,45 @@ export class CameraPreview {
         map = undefined
       }
     }
-    if (!map) {
-      try {
-        map = await image.createPixelMapFromSurface(this.surface, { x: 0, y: 0, size: this.size })
-      } catch (error) {
-        throw new Error('Camera frame unavailable')
+    if (!map) map = await this.legacyFrame()
+    try {
+      const raw = (await map.getImageInfo()).size
+      if (!usedTransformCapture && this.activePreviewRotation !== 0 &&
+        raw.width === this.size.width && raw.height === this.size.height) {
+        map.rotateSync(this.activePreviewRotation)
       }
+      return map
+    } catch {
+      await map.release()
+      throw new Error('Invalid preview orientation')
     }
-
-    // If raw sensor buffer was captured without surface transform (API 12-22),
-    // apply the live preview rotation relative to current display orientation so OCR reads upright labels.
-    const rot = this.previewRotation()
-    if (!usedTransformCapture && rot !== 0) {
-      try {
-        map.rotateSync(rot)
-      } catch {
-        // Continue with unrotated frame; CoreVisionKit direction detection remains enabled.
-      }
-    }
-    return map
   }
 
-  async frame(): Promise<image.PixelMap> {
+  async frame(w: number, h: number, ocr: boolean): Promise<image.PixelMap> {
     const map = await this.captureSurfacePixelMap()
     try {
       const info = await map.getImageInfo()
-      if (info.pixelFormat === image.PixelMapFormat.BGRA_8888) {
-        // API 12 convertPixelFormat handles YUV↔RGB only. Repack BGRA surfaces
-        // explicitly with a tight stride, excluding any row padding.
-        const stride = info.size.width * 4
-        const pixels = new ArrayBuffer(stride * info.size.height)
-        await map.readPixels({
-          pixels: pixels, offset: 0, stride: stride, region: { x: 0, y: 0, size: info.size }
-        })
-        const rgba = await image.createPixelMap(pixels, {
-          size: info.size, srcPixelFormat: info.pixelFormat, pixelFormat: image.PixelMapFormat.RGBA_8888
-        })
-        await map.release()
-        return rgba
-      }
-      if (info.pixelFormat !== image.PixelMapFormat.RGBA_8888) {
+      const bgra = info.pixelFormat === image.PixelMapFormat.BGRA_8888
+      if (!bgra && info.pixelFormat !== image.PixelMapFormat.RGBA_8888) {
         await map.convertPixelFormat(image.PixelMapFormat.RGBA_8888)
       }
-      return map
+      if (!ocr) return map
+      const full = info.size
+      const oriented = this.orientedSize()
+      const crop = visibleCrop({ width: full.width, height: full.height }, w, h,
+        { width: oriented.width, height: oriented.height })
+      if (!bgra && crop.size.width === full.width && crop.size.height === full.height) return map
+      // Surface maps can be immutable. Read only the visible rectangle into a tight OCR buffer.
+      const size: image.Size = { width: crop.size.width, height: crop.size.height }
+      const stride = size.width * 4
+      const pixels = new ArrayBuffer(stride * size.height)
+      await map.readPixels({ pixels: pixels, offset: 0, stride: stride, region: { x: crop.x, y: crop.y, size: size } })
+      const rgba = await image.createPixelMap(pixels, {
+        size: size, srcPixelFormat: bgra ? image.PixelMapFormat.BGRA_8888 : image.PixelMapFormat.RGBA_8888,
+        pixelFormat: image.PixelMapFormat.RGBA_8888
+      })
+      await map.release()
+      return rgba
     } catch (err) {
       await map.release()
       const code = (err as BusinessError)?.code ?? -1
@@ -253,6 +291,10 @@ export class CameraPreview {
     this.preview = undefined
     this.input = undefined
     this.surface = ''
+    this.committedDisplay = -1
+    this.lens = ''
+    this.mirrored = false
+    this.legacySize = undefined
   }
 
   hasFlash(): boolean {
@@ -287,23 +329,12 @@ export class CameraPreview {
     return { width: this.size.width, height: this.size.height }
   }
 
-  previewRotation(): number {
-    const displayDeg = this.displayRotationDegrees()
-    try {
-      if (this.preview && typeof this.preview.getPreviewRotation === 'function') {
-        const rot = Number(this.preview.getPreviewRotation(displayDeg))
-        this.activePreviewRotation = rot
-        return rot
-      }
-    } catch {
-      // Fall back to last synced rotation or sensor orientation.
-    }
-    return this.activePreviewRotation
-  }
+  previewRotation(): number { return this.activePreviewRotation }
 }
 
 export async function centerRgb(map: image.PixelMap): Promise<RgbColor> {
-  const size = (await map.getImageInfo()).size
+  const info = await map.getImageInfo()
+  const size = info.size
   const side = Math.min(48, size.width, size.height)
   const pixels = new Uint8Array(side * side * 4)
   await map.readPixels({
@@ -314,7 +345,8 @@ export async function centerRgb(map: image.PixelMap): Promise<RgbColor> {
     }
   })
   // Sample the full inscribed circle of the cropped center swatch instead of 4% of 48px.
-  const sample = sampleCenterSwatchRgb(pixels, side, side, Math.max(4, Math.floor(side / 2)))
+  const rgba = info.pixelFormat === image.PixelMapFormat.BGRA_8888 ? unpackBgra(pixels, side, side, side * 4) : pixels
+  const sample = sampleCenterSwatchRgb(rgba, side, side, Math.max(4, Math.floor(side / 2)))
   if (!sample) throw new Error('No visible swatch pixels')
   return sample
 }

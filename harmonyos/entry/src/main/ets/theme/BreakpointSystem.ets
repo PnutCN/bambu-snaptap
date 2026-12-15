@@ -317,21 +317,25 @@ export function computeCameraSurfaceRect(
   const swapAxes = normalizedRot === 90 || normalizedRot === 270
   const orientedW = swapAxes ? streamHeightPx : streamWidthPx
   const orientedH = swapAxes ? streamWidthPx : streamHeightPx
-  const streamRatio = orientedW / orientedH
-  const containerRatio = containerWidthPx / containerHeightPx
-  let surfaceW = containerWidthPx
-  let surfaceH = containerHeightPx
-  if (containerRatio > streamRatio) {
-    surfaceW = containerWidthPx
-    surfaceH = containerWidthPx / streamRatio
-  } else {
-    surfaceH = containerHeightPx
-    surfaceW = containerHeightPx * streamRatio
-  }
+  const cover = Math.max(containerWidthPx / orientedW, containerHeightPx / orientedH)
+  const limit = 8192 / Math.max(orientedW, orientedH)
+  const scale = cover <= limit ? cover : Math.min(containerWidthPx / orientedW, containerHeightPx / orientedH, limit)
+  const w = Math.min(8192, Math.ceil(orientedW * scale))
+  const h = Math.min(8192, Math.ceil(orientedH * scale))
   return {
-    offsetX: Math.round((containerWidthPx - surfaceW) / 2),
-    offsetY: Math.round((containerHeightPx - surfaceH) / 2),
-    surfaceWidth: Math.round(surfaceW),
-    surfaceHeight: Math.round(surfaceH)
+    offsetX: Math.round((containerWidthPx - w) / 2),
+    offsetY: Math.round((containerHeightPx - h) / 2),
+    surfaceWidth: w, surfaceHeight: h
   }
+}
+
+export type SnapLayout = 'SmallSquare' | 'ShortLandscape' | 'Compact' | 'SquareFold' | 'ExpandedWide' | 'HoverTabletop'
+
+export function resolveSnapStudioLayout(m: WindowLayoutMetrics, net: number, hover: boolean): SnapLayout {
+  const b = resolvePaneBudget('Snap', m, net)
+  if (hover) return 'HoverTabletop'
+  if (b.isSmallSquare) return 'SmallSquare'
+  if (b.split) return 'ExpandedWide'
+  if (b.isShortLandscape) return 'ShortLandscape'
+  return m.winWidthVp >= 600 && m.winHeightVp / m.winWidthVp < 1.2 && net >= 500 ? 'SquareFold' : 'Compact'
 }

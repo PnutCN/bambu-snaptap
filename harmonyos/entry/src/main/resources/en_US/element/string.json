@@ -174,7 +174,7 @@
     },
     {
       "name": "shutter",
-      "value": "Capture and match filament"
+      "value": "Lock Matches"
     },
     {
       "name": "manual_search",
@@ -274,7 +274,7 @@
     },
     {
       "name": "restore",
-      "value": "Restore CUID access"
+      "value": "Restore Access Config"
     },
     {
       "name": "confirm_recovery",
@@ -622,7 +622,7 @@
     },
     {
       "name": "inspector_write_same",
-      "value": "Write another spool"
+      "value": "Write Matching Variant"
     },
     {
       "name": "ledger_card_note",
@@ -726,7 +726,7 @@
     },
     {
       "name": "snap_color_locked",
-      "value": "Locked %s"
+      "value": "Sample %s"
     },
     {
       "name": "snap_reset",
@@ -939,6 +939,50 @@
     {
       "name": "reason_vibrate",
       "value": "Vibration is used solely for local haptic feedback on NFC completion, errors, and weight slider detents, and can be disabled anytime in Settings."
+    },
+    {
+      "name": "snap_live",
+      "value": "Live Matches"
+    },
+    {
+      "name": "snap_locked",
+      "value": "Locked Matches"
+    },
+    {
+      "name": "snap_more",
+      "value": "More"
+    },
+    {
+      "name": "snap_all",
+      "value": "All Matches"
+    },
+    {
+      "name": "inspect_dual",
+      "value": "Read and write · Single or dual tags"
+    },
+    {
+      "name": "inspect_single",
+      "value": "Read and write · Single tag"
+    },
+    {
+      "name": "inspect_steps",
+      "value": "1. Select the ecosystem that matches your tag.\n2. Tap Scan, then hold the tag near the phone until reading finishes."
+    },
+    {
+      "name": "nfc_ready",
+      "value": "NFC ready"
+    },
+    {
+      "name": "thermal_details",
+      "value": "Printing and drying"
+    },
+    {
+      "name": "drying",
+      "value": "Dry at %1$d °C for %2$d h"
+    },
+    {
+      "name": "ledger_no_active",
+      "value": "No active spools."
     }
   ]
 }

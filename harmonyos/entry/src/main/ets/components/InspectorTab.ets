@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { common } from '@kit.AbilityKit'
 import { LengthMetrics } from '@kit.ArkUI'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
 import { pageHorizontalMargin, useSideRailTabs, resolvePaneBudget } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
-import { AppSettings, defaults, FilamentVariant, PrinterEcosystem as Eco, TagAction, UiServices, UnifiedDecodedTag, WriteStatus } from './UiModels'
-import { bilingualTitle, DetailText, sectionHeader, StatusPill, StatusTone } from './Shared'
-import { protocol } from './Ecosystems'
+import { HardwareState, TagChipFamily, BackupSummary, recentBackups, AppSettings, defaults, FilamentVariant, PrinterEcosystem as Eco, TagAction, UiServices, UnifiedDecodedTag, WriteStatus } from './UiModels'
+import { formatSpoolTime, bilingualTitle, DetailText, sectionHeader, StatusPill, StatusTone } from './Shared'
+import { chipLabel, protocol } from './Ecosystems'
 import { FilamentSwatch } from './SwatchView'
 
 @ComponentV2
@@ -18,7 +19,7 @@ export struct InspectorTab {
   @Param active: boolean = false
   @Param ecosystem: Eco = Eco.AMS_COMPATIBLE
   @Param catalog: FilamentVariant[] = []
-  @Event choose: () => void = () => {}
+  @Param hardware: HardwareState = HardwareState.Unknown
   @Event refresh: () => void = () => {}
   @Event cloneVariant: (variant: FilamentVariant) => void = () => {}
 
@@ -29,17 +30,36 @@ export struct InspectorTab {
   @Local private busy: boolean = false
   @Local private pulse: boolean = false
   @Local private backups: string[] = []
-  @Local private viewing: boolean = false
+  @Local private viewing: number = -1
+  @Local private expanded: boolean = false
+  @Local private largeText: boolean = false
+  private backupVersion: number = 0
+
+  @Computed
+  get summaries(): BackupSummary[] { return recentBackups(this.backups) }
+
+  @Monitor('layout.metrics')
+  updateTextSize(): void {
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined
+    this.largeText = (context?.config.fontSizeScale ?? 1) > 1.15
+  }
+
+  aboutToAppear(): void {
+    this.updateTextSize()
+    if (this.active) this.loadBackups()
+  }
   private generation: number = 0
 
   @Monitor('active', 'ecosystem')
   onScopeChanged(): void {
     this.invalidate()
+    if (this.active) this.loadBackups()
   }
 
   private invalidate(): void {
     this.generation++
-    this.viewing = false
+    this.backupVersion++
+    this.viewing = -1
     this.backups = []
     if (this.busy) {
       UiServices.actions?.cancelInspector(this.readerEpoch)
@@ -137,13 +157,14 @@ export struct InspectorTab {
   }
 
   private async loadBackups(): Promise<void> {
-    const token = this.generation
+    const token = ++this.backupVersion
     try {
       const saved = await UiServices.actions?.listBackups() ?? []
-      if (this.generation !== token) return
+      if (this.backupVersion !== token) return
+      this.viewing = -1
       this.backups = saved
-      this.viewing = true
     } catch {
+      if (this.backupVersion !== token) return
       this.notice = $r('app.string.storage_error')
       this.noticeIsError = true
     }
@@ -213,19 +234,6 @@ export struct InspectorTab {
             .textOverflow({ overflow: TextOverflow.Ellipsis })
         }.layoutWeight(1).alignItems(HorizontalAlign.Start)
 
-        Row({ space: 4 }) {
-          Text(protocol(this.ecosystem).badge)
-            .fontSize(12)
-            .fontWeight(600)
-            .fontColor(D.infoText)
-          Image($r('app.media.chevron_down')).width(13).height(13).fillColor(D.infoText)
-        }
-        .height(34)
-        .padding({ left: 10, right: 8 })
-        .backgroundColor(D.infoTint)
-        .borderRadius(D.pill)
-        .responseRegion({ x: 0, y: -7, width: '100%', height: 48 })
-        .onClick(() => this.choose())
       }.width('100%').alignItems(VerticalAlign.Center)
 
       Divider().color(D.divider).strokeWidth(0.5)
@@ -248,6 +256,7 @@ export struct InspectorTab {
         .onClick(() => {
           if (this.busy) {
             this.invalidate()
+            this.loadBackups()
           } else {
             this.inspect()
           }
@@ -306,7 +315,7 @@ export struct InspectorTab {
           colorType: this.matchedVariant(tag)?.colorType ?? (tag.colorHexes.length > 1 ? 'multi' : 'solid'),
           finish: this.matchedVariant(tag)?.finish ?? 'basic',
           alphaValue: this.matchedVariant(tag)?.alpha ?? 255,
-          boxSize: 52,
+          boxSize: 72,
           cornerRadius: D.swatchRadius
         })
 
@@ -393,9 +402,9 @@ export struct InspectorTab {
         .fontColor(D.ink)
         .width('100%')
 
-      ForEach([0, 4, 8, 12], (rowStart: number) => {
+      ForEach(this.largeText ? [0, 2, 4, 6, 8, 10, 12, 14] : [0, 4, 8, 12], (rowStart: number) => {
         Row({ space: 6 }) {
-          ForEach([0, 1, 2, 3], (col: number) => {
+          ForEach(this.largeText ? [0, 1] : [0, 1, 2, 3], (col: number) => {
             if (rowStart + col < sectors.length) {
               Column({ space: 2 }) {
                 Text('S' + (rowStart + col).toString().padStart(2, '0'))
@@ -409,9 +418,9 @@ export struct InspectorTab {
                   .fontFamily('monospace')
                   .fontFeature(D.tabularFeature)
                   .fontColor(this.sectorFg(sectors[rowStart + col]))
-                  .maxLines(1)
+                  .maxLines(2)
               }
-              .layoutWeight(1)
+              .accessibilityGroup(true).layoutWeight(1)
               .padding({ top: 6, bottom: 6, left: 4, right: 4 })
               .backgroundColor(this.sectorBg(sectors[rowStart + col]))
               .borderRadius(8)
@@ -419,7 +428,7 @@ export struct InspectorTab {
             }
           }, (col: number) => (rowStart + col).toString())
         }.width('100%')
-      }, (rowStart: number) => rowStart.toString())
+      }, (rowStart: number) => rowStart.toString() + '-' + this.largeText + '-' + sectors.join('|'))
     }
     .width('100%')
     .padding(16)
@@ -491,113 +500,95 @@ export struct InspectorTab {
   @Builder
   backupsSection() {
     Column({ space: 10 }) {
-      Row({ space: 8 }) {
-        Text($r('app.string.view_backups'))
-          .fontSize(15)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(D.ink)
-          .layoutWeight(1)
-        Text(this.viewing ? $r('app.string.close') : $r('app.string.expand_action'))
-          .fontSize(13)
-          .fontWeight(600)
-          .fontColor(D.brandText)
+      sectionHeader($r('app.string.view_backups'))
+      if (!this.summaries.length) {
+        DetailText({ text: $r('app.string.no_backups') })
       }
-      .width('100%')
-      .constraintSize({ minHeight: 44 })
-      .onClick(() => {
-        if (this.busy) return
-        if (this.viewing) {
-          this.viewing = false
-          this.backups = []
-        } else {
-          this.loadBackups()
+      ForEach(this.summaries.slice(0, this.expanded ? this.summaries.length : 5), (row: BackupSummary) => {
+        Column({ space: 6 }) {
+          Row({ space: 8 }) {
+            StatusPill({ text: protocol(row.ecosystem).badge, tone: StatusTone.Info })
+            Text('•••• ' + row.suffix).fontFamily('monospace').fontColor(D.ink).fontSize(13).layoutWeight(1)
+            Text(this.viewing === row.index ? $r('app.string.close') : $r('app.string.action_view'))
+              .fontSize(13).fontColor(D.brandText)
+          }.width('100%')
+          if (row.time) {
+            Text(formatSpoolTime(row.time)).fontColor(D.muted).fontSize(12)
+          }
+        }.width('100%').padding(10).backgroundColor(D.cardElevated).borderRadius(10)
+          .onClick(() => { this.viewing = this.viewing === row.index ? -1 : row.index })
+        if (this.viewing === row.index) {
+          DetailText({ text: $r('app.string.copy_backup') })
+          Text(this.backups[row.index]).fontSize(12).fontFamily('monospace').fontColor(D.ink)
+            .copyOption(CopyOptions.LocalDevice).wordBreak(WordBreak.BREAK_ALL).width('100%')
         }
-      })
-
-      if (this.viewing) {
-        Divider().color(D.divider).strokeWidth(0.5)
-        DetailText({ text: this.backups.length ? $r('app.string.copy_backup') : $r('app.string.no_backups') })
-        ForEach(this.backups, (snapshot: string) => {
-          Text(snapshot)
-            .fontSize(12)
-            .fontFamily('monospace')
-            .fontColor(D.ink)
-            .copyOption(CopyOptions.LocalDevice)
-            .wordBreak(WordBreak.BREAK_ALL)
-            .width('100%')
-            .padding(10)
-            .backgroundColor(D.cardElevated)
-            .borderRadius(10)
-        }, (snapshot: string, index: number) => index + '-' + snapshot.length + '-' + snapshot.slice(0, 80))
+      }, (row: BackupSummary) => row.index + '-' + row.time + '-' + row.suffix)
+      if (this.summaries.length > 5) {
+        Button(this.expanded ? $r('app.string.close') : $r('app.string.expand_action'))
+          .onClick(() => { this.expanded = !this.expanded })
       }
-    }
-    .width('100%')
-    .padding({ left: 16, right: 16, top: 8, bottom: 8 })
-    .backgroundColor(D.card)
-    .borderRadius(D.cardRadius)
-    .border({ width: 0.5, color: D.divider })
+    }.width('100%').padding(14).backgroundColor(D.card).borderRadius(D.cardRadius)
   }
 
-  build() {
-    Scroll() {
-      if (resolvePaneBudget('Inspector', this.layout.metrics, this.netHeight).split) {
-        // Split Layout (分栏布局) on md / lg / xl foldables & tablets
-        Row({ space: 16 }) {
-          Column({ space: 14 }) {
-            this.scanHeaderCard()
-            if (this.decoded) {
-              sectionHeader($r('app.string.inspector_section_details'))
-              this.decodedIdentityCard(this.decoded)
-            }
-          }.width(resolvePaneBudget('Inspector', this.layout.metrics, this.netHeight).left).alignItems(HorizontalAlign.Start)
+  private readiness(): Resource {
+    if (this.hardware === HardwareState.Disabled) return $r('app.string.nfc_off')
+    if (this.hardware === HardwareState.NoHardware) return $r('app.string.no_hardware')
+    if (this.hardware === HardwareState.NoClassic && protocol(this.ecosystem).chip === TagChipFamily.MIFARE_CLASSIC_1K) {
+      return $r('app.string.no_classic')
+    }
+    return this.hardware === HardwareState.Unknown ? $r('app.string.nfc_unavailable') : $r('app.string.nfc_ready')
+  }
 
-          Column({ space: 14 }) {
-            if (this.decoded?.sectorModes && this.decoded.sectorModes.length > 0) {
-              this.sectorGridCard(this.decoded.sectorModes)
-            }
-            if (this.decoded) {
-              this.decodedActionsCard(this.decoded)
-            }
-            this.backupsSection()
-          }.layoutWeight(52).alignItems(HorizontalAlign.Start)
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Top)
-        .padding({
-          left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
-          right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
-          top: 8,
-          bottom: 24 + (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0)
-        })
-      } else {
+  @Builder
+  dashboard() {
+    if (this.decoded) {
+      sectionHeader($r('app.string.inspector_section_details'))
+      this.decodedIdentityCard(this.decoded)
+      if (protocol(this.decoded.ecosystem).chip === TagChipFamily.MIFARE_CLASSIC_1K &&
+        this.decoded.sectorModes && this.decoded.sectorModes.length > 0) {
+        this.sectorGridCard(this.decoded.sectorModes)
+      }
+      this.decodedActionsCard(this.decoded)
+    } else {
+      Column({ space: 14 }) {
+        Text(protocol(this.ecosystem).name).fontColor(D.ink).fontSize(20).fontWeight(700)
+        StatusPill({ text: chipLabel(protocol(this.ecosystem).chip), tone: StatusTone.Info })
+        Text(this.ecosystem === Eco.SNAPMAKER_U1 ? $r('app.string.signature') :
+          this.ecosystem === Eco.AMS_COMPATIBLE || this.ecosystem === Eco.CREALITY_CFS ?
+            $r('app.string.inspect_dual') : $r('app.string.inspect_single')).fontColor(D.ink).fontSize(15)
+        DetailText({ text: protocol(this.ecosystem).note })
+        Divider().color(D.divider)
+        Text(this.readiness()).fontColor(D.ink).fontWeight(600).fontSize(15)
+        DetailText({ text: $r('app.string.inspect_steps') })
+      }.width('100%').alignItems(HorizontalAlign.Start).padding(20).backgroundColor(D.card).borderRadius(D.cardRadius)
+    }
+  }
+
+  @Computed
+  get split(): boolean { return resolvePaneBudget('Inspector', this.layout.metrics, this.netHeight).split }
+
+  build() {
+    Row({ space: 16 }) {
+      Scroll() {
         Column({ space: 14 }) {
           this.scanHeaderCard()
-          if (this.decoded) {
-            sectionHeader($r('app.string.inspector_section_details'))
-            this.decodedIdentityCard(this.decoded)
-            if (this.decoded.sectorModes && this.decoded.sectorModes.length > 0) {
-              this.sectorGridCard(this.decoded.sectorModes)
-            }
-            this.decodedActionsCard(this.decoded)
-          }
+          if (!this.split) this.dashboard()
           this.backupsSection()
-        }
-        .width('100%')
-        .padding({
-          left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
-          right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
-          top: 8,
-          bottom: 24 + (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0)
-        })
+        }.width('100%').padding({ bottom: 16 })
+      }.align(Alignment.Top).height('100%').width(resolvePaneBudget('Inspector', this.layout.metrics, this.netHeight).left)
+      if (this.split) {
+        Scroll() {
+          Column({ space: 14 }) { this.dashboard() }.width('100%').padding({ bottom: 16 })
+        }.layoutWeight(1).height('100%').align(Alignment.Top)
       }
-    }
-    .height('100%')
-    .width('100%')
-    .align(Alignment.Top)
-    .onAreaChange((_old: Area, area: Area) => {
-      this.netHeight = Number(area.height) - (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0)
-    })
-    .scrollBar(BarState.Off)
-    .edgeEffect(EdgeEffect.Spring)
+    }.width('100%').height('100%')
+      .padding({
+        left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
+        right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
+        top: 8, bottom: useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0
+      })
+      .onAreaChange((_old: Area, area: Area) => {
+        this.netHeight = Number(area.height) - (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0)
+      })
   }
 }

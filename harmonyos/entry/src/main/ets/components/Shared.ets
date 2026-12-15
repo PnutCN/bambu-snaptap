@@ -272,6 +272,18 @@ export struct HoverSheetHost {
   @BuilderParam content: () => void = defaultContent
   @Local layout: WindowLayoutState = connectWindowLayout()
 
+  private safeTop(): number {
+    return Math.max(this.layout.safeTopVp, resolveHoverLayout(this.layout.metrics)?.interactionTop ?? 0)
+  }
+
+  private safeHeight(): number {
+    const hover = resolveHoverLayout(this.layout.metrics)
+    if (!hover) return 0
+    const end = Math.min(hover.interactionTop + hover.interactionHeight,
+      this.layout.winHeightVp - this.layout.safeBottomVp)
+    return Math.max(0, end - this.safeTop())
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       Column().width('100%').height('100%').backgroundColor('#66000000').hitTestBehavior(HitTestMode.Block)
@@ -280,11 +292,11 @@ export struct HoverSheetHost {
           this.content()
         }
         .width('100%')
-        .height(Math.max(220, this.layout.winHeightVp - this.layout.foldCreaseBottomVp - this.layout.safeBottomVp))
+        .height(Math.max(220, this.safeHeight()))
       }
       .width('100%')
-      .height(Math.max(0, this.layout.winHeightVp - this.layout.foldCreaseBottomVp - this.layout.safeBottomVp))
-      .position({ x: 0, y: this.layout.foldCreaseBottomVp })
+      .height(Math.max(0, this.safeHeight()))
+      .position({ x: 0, y: this.safeTop() })
       .padding({ left: this.layout.safeLeftVp, right: this.layout.safeRightVp })
       .backgroundColor(D.canvas)
       .clip(true)
@@ -304,6 +316,7 @@ export struct SheetPanel {
   @Param swatchAlpha: number = 255
   @Param samplePrimaryHex: string = ''
   @Param sampleSecondaryHex: string = ''
+  @Param ownsScroll: boolean = true
   @Param closeEnabled: boolean = true
   @Event close: () => void = () => {}
   @BuilderParam content: () => void = defaultContent
@@ -372,14 +385,18 @@ export struct SheetPanel {
       .width('100%')
       .padding({ top: 4 })
 
-      Scroll() {
-        Column({ space: D.gap }) {
-          this.content()
-        }.width('100%').alignItems(HorizontalAlign.Start).padding({ bottom: 32 })
+      if (this.ownsScroll) {
+        Scroll() {
+          Column({ space: D.gap }) {
+            this.content()
+          }.width('100%').alignItems(HorizontalAlign.Start).padding({ bottom: 32 })
+        }
+        .layoutWeight(1)
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
+      } else {
+        Column() { this.content() }.layoutWeight(1).width('100%')
       }
-      .layoutWeight(1)
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring)
     }
     .width('100%')
     .height('100%')

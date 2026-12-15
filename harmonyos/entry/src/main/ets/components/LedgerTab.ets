@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { LengthMetrics } from '@kit.ArkUI'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { listLanes, pageHorizontalMargin, useSideRailTabs } from '../theme/BreakpointSystem'
+import { resolvePaneBudget, PaneBudget, pageHorizontalMargin, useSideRailTabs } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
-import { FilamentVariant, PrinterEcosystem as Eco, SpoolRecord } from './UiModels'
+import { LedgerNotes, NoteDraft, FilamentVariant, PrinterEcosystem as Eco, SpoolRecord } from './UiModels'
 import { protocol } from './Ecosystems'
 import { bilingualTitle, CircularIconBtn, DetailText, Filters, formatSpoolTime, SegmentedToggle, StatusPill, StatusTone } from './Shared'
 import { FilamentSwatch } from './SwatchView'
@@ -36,16 +36,31 @@ export struct LedgerTab {
   @Event confirmEmpty: (record: SpoolRecord) => void = () => {}
   @Param records: SpoolRecord[] = []
   @Param catalog: FilamentVariant[] = []
-  @Event editNote: (record: SpoolRecord, note: string) => void = () => {}
+  @Require @Param editNote: (record: SpoolRecord, note: string) => Promise<boolean>
+  @Require @Param notes: LedgerNotes
+  @Param loadFailed: boolean = false
+  @Event retry: () => void = () => {}
   @Event writeAgain: (variant: FilamentVariant, record: SpoolRecord) => void = () => {}
 
-  @Local private slotWidth: number = 0
+  @Local private netHeight: number = 0
   @Local layout: WindowLayoutState = connectWindowLayout()
   @Local private statusTab: number = 0
   @Local private searchQuery: string = ''
   @Local private ecosystemFilter: string = ''
-  @Local private editingRecord: SpoolRecord | undefined = undefined
-  @Local private noteDraft: string = ''
+  @Local private selectedId: string = ''
+
+  @Computed
+  get budget(): PaneBudget { return resolvePaneBudget('Ledger', this.layout.metrics, this.netHeight) }
+
+  @Computed
+  get selected(): SpoolRecord | undefined {
+    return this.filtered.find((r: SpoolRecord) => r.spoolId === this.selectedId) ?? this.filtered[0]
+  }
+
+  private recordKey(record: SpoolRecord): string {
+    return [record.spoolId, record.status, record.note ?? '', record.pendingUids ?? '', record.accessMode,
+      (record.writtenUids ?? []).join(','), String(record.tagCount), String(record.remainingWeightG)].join('|')
+  }
 
   private variantFor(record: SpoolRecord): FilamentVariant | undefined {
     return this.catalog.find((v: FilamentVariant) => v.id === record.variantId)
@@ -123,72 +138,42 @@ export struct LedgerTab {
   }
 
   @Builder
-  noteEditorCard() {
-    if (this.editingRecord) {
-      Column({ space: 10 }) {
-        Row() {
-          Text($r('app.string.ledger_note_title'))
-            .fontSize(15)
-            .fontWeight(600)
-            .fontColor(D.ink)
-            .layoutWeight(1)
-          CircularIconBtn({
-            icon: $r('app.media.close'),
-            iconColor: D.muted,
-            bgColor: D.cardElevated,
-            btnSize: 32,
-            iconSize: 16,
-            action: () => {
-              this.editingRecord = undefined
-            }
-          })
-        }.width('100%')
-
-        TextInput({ text: this.noteDraft, placeholder: $r('app.string.ledger_note_placeholder') })
-          .height(44)
-          .backgroundColor(D.cardElevated)
-          .fontColor(D.ink)
-          .placeholderColor(D.muted)
-          .caretStyle({ color: D.brand })
-          .borderRadius(12)
-          .onChange((val: string) => {
-            this.noteDraft = val
-          })
-
-        Row({ space: 10 }) {
-          Button($r('app.string.cancel'))
-            .layoutWeight(1)
-            .height(40)
-            .fontSize(14)
-            .fontColor(D.muted)
-            .backgroundColor(D.cardElevated)
-            .borderRadius(D.pill)
-            .onClick(() => {
-              this.editingRecord = undefined
-            })
-          Button($r('app.string.save'))
-            .enabled(!this.locked)
-            .layoutWeight(1)
-            .height(40)
-            .fontSize(14)
-            .fontWeight(600)
-            .fontColor(D.brandOn)
-            .backgroundColor(D.brand)
-            .borderRadius(D.pill)
-            .onClick(() => {
-              if (this.editingRecord) {
-                this.editNote(this.editingRecord, this.noteDraft)
-              }
-              this.editingRecord = undefined
-            })
-        }.width('100%')
+  noteEditorCard(record: SpoolRecord, draft: NoteDraft) {
+    Column({ space: 8 }) {
+      TextInput({ text: draft.text, placeholder: $r('app.string.ledger_note_placeholder') })
+        .height(44).backgroundColor(D.cardElevated).fontColor(D.ink).borderRadius(12)
+        .onChange((val: string) => { draft.text = val })
+      if (draft.failed) {
+        Text($r('app.string.storage_error')).fontColor(D.dangerText).fontSize(13)
       }
-      .width('100%')
-      .padding(14)
-      .backgroundColor(D.card)
-      .borderRadius(D.cardRadius)
-      .border({ width: 1, color: D.brand })
-    }
+      Row({ space: 10 }) {
+        Button($r('app.string.cancel')).layoutWeight(1).height(40).enabled(!draft.saving)
+          .fontColor(D.muted).backgroundColor(D.cardElevated).onClick(() => this.notes.cancel(record.spoolId))
+        Button(draft.saving ? $r('app.string.saving') : $r('app.string.save'))
+          .enabled(!this.locked && !draft.saving).layoutWeight(1).height(40).backgroundColor(D.brand)
+          .fontColor(D.brandOn).onClick(() => this.notes.save(record, this.editNote))
+      }.width('100%')
+    }.width('100%')
+  }
+
+  @Builder
+  masterCard(record: SpoolRecord) {
+    Row({ space: 10 }) {
+      FilamentSwatch({ colorsHex: this.variantFor(record)?.colorHexes ?? [record.colorHex],
+        colorType: this.variantFor(record)?.colorType ?? 'solid', boxSize: 40, cornerRadius: 10 })
+      Column({ space: 5 }) {
+        Text(this.variantFor(record) ? bilingualTitle(this.variantFor(record)!) : record.material)
+          .fontSize(15).fontWeight(600).fontColor(D.ink).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(protocol(record.protocolId).badge + ' · ' + record.material + ' · ' + record.spoolWeightG + ' g')
+          .fontColor(D.muted).fontSize(12).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        if (record.pendingUids) {
+          Text($r('app.string.pending_tag', record.pendingUids)).fontColor(D.dangerText).fontSize(12)
+        }
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+    }.width('100%').padding(12).borderRadius(14)
+      .backgroundColor(this.selected?.spoolId === record.spoolId ? D.brandTint : D.card)
+      .border({ width: 1, color: this.selected?.spoolId === record.spoolId ? D.brand : D.divider })
+      .onClick(() => { this.selectedId = record.spoolId })
   }
 
   @Builder
@@ -200,7 +185,7 @@ export struct LedgerTab {
           colorType: this.variantFor(record)?.colorType ?? 'solid',
           finish: this.variantFor(record)?.finish ?? 'basic',
           alphaValue: this.variantFor(record)?.alpha ?? 255,
-          boxSize: 44,
+          boxSize: this.budget.split ? 68 : 44,
           cornerRadius: 8
         })
 
@@ -213,7 +198,7 @@ export struct LedgerTab {
             .textOverflow({ overflow: TextOverflow.Ellipsis })
 
           Row({ space: 6 }) {
-            Text(formatSpoolTime(record.createdAt) + (record.accessMode ? ' · ' + record.accessMode : ''))
+            Text(formatSpoolTime(record.createdAt))
               .fontSize(12)
               .fontColor(D.muted)
               .fontFeature(D.tabularFeature)
@@ -233,13 +218,14 @@ export struct LedgerTab {
           iconSize: 16,
           action: () => {
             if (this.locked) return
-            this.editingRecord = record
-            this.noteDraft = record.note ?? ''
+            this.notes.open(record)
           }
         })
       }.width('100%').alignItems(VerticalAlign.Center)
 
-      if (record.note) {
+      if (this.notes.drafts.has(record.spoolId)) {
+        this.noteEditorCard(record, this.notes.drafts.get(record.spoolId)!)
+      } else if (record.note) {
         Text($r('app.string.ledger_card_note', record.note))
           .fontSize(13)
           .fontWeight(FontWeight.Medium)
@@ -264,6 +250,9 @@ export struct LedgerTab {
       // UID pills & material / weight metadata
       Flex({ wrap: FlexWrap.Wrap, alignItems: ItemAlign.Center, space: { main: LengthMetrics.vp(6), cross: LengthMetrics.vp(6) } }) {
         StatusPill({ text: record.material, tone: StatusTone.Neutral })
+        if (record.accessMode) {
+          StatusPill({ text: record.accessMode, tone: StatusTone.Info })
+        }
         if (record.writtenUids && record.writtenUids.length > 0) {
           ForEach(record.writtenUids, (uid: string, idx: number) => {
             StatusPill({ text: $r('app.string.ledger_uid_pill', idx + 1, uid), tone: StatusTone.Info, mono: true })
@@ -274,14 +263,14 @@ export struct LedgerTab {
           StatusPill({ text: $r('app.string.ledger_manual_pill'), tone: StatusTone.Neutral })
         }
         StatusPill({
-          text: record.protocolId === Eco.OPEN_PRINT_TAG && record.remainingWeightG !== undefined
+          text: record.remainingWeightG !== undefined
             ? $r('app.string.remaining', record.remainingWeightG)
             : $r('app.string.weight', record.spoolWeightG),
           tone: StatusTone.Neutral
         })
       }.width('100%')
 
-      if (record.protocolId === Eco.OPEN_PRINT_TAG && record.remainingWeightG !== undefined && record.spoolWeightG > 0) {
+      if (record.remainingWeightG !== undefined && record.spoolWeightG > 0) {
         Progress({ value: record.remainingWeightG, total: record.spoolWeightG, type: ProgressType.Linear })
           .width('100%')
           .color(D.brand)
@@ -290,7 +279,7 @@ export struct LedgerTab {
       // Side-by-side actions: Mark Empty + Write Again
       if (record.status === 'ACTIVE' || this.variantFor(record)) {
         Row({ space: 10 }) {
-          if (record.status === 'ACTIVE' && !record.pendingUids) {
+          if (record.status === 'ACTIVE') {
             Button($r('app.string.mark_empty_short'))
               .layoutWeight(1)
               .height(40)
@@ -329,11 +318,12 @@ export struct LedgerTab {
     .border({ width: 0.5, color: D.divider })
   }
 
-  build() {
+  @Builder
+  master() {
     Column({ space: 10 }) {
       this.kpiSummaryCard()
 
-      if (this.slotWidth >= 424) {
+      if (this.budget.inlineToolbar) {
         Row({ space: 12 }) {
           Column() {
             SegmentedToggle({
@@ -344,7 +334,7 @@ export struct LedgerTab {
                 this.statusTab = idx
               }
             })
-          }.width(Math.max(212, (this.slotWidth - 12) * 0.45))
+          }.width(Math.max(212, (this.budget.left - 12) * 0.45))
           Column() {
             Search({ value: this.searchQuery, placeholder: $r('app.string.ledger_search_placeholder') })
               .height(44)
@@ -394,15 +384,14 @@ export struct LedgerTab {
         })
       }
 
-      this.noteEditorCard()
 
       if (this.filtered.length === 0) {
         Column({ space: 10 }) {
           DetailText({
-            text: this.searchQuery ? $r('app.string.no_results') :
-              (this.statusTab === 0 ? $r('app.string.empty_ledger') : $r('app.string.ledger_empty_reclaimed'))
+            text: this.searchQuery || this.ecosystemFilter ? $r('app.string.no_results') :
+              (this.statusTab === 0 ? $r('app.string.ledger_no_active') : $r('app.string.ledger_empty_reclaimed'))
           })
-          if (this.searchQuery || this.ecosystemFilter) {
+          if (this.records.length) {
             Button($r('app.string.clear_filters'))
               .height(40)
               .padding({ left: 20, right: 20 })
@@ -412,6 +401,7 @@ export struct LedgerTab {
               .backgroundColor(D.brandTint)
               .borderRadius(D.pill)
               .onClick(() => {
+                this.statusTab = this.activeSpoolCount ? 0 : 1
                 this.searchQuery = ''
                 this.ecosystemFilter = ''
               })
@@ -425,28 +415,54 @@ export struct LedgerTab {
         List({ space: D.gap }) {
           ForEach(this.filtered, (record: SpoolRecord) => {
             ListItem() {
-              this.spoolCard(record)
+              if (this.budget.split) {
+                this.masterCard(record)
+              } else {
+                this.spoolCard(record)
+              }
             }
-          }, (r: SpoolRecord) => r.spoolId + '-' + r.status + '-' + (r.note ?? '') + '-' + (r.pendingUids ?? '') + '-' + r.tagCount)
+          }, (r: SpoolRecord) => this.recordKey(r) + '-' + this.budget.split)
         }
-        .lanes(listLanes('Ledger', this.slotWidth, false), D.gap)
+        .lanes(this.budget.lanes, D.gap)
         .width('100%')
         .layoutWeight(1)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
-        .padding({ bottom: 16 + (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0) })
+        .padding({ bottom: 16 })
       }
     }
-    .width('100%')
-    .height('100%')
+    .width(this.budget.left).height('100%')
+  }
+
+  build() {
+    Row({ space: 16 }) {
+      if (this.loadFailed || !this.records.length) {
+        Column({ space: 16 }) {
+          Image($r('app.media.ledger')).width(54).height(54).fillColor(D.brandText)
+          Text(this.loadFailed ? $r('app.string.storage_error') : $r('app.string.empty_ledger'))
+            .fontColor(D.ink).textAlign(TextAlign.Center)
+          if (this.loadFailed) {
+            Button($r('app.string.retry_ledger')).onClick(() => this.retry())
+          }
+        }.width('100%').height('100%').justifyContent(FlexAlign.Center)
+      } else {
+        this.master()
+        if (this.budget.split && this.selected) {
+          ForEach([this.selected], (record: SpoolRecord) => {
+            Scroll() {
+              this.spoolCard(record)
+            }.width(this.budget.right).height('100%').align(Alignment.Top)
+          }, (record: SpoolRecord) => this.recordKey(record))
+        }
+      }
+    }.width('100%').height('100%')
     .onAreaChange((_old: Area, area: Area) => {
-      this.slotWidth = Math.max(0, Number(area.width) - this.layout.safeLeftVp - this.layout.safeRightVp -
-        2 * pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp))
+      this.netHeight = Number(area.height) - (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0)
     })
     .padding({
       left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
       right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
-      top: 6
+      top: 6, bottom: useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0
     })
   }
 }

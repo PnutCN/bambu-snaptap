@@ -80,6 +80,7 @@ function sameReceipt(a: VerifiedWrite, b: VerifiedWrite): boolean {
 }
 
 interface Backup {
+  createdAt?: number
   profile: UnifiedDecodedTag
   rawData48?: string
   firmwareDump?: string
@@ -608,7 +609,7 @@ export class SpoolSnapTapRuntime implements SpoolActions {
     try {
       if (action === TagAction.Backup) {
         const backup: Backup = {
-          profile: await this.decode(d), rawData48: d.rawData48 ? hex(d.rawData48) : undefined,
+          createdAt: Date.now(), profile: await this.decode(d), rawData48: d.rawData48 ? hex(d.rawData48) : undefined,
           firmwareDump: d.firmwareDump ? hex(d.firmwareDump) : undefined
         }
         const snapshot = JSON.stringify(backup)

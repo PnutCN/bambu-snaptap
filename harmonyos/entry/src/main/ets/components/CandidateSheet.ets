@@ -30,8 +30,7 @@ export struct CandidateSheet {
 
   @Monitor('payload')
   onPayloadChanged(): void {
-    this.materialOverride = ''
-    this.displayed = this.payload.candidates
+    this.selectMaterial(this.initialMaterial)
   }
 
   private selectMaterial(mat: string): void {
@@ -64,7 +63,7 @@ export struct CandidateSheet {
 
   build() {
     SheetPanel({
-      title: $r('app.string.candidates'),
+      title: $r('app.string.snap_locked'),
       subtitle: this.subtitleRes(),
       samplePrimaryHex: this.payload.primaryHex,
       sampleSecondaryHex: this.payload.secondaryHex,

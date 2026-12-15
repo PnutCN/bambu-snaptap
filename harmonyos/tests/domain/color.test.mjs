@@ -66,3 +66,62 @@ test('Circular swatch rejects glare, grooves and transparent pixels while retain
   assert.equal(sampleCenterSwatchRgb(bytes, 100, 99), null)
   assert.equal(sampleCenterSwatchRgb(new Uint8Array(4), 1, 1), null)
 })
+
+import { profileCost, visibleCrop, unpackBgra } from '../../entry/src/main/ets/domain/ColorMath.ets'
+import { computeCameraSurfaceRect } from '../../entry/src/main/ets/theme/BreakpointSystem.ets'
+
+test('profile choice bounds OCR cost and adapts to portrait, landscape and square slots', () => {
+  const profiles = [[3840,2160],[1280,720],[1280,960],[320,240]].map(([width,height]) => ({width,height}))
+  const best = (w,h) => profiles.toSorted((a,b) => profileCost(a,w,h) - profileCost(b,w,h))[0]
+  assert.equal(best(747,730).height,960)
+  assert.equal(best(710,400).height,720)
+  assert.equal(best(390,820).height,720)
+})
+
+test('one centered cover transform includes the complete slot and bounds oversize surfaces', () => {
+  for (const [w,h] of [[1280,720],[1280,960],[901,901]]) {
+    for (const [cw,ch] of [[2240,2178],[2440,1978],[390,844],[326,326],[1111.5,840.2]]) {
+      for (const deg of [0,90,180,270]) {
+        const r = computeCameraSurfaceRect(cw,ch,w,h,deg)
+        const [fw,fh] = deg % 180 ? [h,w] : [w,h]
+        const s = Math.max(cw/fw,ch/fh)
+        assert.equal(r.surfaceWidth,Math.ceil(fw*s))
+        assert.equal(r.surfaceHeight,Math.ceil(fh*s))
+        assert.ok(Math.abs((r.surfaceWidth-cw)/2+r.offsetX)<=0.5)
+        assert.ok(Math.abs((r.surfaceHeight-ch)/2+r.offsetY)<=0.5)
+        const crop = visibleCrop({width:fw,height:fh},cw,ch,{width:fw,height:fh})
+        assert.ok(Math.abs(crop.size.width-cw/s)<1 && Math.abs(crop.size.height-ch/s)<1)
+        assert.ok(Math.abs(crop.x+(crop.size.width-1)/2-(fw-1)/2)<=1)
+        assert.ok(Math.abs(crop.y+(crop.size.height-1)/2-(fh-1)/2)<=1)
+      }
+    }
+  }
+  const capped = computeCameraSurfaceRect(9000,20000,1920,1080,90)
+  assert.equal(capped.surfaceHeight,8192)
+  assert.equal(capped.surfaceWidth,4608)
+})
+
+test('transformed sensor-space PixelMap on Mate X6 swaps the crop axes exactly once', () => {
+  const raw = {width:1280,height:720}
+  const oriented = {width:720,height:1280}
+  const a = visibleCrop(raw,2240,2178,oriented)
+  const b = visibleCrop(oriented,2240,2178,oriented)
+  assert.equal(a.size.width,700)
+  assert.equal(a.size.height,720)
+  assert.equal(a.x,290)
+  assert.equal(a.y,0)
+  assert.equal(a.size.width,b.size.height)
+  assert.equal(a.x,b.y)
+})
+
+test('odd/even center sampling stays within one source pixel with padded BGRA rows', () => {
+  for (const n of [47,48,49,50]) {
+    const stride = 4*n+16
+    const bgra = new Uint8Array(stride*n).fill(255)
+    for(let y=0;y<n;y++) for(let x=0;x<n;x++) bgra.set([63,y,x,255],y*stride+x*4)
+    const rgb = sampleCenterSwatchRgb(unpackBgra(bgra,n,n,stride),n,n,12)
+    assert.equal(rgb.b,63)
+    assert.ok(Math.abs(rgb.r-(n-1)/2)<=1 && Math.abs(rgb.g-(n-1)/2)<=1)
+  }
+  assert.throws(() => unpackBgra(new Uint8Array(8),2,2,8))
+})

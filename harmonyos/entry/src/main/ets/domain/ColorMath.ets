@@ -116,16 +116,16 @@ export function sampleCenterSwatchRgb(
 ): RgbColor | null {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0 ||
     rgbaBytes.length !== width * height * 4) return null
-  const cx = Math.floor(width / 2)
-  const cy = Math.floor(height / 2)
+  const cx = (width - 1) / 2
+  const cy = (height - 1) / 2
   const radius = radiusOverride !== undefined && radiusOverride > 0
     ? Math.max(1, Math.min(Math.round(radiusOverride), Math.floor(Math.min(width, height) / 2)))
     : Math.max(4, Math.round(Math.min(width, height) * 0.04))
   const step = Math.max(1, Math.floor(radius / 16))
   const pixels: Pixel[] = []
   let white = 0
-  for (let y = Math.max(0, cy - radius); y <= Math.min(height - 1, cy + radius); y += step) {
-    for (let x = Math.max(0, cx - radius); x <= Math.min(width - 1, cx + radius); x += step) {
+  for (let y = Math.max(0, Math.ceil(cy - radius)); y <= Math.min(height - 1, cy + radius); y += step) {
+    for (let x = Math.max(0, Math.ceil(cx - radius)); x <= Math.min(width - 1, cx + radius); x += step) {
       if ((x - cx) * (x - cx) + (y - cy) * (y - cy) > radius * radius) continue
       const offset = 4 * (y * width + x)
       if (rgbaBytes[offset + 3] === 0) continue
@@ -150,4 +150,49 @@ export function sampleCenterSwatchRgb(
     g: median(band.map((p: Pixel) => p.g)),
     b: median(band.map((p: Pixel) => p.b))
   }
+}
+
+export interface FrameSize { width: number; height: number }
+export interface FrameCrop { x: number; y: number; size: FrameSize }
+
+// Profile selection is independent of the device's natural orientation.
+export function profileCost(size: FrameSize, w: number, h: number): number {
+  const long = Math.max(size.width, size.height)
+  const short = Math.min(size.width, size.height)
+  if (short <= 0) return Infinity
+  const ratio = Math.max(w, h) / Math.max(1, Math.min(w, h))
+  const target = ratio < 1.55 ? 4 / 3 : 16 / 9
+  const budget = long > 1920 || short > 1080 || short < 480 ? 10 : 0
+  return budget + Math.abs(Math.log(long / short / target)) + 0.12 * Math.abs(Math.log(long / 1280))
+}
+
+// API 23+ may report sensor-space dimensions even for transformed captures.
+// Invert the viewport axes in that case, without rotating the actual pixels again.
+export function visibleCrop(size: FrameSize, w: number, h: number, oriented: FrameSize): FrameCrop {
+  const swapped = (size.width > size.height) !== (oriented.width > oriented.height)
+  const cw = swapped ? h : w
+  const ch = swapped ? w : h
+  const cover = Math.max(cw / size.width, ch / size.height)
+  if (cover * Math.max(size.width, size.height) > 8192) return { x: 0, y: 0, size: size }
+  const scale = cover
+  const width = Math.max(1, Math.min(size.width, Math.floor(cw / scale)))
+  const height = Math.max(1, Math.min(size.height, Math.floor(ch / scale)))
+  return { x: Math.floor((size.width - width) / 2), y: Math.floor((size.height - height) / 2),
+    size: { width: width, height: height } }
+}
+
+export function unpackBgra(bytes: Uint8Array, width: number, height: number, stride: number): Uint8Array {
+  if (stride < width * 4 || bytes.length < (height - 1) * stride + width * 4) throw new Error('Invalid BGRA stride')
+  const out = new Uint8Array(width * height * 4)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * stride + x * 4
+      const j = (y * width + x) * 4
+      out[j] = bytes[i + 2]
+      out[j + 1] = bytes[i + 1]
+      out[j + 2] = bytes[i]
+      out[j + 3] = bytes[i + 3]
+    }
+  }
+  return out
 }

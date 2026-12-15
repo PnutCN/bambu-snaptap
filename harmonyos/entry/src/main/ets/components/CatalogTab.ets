@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { listLanes, pageHorizontalMargin, useSideRailTabs } from '../theme/BreakpointSystem'
+import { resolvePaneBudget, PaneBudget, pageHorizontalMargin, useSideRailTabs } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
-import { FilamentVariant, PrinterEcosystem as Eco, VariantCapacity } from './UiModels'
+import { TapWriteWorkbench } from './TapWriteWorkbench'
+import { WriteSessionView } from '../app/WriteSession'
+import { FilamentSwatch } from './SwatchView'
+import { AppSettings, WriteDraft, WriteIntents, HardwareState, FilamentVariant, PrinterEcosystem as Eco, VariantCapacity } from './UiModels'
 import { searchText } from './CatalogData'
 import { materials } from './Ecosystems'
-import { CatalogVariantCard, DetailText, Filters, SegmentedToggle } from './Shared'
+import { CapacityPill, localizedName, CatalogVariantCard, DetailText, Filters, SegmentedToggle } from './Shared'
 
 @ComponentV2
 export struct CatalogTab {
@@ -14,7 +17,33 @@ export struct CatalogTab {
   @Param capacities: Map<string, VariantCapacity> = new Map<string, VariantCapacity>()
   @Event pick: (variant: FilamentVariant) => void = () => {}
 
-  @Local private slotWidth: number = 0
+  @Require @Param session: WriteSessionView
+  @Require @Param draft: WriteDraft
+  @Require @Param settings: AppSettings
+  @Require @Param intents: WriteIntents
+  @Param hardware: HardwareState = HardwareState.Unknown
+  @Param active: boolean = false
+  @Param selected: FilamentVariant | undefined = undefined
+  @Event browse: (variant?: FilamentVariant) => void = () => {}
+  @Event splitChanged: (split: boolean) => void = () => {}
+  @Event resume: () => void = () => {}
+  @Local private netHeight: number = 0
+
+  @Computed
+  get budget(): PaneBudget { return resolvePaneBudget('Catalog', this.layout.metrics, this.netHeight) }
+
+  @Computed
+  get split(): boolean { return this.budget.split }
+
+  @Monitor('active', 'split', 'results', 'ecosystem', 'session.canSwitchSelection', 'draft.saving')
+  syncPreview(): void {
+    if (!this.active || !this.netHeight) return
+    this.splitChanged(this.split)
+    if (!this.split || !this.session.canSwitchSelection || this.draft.saving) return
+    const visible = this.results.find((v: FilamentVariant) => v.id === this.selected?.id)
+    if (!visible || this.settings.selectedEcosystemId !== this.ecosystem) this.browse(visible ?? this.results[0])
+  }
+
   @Local layout: WindowLayoutState = connectWindowLayout()
   @Local private query: string = ''
   @Local private material: string = ''
@@ -85,9 +114,32 @@ export struct CatalogTab {
       })
   }
 
-  build() {
+  @Builder
+  masterCard(v: FilamentVariant) {
+    Row({ space: 10 }) {
+      FilamentSwatch({ colorsHex: v.colorHexes, colorType: v.colorType, finish: v.finish, alphaValue: v.alpha,
+        boxSize: 40, cornerRadius: 10 })
+      Column({ space: 4 }) {
+        Text(localizedName(v)).fontWeight(600).fontColor(D.ink).fontSize(15).maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(v.material + (v.filamentCode ? ' · #' + v.filamentCode : '')).fontSize(12).fontColor(D.muted)
+        if (this.ecosystem === Eco.AMS_COMPATIBLE) {
+          CapacityPill({ variant: v, capacity: this.capacities.get(v.id) })
+        }
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+    }.width('100%').padding(12).borderRadius(D.cardRadius)
+      .border({ width: 1, color: this.selected?.id === v.id ? D.brand : D.divider })
+      .backgroundColor(this.selected?.id === v.id ? D.brandTint : D.card)
+      .onClick(() => {
+        if (this.session.canSwitchSelection && !this.draft.saving) this.browse(v)
+        else if (this.session.isActive) this.resume()
+      })
+  }
+
+  @Builder
+  master() {
     Column({ space: 10 }) {
-      if (this.slotWidth >= 424 && this.ecosystem === Eco.AMS_COMPATIBLE && this.catalog.length > 0) {
+      if (this.budget.inlineToolbar && this.ecosystem === Eco.AMS_COMPATIBLE && this.catalog.length > 0) {
         Row({ space: 12 }) {
           Column() { this.searchBox() }.layoutWeight(1)
           Column() {
@@ -99,7 +151,7 @@ export struct CatalogTab {
                 this.writableOnly = idx
               }
             })
-          }.width(Math.max(212, (this.slotWidth - 12) * 0.45))
+          }.width(Math.max(212, (this.budget.left - 12) * 0.45))
         }.width('100%').alignItems(VerticalAlign.Center)
       } else {
         this.searchBox()
@@ -157,35 +209,64 @@ export struct CatalogTab {
         List({ space: D.gap }) {
           ForEach(this.results, (variant: FilamentVariant) => {
             ListItem() {
-              CatalogVariantCard({
-                variant: variant,
-                ecosystem: this.ecosystem,
-                capacity: this.capacities.get(variant.id),
-                closestWritable: variant.closestWritableVariantId
-                  ? this.variantMap.get(variant.closestWritableVariantId) : undefined,
-                pick: (v: FilamentVariant) => this.pick(v)
-              })
+              if (this.split) {
+                this.masterCard(variant)
+              } else {
+                CatalogVariantCard({
+                  variant: variant,
+                  ecosystem: this.ecosystem,
+                  capacity: this.capacities.get(variant.id),
+                  closestWritable: variant.closestWritableVariantId
+                    ? this.variantMap.get(variant.closestWritableVariantId) : undefined,
+                  pick: (v: FilamentVariant) => {
+                    if (this.session.isActive) this.resume()
+                    else this.pick(v)
+                  }
+                })
+              }
             }
-          }, (variant: FilamentVariant) => variant.id + '-' + this.ecosystem)
+          }, (variant: FilamentVariant) => variant.id + '-' + this.ecosystem + '-' + this.split)
         }
-        .lanes(listLanes('Catalog', this.slotWidth, false), D.gap)
+        .lanes(this.budget.lanes, D.gap)
         .layoutWeight(1)
         .width('100%')
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
-        .padding({ bottom: 16 + (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0) })
+        .padding({ bottom: 16 })
       }
     }
-    .width('100%')
+    .width(this.budget.left)
     .height('100%')
+  }
+
+  build() {
+    Row({ space: 16 }) {
+      this.master()
+      if (this.split) {
+        Column({ space: 8 }) {
+          if (this.session.isActive && this.session.ownerTab !== 1) {
+            Button($r('app.string.resume_session')).onClick(() => this.resume())
+          } else if (this.selected && (this.session.isActive || this.results.length)) {
+            TapWriteWorkbench({ variant: this.selected, settings: this.settings, draft: this.draft,
+              session: this.session, hardware: this.hardware, intents: this.intents, inline: true,
+              capacity: this.capacities.get(this.selected.id),
+              closest: this.variantMap.get(this.selected.closestWritableVariantId ?? '') })
+          } else {
+            DetailText({ text: $r('app.string.no_results') })
+            Button($r('app.string.clear_filters')).onClick(() => this.clearAll())
+          }
+        }.width(this.budget.right).height('100%').padding(14).justifyContent(FlexAlign.Center)
+          .backgroundColor(D.cardElevated).borderRadius(D.groupRadius)
+      }
+    }.width('100%').height('100%').alignItems(VerticalAlign.Top)
     .onAreaChange((_old: Area, area: Area) => {
-      this.slotWidth = Math.max(0, Number(area.width) - this.layout.safeLeftVp - this.layout.safeRightVp -
-        2 * pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp))
+      this.netHeight = Number(area.height) - (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0)
+      this.syncPreview()
     })
     .padding({
       left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
       right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
-      top: 6
+      top: 6, bottom: useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0
     })
   }
 }

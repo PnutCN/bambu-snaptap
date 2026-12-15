@@ -170,3 +170,109 @@ export class WriteDraft {
   @Trace saving: boolean = false
   @Trace targetSpoolId?: string
 }
+
+export interface WriteIntents {
+  startWrite: () => void
+  confirmOverwrite: (uid: string) => void
+  cancelTap: () => void
+  abandonSession: () => void
+  saveManual: () => void
+  updateDraft: (weight: number, remaining: number, count: number) => void
+  chooseEcosystem: () => void
+  openSettings: () => void
+  updateSettings: (settings: AppSettings) => void
+  closest: (variant: FilamentVariant) => void
+  refresh: () => void
+  close: () => void
+}
+
+export function writeDraftFor(variant: FilamentVariant, eco: PrinterEcosystem, record?: SpoolRecord): WriteDraft {
+  const draft = new WriteDraft()
+  draft.weight = record?.spoolWeightG ?? variant.defaultWeightG
+  draft.remaining = record?.remainingWeightG ?? draft.weight
+  draft.count = eco === PrinterEcosystem.AMS_COMPATIBLE || eco === PrinterEcosystem.CREALITY_CFS ? 2 : 1
+  draft.targetSpoolId = record?.spoolId
+  return draft
+}
+
+export function writeSettingsFor(settings: AppSettings, record?: SpoolRecord): AppSettings {
+  return cloneSettings(settings, { selectedEcosystemId: record?.protocolId ?? settings.selectedEcosystemId })
+}
+
+export function canAllocate(eco: PrinterEcosystem, variant: FilamentVariant, count: number,
+  cap: VariantCapacity | undefined, continuing: boolean): boolean {
+  if (continuing) return true
+  if (eco === PrinterEcosystem.SNAPMAKER_U1) return false
+  if (eco !== PrinterEcosystem.AMS_COMPATIBLE) return true
+  if (!variant.isWritable) return false
+  if (!cap) return variant.dumps.length >= count
+  return (count === 2 ? cap.maxNewDualTagSpools : cap.maxNewSingleTagSpools) > 0
+}
+
+interface BackupHeader {
+  createdAt?: number
+  profile: UnifiedDecodedTag
+}
+
+export interface BackupSummary {
+  time: number
+  ecosystem: PrinterEcosystem
+  suffix: string
+  index: number
+}
+
+// Keep serialized data out of list keys, captions and accessibility labels.
+export function recentBackups(values: string[]): BackupSummary[] {
+  const rows: BackupSummary[] = []
+  values.forEach((value: string, index: number) => {
+    try {
+      const data = JSON.parse(value) as BackupHeader
+      const id = data.profile.uidHex
+      if (typeof id !== 'string' || !/^[a-fA-F0-9]{8,32}$/.test(id)) return
+      rows.push({ index: index, time: data.createdAt ?? 0, ecosystem: data.profile.ecosystem, suffix: id.slice(-4) })
+    } catch {
+      // A malformed snapshot must never become the fallback summary.
+    }
+  })
+  return rows.sort((a: BackupSummary, b: BackupSummary) => b.time - a.time)
+}
+
+@ObservedV2
+export class NoteDraft {
+  @Trace text: string = ''
+  @Trace saving: boolean = false
+  @Trace failed: boolean = false
+}
+
+@ObservedV2
+export class LedgerNotes {
+  @Trace drafts: Map<string, NoteDraft> = new Map<string, NoteDraft>()
+
+  open(record: SpoolRecord): void {
+    if (this.drafts.has(record.spoolId)) return
+    const draft = new NoteDraft()
+    draft.text = record.note ?? ''
+    this.drafts.set(record.spoolId, draft)
+  }
+
+  cancel(id: string): void {
+    if (!this.drafts.get(id)?.saving) this.drafts.delete(id)
+  }
+
+  async save(record: SpoolRecord, persist: (record: SpoolRecord, note: string) => Promise<boolean>): Promise<void> {
+    const draft = this.drafts.get(record.spoolId)
+    if (!draft || draft.saving) return
+    const text = draft.text
+    draft.saving = true
+    draft.failed = false
+    try {
+      const ok = await persist(record, text)
+      if (ok && this.drafts.get(record.spoolId) === draft && draft.text === text) this.drafts.delete(record.spoolId)
+      draft.failed = !ok
+    } catch {
+      draft.failed = true
+    } finally {
+      draft.saving = false
+    }
+  }
+}

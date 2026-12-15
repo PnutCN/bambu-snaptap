@@ -174,7 +174,7 @@
     },
     {
       "name": "shutter",
-      "value": "拍照并匹配耗材"
+      "value": "锁定候选"
     },
     {
       "name": "manual_search",
@@ -274,7 +274,7 @@
     },
     {
       "name": "restore",
-      "value": "恢复 CUID 访问权限"
+      "value": "恢复访问设置"
     },
     {
       "name": "confirm_recovery",
@@ -622,7 +622,7 @@
     },
     {
       "name": "inspector_write_same",
-      "value": "按此耗材再写一卷"
+      "value": "写入同款"
     },
     {
       "name": "ledger_card_note",
@@ -726,7 +726,7 @@
     },
     {
       "name": "snap_color_locked",
-      "value": "已稳色 %s"
+      "value": "取色 %s"
     },
     {
       "name": "snap_reset",
@@ -939,6 +939,50 @@
     {
       "name": "reason_vibrate",
       "value": "振动权限仅用于 NFC 写入成功、失败与重量滑块调节的本地触觉反馈，可在设置中随时关闭。"
+    },
+    {
+      "name": "snap_live",
+      "value": "实时匹配"
+    },
+    {
+      "name": "snap_locked",
+      "value": "已锁定候选"
+    },
+    {
+      "name": "snap_more",
+      "value": "更多"
+    },
+    {
+      "name": "snap_all",
+      "value": "全部候选"
+    },
+    {
+      "name": "inspect_dual",
+      "value": "可读写 · 支持单标签或双标签"
+    },
+    {
+      "name": "inspect_single",
+      "value": "可读写 · 单标签"
+    },
+    {
+      "name": "inspect_steps",
+      "value": "1. 选择与标签匹配的生态。\n2. 点击扫描，将标签靠近手机并保持到读取完成。"
+    },
+    {
+      "name": "nfc_ready",
+      "value": "NFC 已就绪"
+    },
+    {
+      "name": "thermal_details",
+      "value": "打印和干燥参数"
+    },
+    {
+      "name": "drying",
+      "value": "干燥温度 %1$d °C，时长 %2$d 小时"
+    },
+    {
+      "name": "ledger_no_active",
+      "value": "暂无在用料盘。"
     }
   ]
 }

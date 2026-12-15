@@ -255,3 +255,159 @@ test('a single visible live hinge on a multi-axis panel does not imply tabletop 
   ability.refreshMainWindowMetrics()
   assert.equal(resolveModalHost(frames.at(-1)),'bottom')
 })
+
+import { CameraPreview } from '../../entry/src/main/ets/vision/CoreVisionOcrService.ets'
+import { image, camera } from './stage-kits.mjs'
+import { recentBackups, LedgerNotes } from '../../entry/src/main/ets/components/UiModels.ets'
+
+test('camera commits rotation once per orientation and preserves the last accepted geometry on rejection', t => {
+  const preview = new CameraPreview()
+  const calls = []
+  let rotation = 0
+  t.mock.method(display,'getDefaultDisplaySync', () => ({rotation}))
+  preview.preview = {
+    getPreviewRotation(degrees) { calls.push(degrees); return (90 + degrees) % 360 },
+    setPreviewRotation(angle,lock) { assert.equal(lock,false); if (angle===270) throw Error('driver rejected') }
+  }
+  assert.ok(preview.syncPreviewRotation())
+  assert.ok(preview.syncPreviewRotation())
+  rotation = 1
+  assert.ok(preview.syncPreviewRotation())
+  rotation = 2
+  assert.equal(preview.syncPreviewRotation(),false)
+  assert.equal(preview.previewRotation(),180)
+  assert.deepEqual(calls,[0,90,180])
+})
+
+for (const sdk of [12,14,15,23,26]) test('API '+sdk+' full-frame capture keeps center and avoids double rotation', async t => {
+  const preview = new CameraPreview()
+  const old = deviceInfo.sdkApiVersion
+  deviceInfo.sdkApiVersion = sdk
+  t.after(() => { deviceInfo.sdkApiVersion=old; delete image.createPixelMapFromSurface
+    delete image.createPixelMapFromSurfaceWithTransformation })
+  preview.size = {width:1280,height:720}
+  preview.activePreviewRotation = 90
+  const angles = []
+  const reads = []
+  let released = 0
+  function map(width,height) {
+    return { async getImageInfo() {return {size:{width,height}}},rotateSync(angle){angles.push(angle)},
+      async release(){ released++ } }
+  }
+  image.createPixelMapFromSurfaceWithTransformation = async (_,apply) => {
+    assert.equal(apply,true)
+    reads.push('transformed')
+    return map(1280,720)
+  }
+  image.createPixelMapFromSurface = async (_,region) => {
+    reads.push(region?.size.width ?? 'raw')
+    if (region?.size.width===720) return map(720,720)
+    return map(1280,720)
+  }
+  const frame = await preview.captureSurfacePixelMap()
+  assert.deepEqual(reads,sdk>=23 ? ['transformed'] : sdk>=15 ? ['raw'] : [720,1280])
+  assert.equal(released,sdk<15 ? 1 : 0)
+  assert.deepEqual(angles,sdk>=23 ? [] : [90])
+  await frame.release()
+  if (sdk < 15) {
+    preview.legacySize = undefined
+    image.createPixelMapFromSurface = async () => map(720,1280)
+    await (await preview.captureSurfacePixelMap()).release()
+    assert.deepEqual(angles,[90])
+  }
+})
+
+test('fold lens availability follows the preferred back camera or the outer front-only camera', t => {
+  const preview = new CameraPreview()
+  preview.lens = 'main'
+  let devices = [{cameraId:'main',cameraPosition:1}]
+  camera.CameraPosition = {CAMERA_POSITION_BACK:1}
+  camera.getCameraManager = () => ({getSupportedCameras:()=>devices})
+  t.after(() => { delete camera.CameraPosition; delete camera.getCameraManager })
+  assert.equal(preview.lensChanged({}),false)
+  devices = [{cameraId:'front',cameraPosition:2}]
+  assert.equal(preview.lensChanged({}),true)
+  preview.lens = 'front'
+  assert.equal(preview.lensChanged({}),false)
+  devices.push({cameraId:'main',cameraPosition:1})
+  assert.equal(preview.lensChanged({}),true)
+})
+
+test('backup summaries expose only ecosystem, suffix, time and local index, newest first', () => {
+  const item = createdAt => JSON.stringify({createdAt,profile:{uidHex:'AABB1122',ecosystem:'OPEN_SPOOL'},rawData48:'private'})
+  const rows = recentBackups([item(5),'malformed',item(10)])
+  assert.deepEqual(rows,[{index:2,time:10,ecosystem:'OPEN_SPOOL',suffix:'1122'},
+    {index:0,time:5,ecosystem:'OPEN_SPOOL',suffix:'1122'}])
+})
+
+test('ledger notes remain keyed by spool across out-of-order refresh, failure and edits during save', async () => {
+  const notes = new LedgerNotes()
+  const a = {spoolId:'a',note:'old'}, b = {spoolId:'b'}
+  notes.open(a)
+  notes.drafts.get('a').text = 'dirty'
+  let finish
+  const saving = notes.save(a,() => new Promise(resolve => { finish = resolve }))
+  notes.open(b)
+  notes.open({...a,note:'stale'})
+  assert.equal(notes.drafts.get('a').text,'dirty')
+  notes.drafts.get('a').text = 'new'
+  await notes.save(b,async () => false)
+  assert.ok(notes.drafts.get('b').failed)
+  finish(true)
+  await saving
+  assert.equal(notes.drafts.get('a').text,'new')
+  await notes.save(a,async () => { throw Error('disk') })
+  assert.ok(notes.drafts.get('a').failed)
+  await notes.save(a,async (_,note) => note==='new')
+  assert.equal(notes.drafts.has('a'),false)
+  assert.ok(notes.drafts.has('b'))
+})
+
+test('immutable BGRA capture reads the visible OCR viewport once and releases the source on success or failure', async t => {
+  const preview = new CameraPreview()
+  preview.size = {width:1280,height:720}
+  preview.activePreviewRotation = 90
+  let released = 0
+  const source = {
+    async getImageInfo() { return { size:{width:1280,height:720},pixelFormat:image.PixelMapFormat.BGRA_8888 } },
+    async readPixels({region,stride,pixels}) {
+      assert.deepEqual(region,{x:290,y:0,size:{width:700,height:720}})
+      assert.equal(stride,2800)
+      assert.equal(pixels.byteLength,2800*720)
+    },
+    async release() { released++ }
+  }
+  preview.captureSurfacePixelMap = async () => source
+  t.after(() => { delete image.createPixelMap })
+  const cropped = {}
+  image.createPixelMap = async (_,options) => {
+    assert.deepEqual(options.size,{width:700,height:720})
+    assert.equal(options.srcPixelFormat,image.PixelMapFormat.BGRA_8888)
+    assert.equal(options.pixelFormat,image.PixelMapFormat.RGBA_8888)
+    return cropped
+  }
+  assert.equal(await preview.frame(2240,2178,true),cropped)
+  assert.equal(released,1)
+  image.createPixelMap = async () => { throw Error('bad frame') }
+  await assert.rejects(preview.frame(2240,2178,true),/conversion/)
+  assert.equal(released,2)
+  assert.equal(await preview.frame(2240,2178,false),source)
+  assert.equal(released,2)
+})
+
+test('a rotated raw sensor capture on API 15 converts once while an already oriented capture remains untouched', async t => {
+  const old = deviceInfo.sdkApiVersion
+  deviceInfo.sdkApiVersion = 15
+  t.after(() => { deviceInfo.sdkApiVersion=old; delete image.createPixelMapFromSurface })
+  const preview = new CameraPreview()
+  preview.size = {width:1280,height:720}
+  preview.activePreviewRotation = 270
+  const rotations = []
+  for (const [width,height] of [[1280,720],[720,1280]]) {
+    image.createPixelMapFromSurface = async () => ({
+      async getImageInfo() { return { size:{width,height} } }, rotateSync(deg) { rotations.push(deg) }, async release() {}
+    })
+    await (await preview.captureSurfacePixelMap()).release()
+  }
+  assert.deepEqual(rotations,[270])
+})

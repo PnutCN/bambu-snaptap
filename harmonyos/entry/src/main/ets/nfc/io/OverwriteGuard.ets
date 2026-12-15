@@ -5,6 +5,8 @@ import type { MifareTagIo } from './MifareTagIo'
 import { authenticate, block, factoryKey, reconnect } from './MifareTagIo'
 
 export interface OverwriteConsent {
+  beforeWrite?: () => Promise<void>
+  commitRf?: () => void
   allowOverwriteNonBlank?: boolean
   expectedDigest?: string
   isCurrent?: () => boolean

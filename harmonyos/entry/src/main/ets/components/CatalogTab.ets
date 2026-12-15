@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { cardListLanes, pageHorizontalMargin, useInlineToolbar, useSideRailTabs } from '../theme/BreakpointSystem'
+import { listLanes, pageHorizontalMargin, useSideRailTabs } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
 import { FilamentVariant, PrinterEcosystem as Eco, VariantCapacity } from './UiModels'
 import { searchText } from './CatalogData'
@@ -14,6 +14,7 @@ export struct CatalogTab {
   @Param capacities: Map<string, VariantCapacity> = new Map<string, VariantCapacity>()
   @Event pick: (variant: FilamentVariant) => void = () => {}
 
+  @Local private slotWidth: number = 0
   @Local layout: WindowLayoutState = connectWindowLayout()
   @Local private query: string = ''
   @Local private material: string = ''
@@ -86,9 +87,9 @@ export struct CatalogTab {
 
   build() {
     Column({ space: 10 }) {
-      if (useInlineToolbar(this.layout.widthBp) && this.ecosystem === Eco.AMS_COMPATIBLE && this.catalog.length > 0) {
+      if (this.slotWidth >= 424 && this.ecosystem === Eco.AMS_COMPATIBLE && this.catalog.length > 0) {
         Row({ space: 12 }) {
-          Column() { this.searchBox() }.layoutWeight(55)
+          Column() { this.searchBox() }.layoutWeight(1)
           Column() {
             SegmentedToggle({
               leftLabel: $r('app.string.catalog_filter_all', this.catalog.length),
@@ -98,7 +99,7 @@ export struct CatalogTab {
                 this.writableOnly = idx
               }
             })
-          }.layoutWeight(45)
+          }.width(Math.max(212, (this.slotWidth - 12) * 0.45))
         }.width('100%').alignItems(VerticalAlign.Center)
       } else {
         this.searchBox()
@@ -167,16 +168,20 @@ export struct CatalogTab {
             }
           }, (variant: FilamentVariant) => variant.id + '-' + this.ecosystem)
         }
-        .lanes(cardListLanes(this.layout.widthBp, this.layout.winWidthVp), D.gap)
+        .lanes(listLanes('Catalog', this.slotWidth, false), D.gap)
         .layoutWeight(1)
         .width('100%')
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
-        .padding({ bottom: 16 + (useSideRailTabs(this.layout.widthBp) ? this.layout.safeBottomVp : 0) })
+        .padding({ bottom: 16 + (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0) })
       }
     }
     .width('100%')
     .height('100%')
+    .onAreaChange((_old: Area, area: Area) => {
+      this.slotWidth = Math.max(0, Number(area.width) - this.layout.safeLeftVp - this.layout.safeRightVp -
+        2 * pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp))
+    })
     .padding({
       left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
       right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,

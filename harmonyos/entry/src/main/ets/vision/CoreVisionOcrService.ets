@@ -193,7 +193,11 @@ export class CameraPreview {
       }
     }
     if (!map) {
-      map = await image.createPixelMapFromSurface(this.surface, { x: 0, y: 0, size: this.size })
+      try {
+        map = await image.createPixelMapFromSurface(this.surface, { x: 0, y: 0, size: this.size })
+      } catch (error) {
+        throw new Error('Camera frame unavailable')
+      }
     }
 
     // If raw sensor buffer was captured without surface transform (API 12-22),

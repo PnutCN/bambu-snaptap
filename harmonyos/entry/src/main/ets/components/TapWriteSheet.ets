@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { LengthMetrics } from '@kit.ArkUI'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { AppSettings, cloneSettings, defaults, mediaLabel, MODES, FilamentVariant, PrinterEcosystem as Eco,
+import { WritePhase as Phase, WriteSessionView } from '../app/WriteSession'
+import { WriteDraft, AppSettings, cloneSettings, defaults, mediaLabel, MODES, FilamentVariant, PrinterEcosystem as Eco,
   UiServices, WriteStatus } from './UiModels'
 import { playConfirmation, SliderFeedback } from './WriteFeedback'
 import { protocol } from './Ecosystems'
@@ -15,36 +16,50 @@ export struct TapWriteSheet {
   @Event chooseEcosystem: () => void = () => {}
   @Event close: () => void = () => {}
   @Event refresh: () => void = () => {}
-  @Event onBusyChange: (busy: boolean) => void = () => {}
+  @Require @Param session: WriteSessionView
+  @Require @Param draft: WriteDraft
+  @Param sourceTab: number = 0
   @Param save: (weight: number, remaining: number) => Promise<boolean> = async () => false
 
-  @Local private count: number = 2
-  @Local private weight: number = 1000
-  @Local private remaining: number = 1000
-  @Local private completed: number = 0
-  @Local private writtenUids: string[] = []
-  @Local private busy: boolean = false
-  @Local private stopped: boolean = false
-  @Local private overwriteUid: string = ''
-  @Local private resuming: boolean = false
-  @Local private saving: boolean = false
   @Local private showQuickMode: boolean = false
-  @Local private pulse: boolean = false
-  @Local private notice: Resource = $r('app.string.write_prompt')
-  private firstUid?: string
-  private disposed: boolean = false
+  @Local private ending: boolean = false
+  @Local private confirming: boolean = false
 
-  aboutToAppear(): void {
-    this.weight = this.variant.defaultWeightG
-    this.remaining = this.weight
-    const eco = this.settings.selectedEcosystemId
-    this.count = (eco === Eco.AMS_COMPATIBLE || eco === Eco.CREALITY_CFS) ? 2 : 1
+  @Computed
+  get busy(): boolean { return this.session.readerOwner === 'write' }
+
+  @Computed
+  get completed(): number { return this.session.completedSides }
+
+  @Computed
+  get overwriteUid(): string { return this.busy ? '' : this.session.overwriteUid }
+
+  @Computed
+  get stopped(): boolean {
+    return this.session.phase === Phase.SafetyStopped || this.session.phase === Phase.ReconcilingLedger
   }
 
-  aboutToDisappear(): void {
-    this.disposed = true
-    this.onBusyChange(false)
-    UiServices.actions?.cancel()
+  @Computed
+  get notice(): Resource {
+    const status = this.session.statusNotice
+    if (this.session.phase === Phase.ReconcilingLedger) {
+      return status === WriteStatus.WrittenLedgerFailed ? $r('app.string.written_ledger_failed') : $r('app.string.saving')
+    }
+    if (this.busy) return $r('app.string.hold_tag')
+    if (this.stopped) {
+      if (status === 'LEAKY_WRITTEN' || status === WriteStatus.LeakyCuidStopped) return $r('app.string.leaky_cuid')
+      if (status === 'SELF_TEST_PENDING' || status === WriteStatus.SelfTestInconclusive) return $r('app.string.self_test_failed')
+      return $r('app.string.unknown_write')
+    }
+    if (status === 'NoClassic') return $r('app.string.no_classic')
+    if (status === 'Timeout') return $r('app.string.reader_timeout')
+    if (status === WriteStatus.UnsupportedChip) return $r('app.string.wrong_chip')
+    if (this.overwriteUid) return $r('app.string.nonblank')
+    if (this.session.phase === Phase.AwaitingRetapSameTag) return $r('app.string.retap')
+    if (this.session.phase === Phase.AwaitingSideTwo) return $r('app.string.second_tag')
+    if (this.session.phase === Phase.Completed) return $r('app.string.verified')
+    if (status === WriteStatus.Error) return $r('app.string.operation_failed')
+    return status ? $r('app.string.nfc_unavailable') : $r('app.string.write_prompt')
   }
 
   private subtitleText(): string {
@@ -56,82 +71,31 @@ export struct TapWriteSheet {
     return parts.join(' · ')
   }
 
-  private confirmOverwrite(): void {
-    const uid = this.overwriteUid
-    this.getUIContext().showAlertDialog({
-      title: $r('app.string.overwrite'),
-      message: $r('app.string.confirm_overwrite', uid.slice(-4)),
-      primaryButton: { value: $r('app.string.cancel'), action: () => {} },
-      secondaryButton: { value: $r('app.string.confirm'), fontColor: D.danger, action: () => this.migrate(uid) }
-    })
-  }
-
   private async migrate(confirmedUid?: string): Promise<void> {
     const port = UiServices.actions
     const eco = this.settings.selectedEcosystemId
-    if (!port) {
-      this.notice = $r('app.string.nfc_unavailable')
-      return
-    }
-    if (this.disposed || this.busy || this.stopped || this.completed >= this.count || eco === Eco.SNAPMAKER_U1 ||
-      (eco === Eco.AMS_COMPATIBLE && !this.variant.isWritable)) {
-      return
-    }
-    this.busy = true
-    this.pulse = true
-    this.onBusyChange(true)
-    this.overwriteUid = ''
+    if (!port || !this.session.canStartTap || this.draft.saving || this.completed >= this.draft.count ||
+      eco === Eco.SNAPMAKER_U1 || (eco === Eco.AMS_COMPATIBLE && !this.variant.isWritable)) return
+    this.confirming = false
     this.showQuickMode = false
-    this.notice = $r('app.string.hold_tag')
-    try {
-      const result = await port.write({
-        confirmedUid: confirmedUid, settings: this.settings, variant: this.variant, dualTagCount: this.count,
-        tagIndex: this.completed + 1, previousUid: this.firstUid, customWeightG: this.weight,
-        remainingWeightG: eco === Eco.OPEN_PRINT_TAG ? this.remaining : undefined
-      })
-      if (this.disposed) {
-        return
-      }
-      this.overwriteUid = ''
-      if (result.status === WriteStatus.RequiresOverwriteConfirmation && result.uidHex) {
-        this.overwriteUid = result.uidHex
-        this.notice = $r('app.string.nonblank')
-      } else if (result.status === WriteStatus.LeakyCuidStopped || result.status === WriteStatus.SelfTestInconclusive ||
-        result.status === WriteStatus.WrittenLedgerFailed) {
-        this.stopped = true
-        this.notice = result.status === WriteStatus.LeakyCuidStopped ? $r('app.string.leaky_cuid') :
-          result.status === WriteStatus.SelfTestInconclusive ? $r('app.string.self_test_failed') : $r('app.string.written_ledger_failed')
-        this.refresh()
-      } else if (result.status === WriteStatus.ReaderUnavailable) {
-        this.notice = result.detail === 'NoClassic' ? $r('app.string.no_classic') :
-          result.detail === 'Timeout' ? $r('app.string.reader_timeout') : $r('app.string.nfc_unavailable')
-      } else if (result.status === WriteStatus.Success && result.uidHex && result.uidHex !== this.firstUid) {
-        this.resuming = false
-        this.completed++
-        this.writtenUids = this.writtenUids.concat([result.uidHex])
-        if (this.settings.soundEnabled) playConfirmation().catch(() => {})
-        this.firstUid = result.uidHex
-        this.notice = this.completed === this.count ? $r('app.string.verified') : $r('app.string.second_tag')
-        this.refresh()
-      } else if (result.status === 'PendingReTapFinish' || result.status === 'TearInterrupted') {
-        this.resuming = true
-        this.notice = $r('app.string.retap')
-      } else if (result.status === WriteStatus.UnsupportedChip) {
-        this.notice = $r('app.string.wrong_chip')
-      } else {
-        this.notice = $r('app.string.operation_failed')
-      }
-    } catch {
-      this.notice = $r('app.string.operation_failed')
-    } finally {
-      this.busy = false
-      this.pulse = false
-      this.onBusyChange(false)
-    }
+    const result = await port.write({
+      sourceTab: this.sourceTab, targetSpoolId: this.draft.targetSpoolId,
+      confirmedUid: confirmedUid, settings: this.settings, variant: this.variant, dualTagCount: this.draft.count,
+      tagIndex: this.completed + 1, previousUid: this.session.firstUid, customWeightG: this.draft.weight,
+      remainingWeightG: eco === Eco.OPEN_PRINT_TAG ? this.draft.remaining : undefined
+    })
+    if (result.status === WriteStatus.Success && this.settings.soundEnabled) playConfirmation().catch(() => {})
   }
 
   private editable(): boolean {
-    return !this.stopped && !this.busy && !this.resuming && !this.overwriteUid && !this.saving && this.completed === 0
+    return this.session.canEdit && !this.draft.saving && this.completed === 0
+  }
+
+  private async abandon(): Promise<void> {
+    if (await UiServices.actions?.abandonSession(this.session.sessionId)) {
+      this.refresh()
+      this.close()
+    }
   }
 
   private modeTone(): StatusTone {
@@ -168,8 +132,8 @@ export struct TapWriteSheet {
         }
       }.width('100%')
 
-      if (this.writtenUids.length > sideIndex) {
-        Text(this.writtenUids[sideIndex])
+      if (this.completed > sideIndex) {
+        Text((sideIndex === 0 ? this.session.firstUid : undefined) ?? this.session.lastUid ?? '')
           .fontSize(13)
           .fontWeight(FontWeight.Bold)
           .fontFamily('monospace')
@@ -203,7 +167,7 @@ export struct TapWriteSheet {
         detail($r('app.string.ledger_weight_only'))
       }
       Row() {
-        Text($r('app.string.weight', this.weight))
+        Text($r('app.string.weight', this.draft.weight))
           .fontSize(14)
           .fontWeight(600)
           .fontColor(D.ink)
@@ -211,39 +175,39 @@ export struct TapWriteSheet {
         Blank()
         Text('50–5000 g').fontSize(12).fontColor(D.muted).fontFeature(D.tabularFeature)
       }.width('100%')
-      Slider({ min: 50, max: 5000, step: 10, value: this.weight })
+      Slider({ min: 50, max: 5000, step: 10, value: this.draft.weight })
         .height(40)
         .selectedColor(D.brand)
         .trackColor(D.neutralTint)
         .attributeModifier(new SliderFeedback(this.settings.hapticsEnabled))
         .enabled(this.editable())
         .onChange((value: number) => {
-          this.remaining = this.remaining === this.weight ? value : Math.min(value, this.remaining)
-          this.weight = value
+          this.draft.remaining = this.draft.remaining === this.draft.weight ? value : Math.min(value, this.draft.remaining)
+          this.draft.weight = value
         })
 
       if (this.settings.selectedEcosystemId === Eco.OPEN_PRINT_TAG) {
         Divider().color(D.divider).strokeWidth(0.5)
         Row() {
-          Text($r('app.string.remaining', this.remaining))
+          Text($r('app.string.remaining', this.draft.remaining))
             .fontSize(14)
             .fontWeight(600)
             .fontColor(D.brandText)
             .fontFeature(D.tabularFeature)
           Blank()
-          Text(Math.round((this.remaining / Math.max(1, this.weight)) * 100) + '%')
+          Text(Math.round((this.draft.remaining / Math.max(1, this.draft.weight)) * 100) + '%')
             .fontSize(12)
             .fontColor(D.muted)
             .fontFeature(D.tabularFeature)
         }.width('100%')
-        Slider({ min: 0, max: this.weight, step: 1, value: this.remaining })
+        Slider({ min: 0, max: this.draft.weight, step: 1, value: this.draft.remaining })
           .height(40)
           .selectedColor(D.brand)
           .trackColor(D.neutralTint)
           .attributeModifier(new SliderFeedback(this.settings.hapticsEnabled))
           .enabled(this.editable())
           .onChange((value: number) => {
-            this.remaining = value
+            this.draft.remaining = value
           })
       }
     }
@@ -262,7 +226,7 @@ export struct TapWriteSheet {
       swatchColorType: this.variant.colorType,
       swatchFinish: this.variant.finish,
       swatchAlpha: this.variant.alpha,
-      closeEnabled: !this.busy,
+      closeEnabled: this.session.canDismissHost && !this.draft.saving,
       close: () => this.close()
     }) {
       // 1. Ecosystem & AMS medium quick chips
@@ -382,10 +346,10 @@ export struct TapWriteSheet {
         SegmentedToggle({
           leftLabel: $r('app.string.two_tags'),
           rightLabel: $r('app.string.one_tag'),
-          selectedIndex: this.count === 2 ? 0 : 1,
+          selectedIndex: this.draft.count === 2 ? 0 : 1,
           enabledControl: this.editable(),
           onSelect: (idx: number) => {
-            this.count = idx === 0 ? 2 : 1
+            this.draft.count = idx === 0 ? 2 : 1
           }
         })
       }
@@ -393,7 +357,7 @@ export struct TapWriteSheet {
       // 3. Paired 2-column progress stepper
       if (this.settings.selectedEcosystemId !== Eco.SNAPMAKER_U1 &&
         (this.settings.selectedEcosystemId !== Eco.AMS_COMPATIBLE || this.variant.isWritable)) {
-        if (this.count === 2) {
+        if (this.draft.count === 2) {
           Row({ space: 10 }) {
             this.stepperCard(0)
             this.stepperCard(1)
@@ -471,7 +435,12 @@ export struct TapWriteSheet {
               .backgroundColor(D.danger)
               .borderRadius(D.pill)
               .enabled(!this.busy)
-              .onClick(() => this.confirmOverwrite())
+              .onClick(() => { this.confirming = true })
+            if (this.confirming) {
+              Text($r('app.string.confirm_overwrite', this.overwriteUid.slice(-4))).fontColor(D.ink)
+              Button($r('app.string.confirm')).onClick(() => this.migrate(this.overwriteUid))
+              Button($r('app.string.cancel')).onClick(() => { this.confirming = false })
+            }
           }
           .width('100%')
           .padding(14)
@@ -486,11 +455,11 @@ export struct TapWriteSheet {
                 .width(88)
                 .height(88)
                 .borderRadius(44)
-                .backgroundColor(this.completed === this.count ? D.safeTint : D.brandTint)
-                .scale({ x: this.busy && this.pulse ? 1.05 : 0.88, y: this.busy && this.pulse ? 1.05 : 0.88 })
-                .opacity(this.busy && this.pulse ? 0.45 : 1)
+                .backgroundColor(this.completed === this.draft.count ? D.safeTint : D.brandTint)
+                .scale({ x: this.busy ? 1.05 : 0.88, y: this.busy ? 1.05 : 0.88 })
+                .opacity(this.busy ? 0.45 : 1)
                 .animation(this.busy ? { duration: 1100, iterations: -1, playMode: PlayMode.Alternate, curve: Curve.EaseInOut } : undefined)
-              if (this.completed === this.count) {
+              if (this.completed === this.draft.count) {
                 Image($r('app.media.check')).width(34).height(34).fillColor(D.safe)
               } else if (this.busy) {
                 LoadingProgress().width(34).height(34).color(D.brand)
@@ -499,7 +468,7 @@ export struct TapWriteSheet {
               }
             }.width(92).height(92)
 
-            Text(this.completed === this.count ? $r('app.string.verified') :
+            Text(this.completed === this.draft.count ? $r('app.string.verified') :
               (this.busy ? $r('app.string.hold_tag') : $r('app.string.write_ready_headline', localizedName(this.variant))))
               .fontSize(15)
               .fontWeight(600)
@@ -520,10 +489,10 @@ export struct TapWriteSheet {
                 .lineHeight(18)
             }
 
-            if (this.completed < this.count) {
+            if (this.completed < this.draft.count) {
               Button(this.busy ? $r('app.string.cancel') :
-                (this.settings.selectedEcosystemId === Eco.AMS_COMPATIBLE || this.count > 1 ?
-                  $r('app.string.migrate', Math.min(this.completed + 1, this.count), this.count) : $r('app.string.sync_tag')))
+                (this.settings.selectedEcosystemId === Eco.AMS_COMPATIBLE || this.draft.count > 1 ?
+                  $r('app.string.migrate', Math.min(this.completed + 1, this.draft.count), this.draft.count) : $r('app.string.sync_tag')))
                 .width('100%')
                 .height(D.touch)
                 .fontSize(15)
@@ -531,14 +500,11 @@ export struct TapWriteSheet {
                 .fontColor(this.busy ? D.ink : D.brandOn)
                 .backgroundColor(this.busy ? D.cardElevated : D.brand)
                 .borderRadius(D.pill)
-                .enabled(!this.saving)
+                .enabled(!this.draft.saving && (this.session.canStartTap ||
+                  this.session.phase === Phase.WaitingForTag || this.session.phase === Phase.Preparing))
                 .onClick(() => {
                   if (this.busy) {
-                    if (UiServices.actions?.cancelTap) {
-                      UiServices.actions.cancelTap()
-                    } else {
-                      UiServices.actions?.cancel()
-                    }
+                    UiServices.actions?.cancelTap(this.session.operationId, this.session.tapEpoch)
                   } else {
                     this.migrate()
                   }
@@ -564,6 +530,18 @@ export struct TapWriteSheet {
         }
       }
 
+      if (this.session.phase === Phase.ReconcilingLedger && !this.busy) {
+        Button($r('app.string.retry_ledger')).onClick(() => this.refresh())
+      } else if (this.session.isActive && this.session.canDismissHost) {
+        if (this.ending) {
+          Text($r('app.string.abandon_detail')).fontColor(D.ink)
+          Button($r('app.string.confirm')).onClick(() => this.abandon())
+          Button($r('app.string.cancel')).onClick(() => { this.ending = false })
+        } else {
+          Button($r('app.string.abandon_write')).onClick(() => { this.ending = true })
+        }
+      }
+
       // 6. Secondary CTA: Add to Local Ledger only (always clearly available!)
       if (this.completed === 0) {
         Button($r('app.string.add_ledger'))
@@ -578,11 +556,7 @@ export struct TapWriteSheet {
           .borderRadius(D.pill)
           .enabled(this.editable())
           .onClick(async () => {
-            this.saving = true
-            if (await this.save(this.weight, this.remaining)) {
-              this.close()
-            }
-            this.saving = false
+            if (this.editable()) await this.save(this.draft.weight, this.draft.remaining)
           })
       }
     }

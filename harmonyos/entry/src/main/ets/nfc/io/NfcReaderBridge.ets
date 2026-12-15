@@ -12,7 +12,8 @@ import { failure } from './HarmonySession'
 
 function isType2NfcA(info: tag.TagInfo): boolean {
   try {
-    return (tag.getNfcA(info).getSak() & 255) === 0
+    if (canIUse('SystemCapability.Communication.NFC.Tag')) return (tag.getNfcA(info).getSak() & 255) === 0
+    return false
   } catch {
     return false
   }
@@ -35,22 +36,30 @@ export class NfcReaderBridge {
     try {
       if (config && config.ecosystem !== active)
         return new MultiProtocolWriteOutcome('Error', undefined, 'Active protocol changed')
-      const target = new ProtocolTag(),
-        family = ecosystemMetadata(active).chipFamily,
-        tech = info.technology
-      if (family === TagChipFamily.MIFARE_CLASSIC_1K && tech.includes(tag.MIFARE_CLASSIC)) {
-        target.classic = new HarmonyMifareTagIo(info)
-      } else if (
-        family === TagChipFamily.NTAG_21X &&
-        !tech.includes(tag.MIFARE_CLASSIC) &&
-        (tech.includes(tag.MIFARE_ULTRALIGHT) || (tech.includes(tag.NFC_A) && isType2NfcA(info)))
-      ) {
-        target.ntag = new HarmonyNtagTagIo(info)
-      } else if (family === TagChipFamily.ISO_15693_NFCV && tech.includes(tag.NFC_V)) {
-        target.nfcV = new HarmonyNfcVTagIo(info)
-      }
-      if (config) return await this.registry.write(target, config)
-      return await this.registry.inspect(active, target)
+      if (canIUse('SystemCapability.Communication.NFC.Tag')) {
+        const target = new ProtocolTag(),
+          family = ecosystemMetadata(active).chipFamily,
+          tech = info.technology
+        if (family === TagChipFamily.MIFARE_CLASSIC_1K && tech.includes(tag.MIFARE_CLASSIC)) {
+          const io = new HarmonyMifareTagIo(info)
+          io.guard = config
+          target.classic = io
+        } else if (
+          family === TagChipFamily.NTAG_21X &&
+          !tech.includes(tag.MIFARE_CLASSIC) &&
+          (tech.includes(tag.MIFARE_ULTRALIGHT) || (tech.includes(tag.NFC_A) && isType2NfcA(info)))
+        ) {
+          const io = new HarmonyNtagTagIo(info)
+          io.guard = config
+          target.ntag = io
+        } else if (family === TagChipFamily.ISO_15693_NFCV && tech.includes(tag.NFC_V)) {
+          const io = new HarmonyNfcVTagIo(info)
+          io.guard = config
+          target.nfcV = io
+        }
+        if (config) return await this.registry.write(target, config)
+        return await this.registry.inspect(active, target)
+      } else return undefined
     } catch (e) {
       const err = failure(e as BusinessError)
       if (config) return new MultiProtocolWriteOutcome('Error', undefined, err.message)

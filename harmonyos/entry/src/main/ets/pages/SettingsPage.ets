@@ -2,6 +2,8 @@
 import { bundleManager } from '@kit.AbilityKit'
 import { LengthMetrics } from '@kit.ArkUI'
 import { util } from '@kit.ArkTS'
+import { HoverSheetHost } from '../components/Shared'
+import { resolveModalHost } from '../theme/BreakpointSystem'
 import { HarmonyDesignTokens as D, sheetOptions } from '../theme/HarmonyDesignTokens'
 import { contentMaxWidth, pageHorizontalMargin } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
@@ -144,7 +146,8 @@ export struct SettingsPage {
     PrivacyLicenseSheet({ license: this.license, close: () => { this.showNotice = false } })
   }
 
-  build() {
+  @Builder
+  settingsContent() {
     Column() {
       // Top navigation bar with safe area
       Row({ space: 12 }) {
@@ -449,6 +452,22 @@ export struct SettingsPage {
     .width('100%')
     .height('100%')
     .backgroundColor(D.canvas)
-    .bindSheet(this.showNotice!!, this.notice(), sheetOptions(this.layout.widthBp))
+  }
+
+  build() {
+    Stack() {
+      this.settingsContent()
+      if (this.showNotice && resolveModalHost(this.layout.metrics) === 'hoverLower') {
+        HoverSheetHost() { this.notice() }
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .bindSheet(this.showNotice && resolveModalHost(this.layout.metrics) !== 'hoverLower', this.notice(),
+      sheetOptions(this.layout.metrics, () => {
+        if (resolveModalHost(this.layout.metrics) === 'hoverLower') return false
+        this.showNotice = false
+        return true
+      }))
   }
 }

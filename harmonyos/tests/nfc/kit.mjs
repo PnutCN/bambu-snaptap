@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Only resolved by ets-loader-nfc.mjs. Session doubles model the Promise<void> SDK surface.
+globalThis.canIUse = () => true
 export const tag = {
   NFC_A: 1,
   NFC_V: 5,

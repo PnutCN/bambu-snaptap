@@ -1,6 +1,30 @@
 {
   "string": [
     {
+      "name": "resume_second",
+      "value": "第 2 面待写入 · 返回继续"
+    },
+    {
+      "name": "resume_session",
+      "value": "写入已暂停 · 返回继续"
+    },
+    {
+      "name": "abandon_write",
+      "value": "结束本次写入"
+    },
+    {
+      "name": "abandon_detail",
+      "value": "已写入和结果未明的标签将保留在账本中。确认结束？"
+    },
+    {
+      "name": "unknown_write",
+      "value": "写入结果未明。请先检查原卡，未决编号不会重新分配。"
+    },
+    {
+      "name": "retry_ledger",
+      "value": "重试保存到账本"
+    },
+    {
       "name": "overwrite",
       "value": "确认覆盖并复贴"
     },

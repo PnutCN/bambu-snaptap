@@ -16,6 +16,7 @@ export interface WriteSession {
   allowOverwriteUsedCuid?: boolean
   expectedDigest?: string
   beforeWrite?: () => Promise<void>
+  isCurrent?: () => boolean
   resumeUidHex?: string
   resumeUidCandidates?: string[]
 }
@@ -186,6 +187,12 @@ export class AmsWriteEngine {
             result.status = 'RequiresOverwriteConfirmation'
             return result
           }
+          // Unlocking already mutates access bits, before the first payload block.
+          if (session.beforeWrite) {
+            await session.beforeWrite()
+            check(!session.isCurrent || session.isCurrent(), 'Cancelled')
+            started = true
+          }
           const unlock = await CuidWipeEngine.unlockAllSectorsSafely(io, current, states)
           if (unlock.status !== 'Unlocked') {
             result.status = unlock.status
@@ -203,6 +210,7 @@ export class AmsWriteEngine {
       uidWritten = equal(header, await block(io, 0))
       if (!started && session.beforeWrite) {
         await session.beforeWrite()
+        check(!session.isCurrent || session.isCurrent(), 'Cancelled')
         started = true
       }
       result.phase = 'WritingData'
@@ -232,7 +240,9 @@ export class AmsWriteEngine {
             await io.close()
             await io.connect()
             await authenticate(io, 0, factoryKey())
-            if (!equal(header, await block(io, 0))) {
+            const observed = await block(io, 0)
+            if (!equal(header, observed)) {
+              if (!equal(observed, before.slice(0, 16))) throw new Error('Uncertain Block 0')
               result.detail = 'Read-only Block 0'
               result.uidUnchangedReadOnlyBlock0 = true
               return result

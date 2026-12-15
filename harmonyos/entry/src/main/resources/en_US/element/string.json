@@ -1,6 +1,30 @@
 {
   "string": [
     {
+      "name": "resume_second",
+      "value": "Side 2 pending · Resume"
+    },
+    {
+      "name": "resume_session",
+      "value": "Write paused · Resume"
+    },
+    {
+      "name": "abandon_write",
+      "value": "End this write"
+    },
+    {
+      "name": "abandon_detail",
+      "value": "Verified and uncertain tags will remain in the ledger. End this write?"
+    },
+    {
+      "name": "unknown_write",
+      "value": "Write result unknown. Check the original tag. Pending IDs remain reserved."
+    },
+    {
+      "name": "retry_ledger",
+      "value": "Retry ledger save"
+    },
+    {
       "name": "overwrite",
       "value": "Confirm overwrite and retap"
     },

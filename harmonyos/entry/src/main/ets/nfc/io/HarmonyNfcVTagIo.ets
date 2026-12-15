@@ -1,9 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { tag } from '@kit.ConnectivityKit'
 import { check, equal, inRange, join } from '../Bytes'
-import { HarmonySession } from './HarmonySession'
+import type { BusinessError } from '@kit.BasicServicesKit'
+import { HarmonySession, failure } from './HarmonySession'
 import { NfcVSystemInfo } from './NfcVTagIo'
 import type { NfcVTagIo } from './NfcVTagIo'
+
+function openSession(info: tag.TagInfo): tag.NfcVTag {
+  if (canIUse('SystemCapability.Communication.NFC.Tag')) {
+    try {
+      return tag.getNfcV(info)
+    } catch (error) {
+      throw failure(error as BusinessError)
+    }
+  }
+  throw new Error('NFC unavailable')
+}
 
 export class HarmonyNfcVTagIo extends HarmonySession implements NfcVTagIo {
   private flags: number = 34
@@ -11,7 +23,7 @@ export class HarmonyNfcVTagIo extends HarmonySession implements NfcVTagIo {
   private unaddressedRead: boolean = false
   private geometry?: NfcVSystemInfo
   constructor(info: tag.TagInfo) {
-    super(info, tag.getNfcV(info))
+    super(info, openSession(info))
     check(this.uid.length === 8, 'Expected ISO 15693 UID')
   }
   async connect(): Promise<void> {
@@ -97,6 +109,10 @@ export class HarmonyNfcVTagIo extends HarmonySession implements NfcVTagIo {
     const g = await this.getSystemInfo()
     check(inRange(index, 0, g.blockCount - 1) && data.length === g.blockSize, 'Invalid ISO 15693 write')
     check(this.writeFlags === 34 || this.writeFlags === 32, 'Addressed read required for ISO 15693 write')
+    if (this.guard) {
+      await this.prepareMutation()
+      this.guard.commitRf?.()
+    }
     await this.request(33, join([new Uint8Array([index]), data]), this.writeFlags)
   }
 }

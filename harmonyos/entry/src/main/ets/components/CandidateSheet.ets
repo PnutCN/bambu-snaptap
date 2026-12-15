@@ -19,11 +19,13 @@ export struct CandidateSheet {
   @Event close: () => void = () => {}
   @Event manual: () => void = () => {}
 
+  @Param initialMaterial: string = ''
+  @Event rememberMaterial: (material: string) => void = () => {}
   @Local private materialOverride: string = ''
   @Local private displayed: MatchCandidate[] = []
 
   aboutToAppear(): void {
-    this.displayed = this.payload.candidates
+    this.selectMaterial(this.initialMaterial)
   }
 
   @Monitor('payload')
@@ -84,7 +86,10 @@ export struct CandidateSheet {
       Filters({
         options: materials,
         selected: this.materialOverride,
-        choose: (m: string) => this.selectMaterial(m)
+        choose: (m: string) => {
+          this.rememberMaterial(m)
+          this.selectMaterial(m)
+        }
       })
 
       Divider().color(D.divider).strokeWidth(0.5)
@@ -100,7 +105,10 @@ export struct CandidateSheet {
               .fontColor(D.brandText)
               .backgroundColor(D.brandTint)
               .borderRadius(D.pill)
-              .onClick(() => this.selectMaterial(''))
+              .onClick(() => {
+                this.rememberMaterial('')
+                this.selectMaterial('')
+              })
           }
         }
         .width('100%')

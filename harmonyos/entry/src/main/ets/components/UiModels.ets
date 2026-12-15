@@ -4,6 +4,7 @@ import type { FilamentVariant, LabColor } from '../domain/CatalogModels'
 import type { MatchCandidate, MatchResult, SnapQuery } from '../domain/FilamentMatcher'
 import type { AppSettings as DomainSettings } from '../domain/SettingsModels'
 import type { VariantCapacity } from '../domain/UidAllocator'
+import type { WritePresentation, WriteSessionView } from '../app/WriteSession'
 import type { WindowLayoutMetrics } from '../theme/BreakpointSystem'
 
 export { PrinterEcosystem, TagChipFamily } from '../nfc/PrinterEcosystem'
@@ -92,6 +93,8 @@ export enum HardwareState { Unknown, Ready, Disabled, NoHardware, NoClassic }
 export enum TagAction { Backup, Wipe, Restore }
 
 export interface WriteRequest {
+  sourceTab?: number
+  targetSpoolId?: string
   settings: AppSettings
   variant: FilamentVariant
   dualTagCount: number
@@ -125,6 +128,14 @@ export interface MultiProtocolWriteOutcome {
 // Installed once by the ability at integration. Implementations verify the tag
 // again on retap, own UID reservations and persist only verified writes.
 export interface SpoolActions {
+  readonly session: WriteSessionView
+  present(host: WritePresentation): void
+  resetDraft(): void
+  pauseForBackground(): void
+  resumeForeground(): void
+  cancelInspector(epoch: number): Promise<void>
+  cancelTap(operationId: string, tapEpoch: number): Promise<void>
+  abandonSession(sessionId: string): Promise<boolean>
   catalog(): FilamentVariant[]
   settings(): AppSettings
   saveSettings(settings: AppSettings): Promise<void>
@@ -137,8 +148,6 @@ export interface SpoolActions {
   inspect(ecosystem: PrinterEcosystem): Promise<UnifiedDecodedTag | undefined>
   write(request: WriteRequest): Promise<MultiProtocolWriteOutcome>
   manage(action: TagAction, tag: UnifiedDecodedTag, settings: AppSettings): Promise<MultiProtocolWriteOutcome>
-  cancel(): void
-  cancelTap?(): void
   ledger(): Promise<SpoolRecord[]>
 }
 
@@ -150,4 +159,14 @@ export class UiServices {
   static actions?: SpoolActions
   static match?: (sample: LabColor, text: string) => MatchCandidate[]
   static matchQuery?: (query: SnapQuery) => MatchResult
+}
+
+// Draft values survive presentation changes. Runtime.write copies the primitive values on submit.
+@ObservedV2
+export class WriteDraft {
+  @Trace weight: number = 1000
+  @Trace remaining: number = 1000
+  @Trace count: number = 1
+  @Trace saving: boolean = false
+  @Trace targetSpoolId?: string
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { LengthMetrics } from '@kit.ArkUI'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { pageHorizontalMargin, useSideRailTabs, useSplitInspectorLayout } from '../theme/BreakpointSystem'
+import { pageHorizontalMargin, useSideRailTabs, resolvePaneBudget } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
 import { AppSettings, defaults, FilamentVariant, PrinterEcosystem as Eco, TagAction, UiServices, UnifiedDecodedTag, WriteStatus } from './UiModels'
 import { bilingualTitle, DetailText, sectionHeader, StatusPill, StatusTone } from './Shared'
@@ -11,6 +11,10 @@ import { FilamentSwatch } from './SwatchView'
 @ComponentV2
 export struct InspectorTab {
   @Param settings: AppSettings = defaults()
+  @Param locked: boolean = false
+  @Event confirmRecovery: (message: Resource, accept: () => void) => void = () => {}
+  @Local private netHeight: number = 0
+  private readerEpoch: number = -1
   @Param active: boolean = false
   @Param ecosystem: Eco = Eco.AMS_COMPATIBLE
   @Param catalog: FilamentVariant[] = []
@@ -38,7 +42,7 @@ export struct InspectorTab {
     this.viewing = false
     this.backups = []
     if (this.busy) {
-      UiServices.actions?.cancel()
+      UiServices.actions?.cancelInspector(this.readerEpoch)
     }
     this.busy = false
     this.pulse = false
@@ -53,6 +57,7 @@ export struct InspectorTab {
 
   private async inspect(): Promise<void> {
     const port = UiServices.actions
+    if (!this.active || this.locked || this.busy) return
     if (!port) {
       this.notice = $r('app.string.nfc_unavailable')
       this.noticeIsError = true
@@ -65,7 +70,9 @@ export struct InspectorTab {
     this.notice = $r('app.string.hold_tag')
     this.noticeIsError = false
     try {
-      const tag = await port.inspect(this.ecosystem)
+      const pending = port.inspect(this.ecosystem)
+      this.readerEpoch = port.session.tapEpoch
+      const tag = await pending
       if (token === this.generation) {
         this.decoded = tag?.ecosystem === this.ecosystem ? tag : undefined
         this.noticeIsError = !this.decoded
@@ -89,7 +96,7 @@ export struct InspectorTab {
 
   private async manage(tag: UnifiedDecodedTag, action: TagAction): Promise<void> {
     const port = UiServices.actions
-    if (!port || this.busy || this.decoded?.uidHex !== tag.uidHex || tag.ecosystem !== this.ecosystem) {
+    if (!port || !this.active || this.locked || this.busy || this.decoded?.uidHex !== tag.uidHex || tag.ecosystem !== this.ecosystem) {
       return
     }
     if (action !== TagAction.Backup && (tag.ecosystem !== Eco.AMS_COMPATIBLE ||
@@ -102,7 +109,9 @@ export struct InspectorTab {
     this.noticeIsError = false
     this.notice = action === TagAction.Backup ? $r('app.string.saving') : $r('app.string.retap')
     try {
-      const result = await port.manage(action, tag, this.settings)
+      const pending = port.manage(action, tag, this.settings)
+      this.readerEpoch = port.session.tapEpoch
+      const result = await pending
       if (token === this.generation) {
         this.noticeIsError = result.status !== WriteStatus.Success
         this.notice = result.status === WriteStatus.Success ? $r('app.string.verified') :
@@ -141,12 +150,7 @@ export struct InspectorTab {
   }
 
   private confirm(tag: UnifiedDecodedTag, action: TagAction): void {
-    this.getUIContext().showAlertDialog({
-      title: action === TagAction.Wipe ? $r('app.string.wipe') : $r('app.string.restore'),
-      message: $r('app.string.confirm_recovery', tag.uidHex.slice(-4)),
-      primaryButton: { value: $r('app.string.cancel'), action: () => {} },
-      secondaryButton: { value: $r('app.string.confirm'), fontColor: D.danger, action: () => this.manage(tag, action) }
-    })
+    this.confirmRecovery($r('app.string.confirm_recovery', tag.uidHex.slice(-4)), () => this.manage(tag, action))
   }
 
   private matchedVariant(tag: UnifiedDecodedTag): FilamentVariant | undefined {
@@ -233,6 +237,7 @@ export struct InspectorTab {
         .lineHeight(19)
 
       Button(this.busy ? $r('app.string.cancel') : $r('app.string.inspect'))
+        .enabled(this.busy || !this.locked)
         .height(D.touch)
         .width('100%')
         .fontSize(15)
@@ -435,7 +440,7 @@ export struct InspectorTab {
           .fontColor(D.brandOn)
           .backgroundColor(D.brand)
           .borderRadius(D.pill)
-          .enabled(!this.busy)
+          .enabled(!this.busy && !this.locked)
           .onClick(() => {
             const v = this.matchedVariant(tag)
             if (v) this.cloneVariant(v)
@@ -450,7 +455,7 @@ export struct InspectorTab {
         .fontColor(D.brandText)
         .backgroundColor(D.brandTint)
         .borderRadius(D.pill)
-        .enabled(!this.busy)
+        .enabled(!this.busy && !this.locked)
         .onClick(() => this.manage(tag, TagAction.Backup))
 
       if (tag.ecosystem === Eco.AMS_COMPATIBLE && tag.canRestoreCuid) {
@@ -463,7 +468,7 @@ export struct InspectorTab {
           .backgroundColor(D.cardElevated)
           .borderRadius(D.pill)
           .border({ width: 0.5, color: D.divider })
-          .enabled(!this.busy)
+          .enabled(!this.busy && !this.locked)
           .onClick(() => this.confirm(tag, TagAction.Restore))
       }
 
@@ -476,7 +481,7 @@ export struct InspectorTab {
           .fontColor(D.dangerOn)
           .backgroundColor(D.danger)
           .borderRadius(D.pill)
-          .enabled(!this.busy)
+          .enabled(!this.busy && !this.locked)
           .onClick(() => this.confirm(tag, TagAction.Wipe))
       }
     }
@@ -535,7 +540,7 @@ export struct InspectorTab {
 
   build() {
     Scroll() {
-      if (useSplitInspectorLayout(this.layout.widthBp)) {
+      if (resolvePaneBudget('Inspector', this.layout.metrics, this.netHeight).split) {
         // Split Layout (分栏布局) on md / lg / xl foldables & tablets
         Row({ space: 16 }) {
           Column({ space: 14 }) {
@@ -544,7 +549,7 @@ export struct InspectorTab {
               sectionHeader($r('app.string.inspector_section_details'))
               this.decodedIdentityCard(this.decoded)
             }
-          }.layoutWeight(48).alignItems(HorizontalAlign.Start)
+          }.width(resolvePaneBudget('Inspector', this.layout.metrics, this.netHeight).left).alignItems(HorizontalAlign.Start)
 
           Column({ space: 14 }) {
             if (this.decoded?.sectorModes && this.decoded.sectorModes.length > 0) {
@@ -557,13 +562,12 @@ export struct InspectorTab {
           }.layoutWeight(52).alignItems(HorizontalAlign.Start)
         }
         .width('100%')
-        .constraintSize({ maxWidth: 1120 })
         .alignItems(VerticalAlign.Top)
         .padding({
           left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
           right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
           top: 8,
-          bottom: 24 + (useSideRailTabs(this.layout.widthBp) ? this.layout.safeBottomVp : 0)
+          bottom: 24 + (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0)
         })
       } else {
         Column({ space: 14 }) {
@@ -583,13 +587,16 @@ export struct InspectorTab {
           left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
           right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
           top: 8,
-          bottom: 24 + (useSideRailTabs(this.layout.widthBp) ? this.layout.safeBottomVp : 0)
+          bottom: 24 + (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0)
         })
       }
     }
     .height('100%')
     .width('100%')
     .align(Alignment.Top)
+    .onAreaChange((_old: Area, area: Area) => {
+      this.netHeight = Number(area.height) - (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0)
+    })
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
   }

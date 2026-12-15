@@ -2,7 +2,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  cardListLanes,
+  barHeight,
+  resolveNavigationMode,
+  resolvePaneBudget,
+  resolveHoverLayout,
+  resolveModalHost,
   classifyHeightBreakpoint,
   classifyWidthBreakpoint,
   computeCameraSurfaceRect,
@@ -11,12 +15,6 @@ import {
   mapSystemHeightBreakpoint,
   mapSystemWidthBreakpoint,
   pageHorizontalMargin,
-  useCenterSheet,
-  useHoverSplitSnapLayout,
-  useInlineToolbar,
-  useSideRailTabs,
-  useSplitInspectorLayout,
-  useSplitSnapLayout
 } from '../../entry/src/main/ets/theme/BreakpointSystem.ets'
 import { StickyOcrAccumulator } from '../../entry/src/main/ets/domain/OcrNormalizer.ets'
 import { FilamentMatcher } from '../../entry/src/main/ets/domain/FilamentMatcher.ets'
@@ -24,60 +22,76 @@ import { InMemorySpoolLedger } from '../../entry/src/main/ets/domain/SpoolLedger
 import { UidAllocator } from '../../entry/src/main/ets/domain/UidAllocator.ets'
 import { catalog } from './fixtures.mjs'
 
-test('Multi-form-factor breakpoints cover xs, straight sm, wide-straight sm, foldable md, tri-fold lg, and 2-in-1 xl', () => {
-  // Pura X outer screen (xs)
-  assert.equal(classifyWidthBreakpoint(280), 'xs')
-  assert.equal(pageHorizontalMargin('xs', 280), 12)
-  assert.equal(cardListLanes('xs', 280), 1)
-  assert.equal(useSideRailTabs('xs'), false)
-  assert.equal(useCenterSheet('xs'), false)
+function metrics(w, h, overrides = {}) {
+  return { ...defaultWindowLayoutMetrics(), winWidthVp: w, winHeightVp: h, widthBp: classifyWidthBreakpoint(w),
+    heightBp: classifyHeightBreakpoint(w, h), safeTopVp: 0, safeBottomVp: 0, ...overrides }
+}
 
-  // Mate 90 Pro straight phone (sm: 365vp)
-  assert.equal(classifyWidthBreakpoint(365), 'sm')
-  assert.equal(classifyHeightBreakpoint(365, 809), 'lg')
-  assert.equal(pageHorizontalMargin('sm', 365), 16)
-  assert.equal(cardListLanes('sm', 365), 1)
-  assert.equal(useSplitSnapLayout('sm', 365, 809, 'lg'), false)
-  assert.equal(useInlineToolbar('sm'), false)
-
-  // Pura X View wide-straight phone (sm >= 420vp: 440x744vp)
-  assert.equal(classifyWidthBreakpoint(440), 'sm')
+test('API 12 uses precise width and aspect ratio, system overrides remain independent', () => {
+  for (const [w, bp] of [[319.9,'xs'], [320,'sm'], [599.9,'sm'], [600,'md'], [839.9,'md'], [840,'lg'],
+    [1439.9,'lg'], [1440,'xl']]) assert.equal(classifyWidthBreakpoint(w), bp)
+  for (const [h, bp] of [[799.9,'sm'], [800,'md'], [1199.9,'md'], [1200,'lg']]) {
+    assert.equal(classifyHeightBreakpoint(1000, h), bp)
+  }
+  assert.equal(mapSystemWidthBreakpoint(3, 440), 'lg')
+  assert.equal(mapSystemHeightBreakpoint(2, 747, 813), 'lg')
   assert.equal(pageHorizontalMargin('sm', 440), 20)
-  assert.equal(cardListLanes('sm', 440), 1)
-  assert.equal(useSplitSnapLayout('sm', 440, 744, 'lg'), false)
+  assert.equal(pageHorizontalMargin('xs', 300), 12)
+  assert.equal(contentMaxWidth('xl'), 720)
+  assert.equal(defaultWindowLayoutMetrics().heightBp, 'lg')
+})
 
-  // Landscape phone (sm width 580 > height 365, heightBp = sm -> shift layout for camera)
-  assert.equal(classifyHeightBreakpoint(580, 365), 'sm')
-  assert.equal(useSplitSnapLayout('sm', 580, 365, 'sm'), true)
+test('navigation is independent of lane, studio and master-detail budgets', () => {
+  for (const [w, h, nav, split, studio] of [
+    [326,326,'compact',false,false], [440,707,'compact',false,false], [580,365,'compact',false,false],
+    [707,440,'horizontal',false,false], [710,780,'horizontal',true,false], [747,813,'horizontal',true,false],
+    [682,744,'horizontal',false,false], [709,744,'horizontal',true,false], [1061,744,'rail',true,true],
+    [1107,776,'rail',true,true], [853,1888,'compact',false,false], [850,360,'rail',false,false],
+    [960,1440,'rail',false,false], [840,790,'rail',true,false], [600,600,'horizontal',false,false],
+    [385,780,'compact',false,false], [800,1280,'compact',false,false]
+  ]) {
+    const m = metrics(w,h)
+    const net = h - (nav === 'rail' ? 0 : barHeight(m))
+    assert.equal(resolveNavigationMode(m), nav, w + ' nav')
+    assert.equal(resolvePaneBudget('Catalog', m, net - 56).split, split, w + ' catalog')
+    assert.equal(resolvePaneBudget('Snap', m, net).split, studio, w + ' camera')
+  }
+  assert.equal(resolveNavigationMode(metrics(900,1620)), 'compact')
+  assert.equal(resolveNavigationMode(metrics(900,360,{safeBottomVp:41})), 'compact')
+  assert.equal(resolveNavigationMode(metrics(900,360,{safeBottomVp:40})), 'rail')
+  assert.equal(barHeight(metrics(326,326,{safeBottomVp:32})),80)
+  assert.equal(barHeight(metrics(319,710)),48)
+  assert.equal(resolvePaneBudget('Snap',metrics(326,326),270).isSmallSquare,true)
+  assert.equal(resolvePaneBudget('Snap',metrics(707,440),384).isShortLandscape,true)
+})
 
-  // Pura X wide-fold unfolded / Mate X dual-fold unfolded (md: 720x780, near-square heightBp = md)
-  assert.equal(classifyWidthBreakpoint(720), 'md')
-  assert.equal(classifyHeightBreakpoint(720, 780), 'md')
-  assert.equal(pageHorizontalMargin('md', 720), 24)
-  assert.equal(cardListLanes('md', 720), 2)
-  assert.equal(useSideRailTabs('md'), false)
-  assert.equal(useSplitSnapLayout('md', 720, 780, 'md'), true)
-  assert.equal(useSplitInspectorLayout('md'), true)
-  assert.equal(useInlineToolbar('md'), true)
-  assert.equal(useCenterSheet('md'), true)
-  assert.equal(contentMaxWidth('md'), 640)
+for (const [page, width, height] of [['Catalog',624,400], ['Inspector',640,360], ['Ledger',600,400], ['Snap',800,480]]) {
+  test(page + ' gates both independent net dimensions, ±1vp with lateral insets', () => {
+    for (const dw of [-1,0,1]) for (const dh of [-1,0,1]) {
+      const m = metrics(width + dw + (page === 'Snap' ? 85 : 64) + 18, 700, {safeLeftVp:11, safeRightVp:7})
+      const b = resolvePaneBudget(page,m,height + dh)
+      assert.equal(b.split,dw >= 0 && dh >= 0)
+      assert.equal(b.left + b.right, width + dw + (b.split ? 0 : page === 'Snap' ? 1 : 16))
+      if (b.split) assert.ok(b.left >= (page === 'Snap' ? 440 : 280))
+    }
+  })
+}
 
-  // Mate XT tri-fold unfolded / MatePad tablet (lg: 960vp & 1200vp)
-  assert.equal(classifyWidthBreakpoint(960), 'lg')
-  assert.equal(pageHorizontalMargin('lg', 960), 32)
-  assert.equal(cardListLanes('lg', 960), 2)
-  assert.equal(cardListLanes('lg', 1200), 3)
-  assert.equal(useSideRailTabs('lg'), true)
-  assert.equal(useSplitSnapLayout('lg', 960, 740, 'sm'), true)
-  assert.equal(useCenterSheet('lg'), true)
-  assert.equal(contentMaxWidth('lg'), 680)
-
-  // 2-in-1 / large MatePad Pro (xl >= 1440vp)
-  assert.equal(classifyWidthBreakpoint(1500), 'xl')
-  assert.equal(cardListLanes('xl', 1500), 4)
-  assert.equal(useSideRailTabs('xl'), true)
-  assert.equal(useCenterSheet('xl'), true)
-  assert.equal(contentMaxWidth('xl'), 760)
+test('lane and toolbar decisions use the actual left slot, without a phantom gap on single panes', () => {
+  for (const [w,l,r] of [[710,302,344],[747,339,344],[840,332,344],[1000,468,368],[1061,502,395]]) {
+    const b = resolvePaneBudget('Catalog',metrics(w,780),600)
+    assert.deepEqual([b.left,b.right,b.lanes,b.inlineToolbar],[l,r,l >= 468 ? 2 : 1,l >= 424])
+  }
+  for (const [page, min] of [['Catalog',468],['Ledger',460]]) {
+    for (const d of [-1,0,1]) {
+      const b = resolvePaneBudget(page,metrics(min+40+d,900),500)
+      assert.equal(b.left,min+d)
+      assert.equal(b.lanes,d < 0 ? 1 : 2)
+      assert.equal(resolvePaneBudget(page,metrics(464+d,780),480).inlineToolbar,d >= 0)
+    }
+  }
+  assert.equal(resolvePaneBudget('Ledger',metrics(1440,2000),1000).lanes,4)
+  assert.equal(resolvePaneBudget('Snap',metrics(1000,750),750).right,366)
 })
 
 test('API 13+ system WidthBreakpoint / HeightBreakpoint enum mapping and camera surface rect math', () => {
@@ -142,21 +156,84 @@ test('SpoolLedger updateNote and UidAllocator computeAllCapacities work cleanly'
   assert.equal(capsAfter.get(marine.id).maxNewDualTagSpools, beforeCap.maxNewDualTagSpools - 1)
 })
 
-test('Half-folded hover crease avoidance and default window layout safe-area defaults', () => {
-  const defaults = defaultWindowLayoutMetrics()
-  assert.equal(defaults.safeLeftVp, 0)
-  assert.equal(defaults.safeRightVp, 0)
-  assert.equal(defaults.foldCreaseTopVp, 0)
-  assert.equal(defaults.foldCreaseBottomVp, 0)
-  assert.equal(defaults.displayRotationDeg, 0)
+function folded(rotation, rect, live = false) {
+  return metrics(440,707,{foldStatus:3,isFoldable:true,displayRotationDeg:rotation,geometry:{
+    displayId:1,regionDisplayId:1,naturalWidthPx:rotation % 180 ? 1600 : 1000,
+    naturalHeightPx:rotation % 180 ? 1000 : 1600, density:2, live,
+    windowRect:{left:40,top:80,width:880,height:1414},rects:[rect]
+  }})
+}
 
-  // Half-folded tabletop posture (foldStatus === 3) with horizontal hinge at 360..396vp on 780vp display
-  assert.equal(useHoverSplitSnapLayout(3, 360, 396, 780), true)
-  // Unfolded flat (foldStatus === 1) or folded (2) or zero crease must not activate hover split
-  assert.equal(useHoverSplitSnapLayout(1, 360, 396, 780), false)
-  assert.equal(useHoverSplitSnapLayout(3, 0, 0, 780), false)
-  assert.equal(useHoverSplitSnapLayout(3, 100, 120, 780), false)
-  assert.equal(useHoverSplitSnapLayout(3, 600, 660, 780), false)
+test('all physical rotations and already oriented rectangles honor window and Snap origins', () => {
+  const oriented = {left:0,top:680,width:1000,height:40}
+  const bounds = {left:10,top:30,width:420,height:600}
+  for (const [degrees,rect] of [[0,oriented], [90,{left:680,top:0,width:40,height:1000}],
+    [180,{...oriented,top:880}], [270,{left:880,top:0,width:40,height:1000}]]) {
+    for (const m of [folded(degrees,rect), folded(degrees,oriented,true)]) {
+      assert.deepEqual(resolveHoverLayout(m,bounds),{upperEnd:264,lowerStart:320,interactionTop:320,
+        interactionHeight:280,twoColumns:true})
+      assert.equal(resolveModalHost(m),'hoverLower')
+    }
+  }
+})
+
+test('reject ambiguous, off-window, foreign, vertical, multi-axis and XT2 creases', () => {
+  const rect = {left:0,top:680,width:1000,height:40}
+  const m = folded(0,rect)
+  for (const status of [0,1,2,13,21,22,23]) assert.equal(resolveHoverLayout({...m,foldStatus:status}),undefined)
+  for (const r of [{...rect,width:2},{...rect,width:500},{...rect,top:1550}]) {
+    assert.equal(resolveHoverLayout(folded(0,r)),undefined)
+  }
+  for (const overrides of [{regionDisplayId:2},{rects:[rect,rect]},{rects:[]}]) {
+    assert.equal(resolveHoverLayout({...m,geometry:{...m.geometry,...overrides}}),undefined)
+  }
+})
+
+test('short upper pane stays in safe half and all versions override an already open bottom or center sheet', () => {
+  const short = folded(0,{left:0,top:260,width:1000,height:40})
+  const h = resolveHoverLayout(short)
+  assert.ok(h.upperEnd < 144)
+  assert.equal(h.interactionTop,h.lowerStart)
+  assert.equal(h.interactionHeight+h.lowerStart,707)
+  assert.equal(resolveModalHost(metrics(440,707)), 'bottom')
+  assert.equal(resolveModalHost(metrics(747,813)), 'center')
+  assert.equal(resolveModalHost(short),'hoverLower')
+})
+
+test('sheet options track native support and interactive dismissal checks the live lock', async t => {
+  const { deviceInfo } = await import('./stage-kits.mjs')
+  const previous = deviceInfo.sdkApiVersion
+  globalThis.$r = name => name
+  globalThis.SheetType = { CENTER: 'center', BOTTOM: 'bottom' }
+  globalThis.SheetSize = { LARGE: 'large', MEDIUM: 'medium' }
+  t.after(() => {
+    deviceInfo.sdkApiVersion = previous
+    delete globalThis.$r
+    delete globalThis.SheetType
+    delete globalThis.SheetSize
+  })
+  const { sheetOptions } = await import('../../entry/src/main/ets/theme/HarmonyDesignTokens.ets')
+  const short = folded(0,{left:0,top:260,width:1000,height:40})
+  for (const sdk of [12,13,14,15,20,26]) {
+    deviceInfo.sdkApiVersion = sdk
+    let allowed = false
+    const canDismiss = () => allowed
+    const center = sheetOptions(metrics(747,813),canDismiss)
+    assert.equal(center.preferType,'center')
+    assert.equal(center.enableHoverMode,sdk >= 14 ? true : undefined)
+    assert.equal(center.radius,sdk >= 15 ? 32 : undefined)
+    const bottom = sheetOptions(metrics(440,707),canDismiss)
+    assert.equal(bottom.preferType,'bottom')
+    assert.equal(bottom.enableHoverMode,undefined)
+    assert.equal(sheetOptions(short,canDismiss).preferType,undefined)
+    let count = 0
+    const action = { dismiss: () => count++ }
+    bottom.onWillDismiss(action)
+    assert.equal(count,0)
+    allowed = true
+    bottom.onWillDismiss(action)
+    assert.equal(count,1)
+  }
 })
 
 test('StickyOcrAccumulator preserves exact 5-digit codes, rawFinishHints (HF/Silk+), and frees slots on dismiss', () => {

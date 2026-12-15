@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { LengthMetrics } from '@kit.ArkUI'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { cardListLanes, pageHorizontalMargin, useInlineToolbar, useSideRailTabs } from '../theme/BreakpointSystem'
+import { listLanes, pageHorizontalMargin, useSideRailTabs } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
 import { FilamentVariant, PrinterEcosystem as Eco, SpoolRecord } from './UiModels'
 import { protocol } from './Ecosystems'
@@ -32,12 +32,14 @@ struct LedgerMetricCol {
 
 @ComponentV2
 export struct LedgerTab {
+  @Param locked: boolean = false
+  @Event confirmEmpty: (record: SpoolRecord) => void = () => {}
   @Param records: SpoolRecord[] = []
   @Param catalog: FilamentVariant[] = []
-  @Event empty: (record: SpoolRecord) => void = () => {}
   @Event editNote: (record: SpoolRecord, note: string) => void = () => {}
   @Event writeAgain: (variant: FilamentVariant, record: SpoolRecord) => void = () => {}
 
+  @Local private slotWidth: number = 0
   @Local layout: WindowLayoutState = connectWindowLayout()
   @Local private statusTab: number = 0
   @Local private searchQuery: string = ''
@@ -165,6 +167,7 @@ export struct LedgerTab {
               this.editingRecord = undefined
             })
           Button($r('app.string.save'))
+            .enabled(!this.locked)
             .layoutWeight(1)
             .height(40)
             .fontSize(14)
@@ -229,6 +232,7 @@ export struct LedgerTab {
           btnSize: 36,
           iconSize: 16,
           action: () => {
+            if (this.locked) return
             this.editingRecord = record
             this.noteDraft = record.note ?? ''
           }
@@ -296,14 +300,8 @@ export struct LedgerTab {
               .backgroundColor(D.cardElevated)
               .borderRadius(D.pill)
               .border({ width: 0.5, color: D.divider })
-              .onClick(() => {
-                this.getUIContext().showAlertDialog({
-                  title: $r('app.string.mark_empty'),
-                  message: $r('app.string.confirm_empty'),
-                  primaryButton: { value: $r('app.string.cancel'), action: () => {} },
-                  secondaryButton: { value: $r('app.string.confirm'), fontColor: D.brandText, action: () => this.empty(record) }
-                })
-              })
+              .enabled(!this.locked && !record.pendingUids)
+              .onClick(() => this.confirmEmpty(record))
           }
           if (this.variantFor(record)) {
             Button($r('app.string.write_again'))
@@ -314,7 +312,9 @@ export struct LedgerTab {
               .fontColor(D.brandText)
               .backgroundColor(D.brandTint)
               .borderRadius(D.pill)
+              .enabled(!this.locked && !record.pendingUids)
               .onClick(() => {
+                if (this.locked || record.pendingUids) return
                 const v = this.variantFor(record)
                 if (v) this.writeAgain(v, record)
               })
@@ -333,7 +333,7 @@ export struct LedgerTab {
     Column({ space: 10 }) {
       this.kpiSummaryCard()
 
-      if (useInlineToolbar(this.layout.widthBp)) {
+      if (this.slotWidth >= 424) {
         Row({ space: 12 }) {
           Column() {
             SegmentedToggle({
@@ -344,7 +344,7 @@ export struct LedgerTab {
                 this.statusTab = idx
               }
             })
-          }.layoutWeight(45)
+          }.width(Math.max(212, (this.slotWidth - 12) * 0.45))
           Column() {
             Search({ value: this.searchQuery, placeholder: $r('app.string.ledger_search_placeholder') })
               .height(44)
@@ -358,7 +358,7 @@ export struct LedgerTab {
               .onChange((s: string) => {
                 this.searchQuery = s
               })
-          }.layoutWeight(55)
+          }.layoutWeight(1)
         }.width('100%').alignItems(VerticalAlign.Center)
       } else {
         SegmentedToggle({
@@ -429,16 +429,20 @@ export struct LedgerTab {
             }
           }, (r: SpoolRecord) => r.spoolId + '-' + r.status + '-' + (r.note ?? '') + '-' + (r.pendingUids ?? '') + '-' + r.tagCount)
         }
-        .lanes(cardListLanes(this.layout.widthBp, this.layout.winWidthVp), D.gap)
+        .lanes(listLanes('Ledger', this.slotWidth, false), D.gap)
         .width('100%')
         .layoutWeight(1)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
-        .padding({ bottom: 16 + (useSideRailTabs(this.layout.widthBp) ? this.layout.safeBottomVp : 0) })
+        .padding({ bottom: 16 + (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0) })
       }
     }
     .width('100%')
     .height('100%')
+    .onAreaChange((_old: Area, area: Area) => {
+      this.slotWidth = Math.max(0, Number(area.width) - this.layout.safeLeftVp - this.layout.safeRightVp -
+        2 * pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp))
+    })
     .padding({
       left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
       right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,

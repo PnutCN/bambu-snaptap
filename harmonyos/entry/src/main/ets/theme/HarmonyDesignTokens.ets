@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { LengthMetrics } from '@kit.ArkUI'
 import { deviceInfo } from '@kit.BasicServicesKit'
-import { useCenterSheet } from './BreakpointSystem'
+import { resolveModalHost } from './BreakpointSystem'
+import type { WindowLayoutMetrics } from './BreakpointSystem'
 
 export class HarmonyDesignTokens {
   // Core surfaces
@@ -82,8 +83,11 @@ export class HarmonyDesignTokens {
  * - md / lg / xl (Pura X, Mate X, Mate XT, MatePad): centered sheet with API 14+ foldable hover-mode
  *   and API 15+ explicit LengthMetrics corner radius.
  */
-export function sheetOptions(bp: string = 'sm', locked: boolean = false): SheetOptions {
-  const options: SheetOptions = useCenterSheet(bp)
+export function sheetOptions(metrics: WindowLayoutMetrics, dismiss: () => boolean, locked: boolean = false): SheetOptions {
+  const host = resolveModalHost(metrics)
+  // A hover sheet is rendered in the clipped app host, never bound to a native sheet.
+  if (host === 'hoverLower') return { showClose: false, dragBar: false }
+  const options: SheetOptions = host === 'center'
     ? {
         preferType: SheetType.CENTER,
         dragBar: false,
@@ -99,13 +103,11 @@ export function sheetOptions(bp: string = 'sm', locked: boolean = false): SheetO
         backgroundColor: HarmonyDesignTokens.canvas
       }
 
-  options.onWillDismiss = (dismissSheetAction: DismissSheetAction) => {
-    if (!locked) {
-      dismissSheetAction.dismiss()
-    }
+  options.onWillDismiss = (action: DismissSheetAction) => {
+    if (dismiss()) action.dismiss()
   }
   if (deviceInfo.sdkApiVersion >= 14) {
-    options.enableHoverMode = true
+    if (host === 'center') options.enableHoverMode = true
   }
   if (deviceInfo.sdkApiVersion >= 15) {
     options.radius = LengthMetrics.vp(HarmonyDesignTokens.sheetRadius)

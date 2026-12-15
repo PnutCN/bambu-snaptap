@@ -14,7 +14,27 @@
 export type WidthBreakpoint = 'xs' | 'sm' | 'md' | 'lg' | 'xl'
 export type HeightBreakpointKind = 'sm' | 'md' | 'lg'
 
+export interface LayoutRect {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+export interface CreaseGeometry {
+  displayId: number
+  regionDisplayId: number
+  naturalWidthPx: number
+  naturalHeightPx: number
+  windowRect: LayoutRect
+  rects: LayoutRect[]
+  live: boolean
+  density: number
+}
+
 export interface WindowLayoutMetrics {
+  layoutRevision: number
+  geometry?: CreaseGeometry
   widthBp: WidthBreakpoint
   heightBp: HeightBreakpointKind
   winWidthVp: number
@@ -50,6 +70,7 @@ export class BreakpointKeys {
 
 export function defaultWindowLayoutMetrics(): WindowLayoutMetrics {
   return {
+    layoutRevision: 0,
     widthBp: 'sm',
     heightBp: 'lg',
     winWidthVp: 390,
@@ -148,78 +169,117 @@ export function pageHorizontalMargin(bp: string, widthVp: number): number {
   return widthVp >= 420 ? 20 : 16
 }
 
-/**
- * Repeat-layout lane count for card lists (Catalog & Ledger).
- */
-export function cardListLanes(bp: string, widthVp: number): number {
-  if (bp === 'xl') {
-    return 4
+export type PageKind = 'Catalog' | 'Inspector' | 'Ledger' | 'Snap'
+export type NavigationChrome = 'rail' | 'horizontal' | 'compact'
+
+export interface PaneBudget {
+  split: boolean
+  left: number
+  right: number
+  lanes: number
+  inlineToolbar: boolean
+  isSmallSquare: boolean
+  isShortLandscape: boolean
+}
+
+export function isSmallSquare(m: WindowLayoutMetrics): boolean {
+  return m.winWidthVp < 400 && m.winHeightVp < 400 && m.heightBp === 'md'
+}
+
+export function resolveNavigationMode(m: WindowLayoutMetrics): NavigationChrome {
+  const ratio = m.winHeightVp / m.winWidthVp
+  if ((m.widthBp === 'lg' || m.widthBp === 'xl') && ratio < 1.8 &&
+    m.winHeightVp - m.safeTopVp - m.safeBottomVp >= 320) return 'rail'
+  return m.widthBp === 'md' && ratio < 1.2 ? 'horizontal' : 'compact'
+}
+
+export function useSideRailTabs(m: WindowLayoutMetrics): boolean {
+  return resolveNavigationMode(m) === 'rail'
+}
+
+export function barHeight(m: WindowLayoutMetrics): number {
+  return (m.widthBp === 'xs' || isSmallSquare(m) ? 48 : 56) + m.safeBottomVp
+}
+
+function clamp(n: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, n))
+}
+
+export function listLanes(page: PageKind, slot: number, split: boolean): number {
+  return clamp(Math.floor((slot + 12) / (page === 'Catalog' ? 240 : 236)), 1, split ? 2 : 4)
+}
+
+export function resolvePaneBudget(page: PageKind, m: WindowLayoutMetrics, netHeightVp: number): PaneBudget {
+  const snap = page === 'Snap'
+  const catalog = page === 'Catalog'
+  const inspector = page === 'Inspector'
+  const margin = snap ? 0 : pageHorizontalMargin(m.widthBp, m.winWidthVp)
+  const slot = Math.max(0, m.winWidthVp - m.safeLeftVp - m.safeRightVp - (useSideRailTabs(m) ? 84 : 0) - 2 * margin)
+  const budget = slot - (snap ? 1 : 16)
+  const minWidth = snap ? 800 : catalog ? 624 : inspector ? 640 : 600
+  const minHeight = snap ? 480 : inspector ? 360 : 400
+  const split = m.heightBp !== 'lg' && m.winHeightVp / m.winWidthVp < 1.2 &&
+    budget >= minWidth && netHeightVp >= minHeight && !resolveHoverLayout(m)
+  let left = slot
+  if (split) {
+    if (snap) left = budget - clamp(budget * 0.4, 360, 440)
+    else if (catalog) left = clamp(Math.round(budget * (m.widthBp === 'md' ? 0.52 : 0.56)), 280, budget - 344)
+    else if (inspector) left = clamp(Math.round(budget * 0.4), 280, Math.min(400, budget - 360))
+    else left = clamp(Math.round(budget * 0.55), 280, budget - 320)
   }
-  if (bp === 'lg') {
-    return widthVp >= 1060 ? 3 : 2
+  const lanes = listLanes(page, left, split)
+  return {
+    split: split, left: left, right: split ? budget - left : 0, lanes: lanes, inlineToolbar: left >= 424,
+    isSmallSquare: isSmallSquare(m), isShortLandscape: m.winWidthVp > m.winHeightVp && netHeightVp < 500
   }
-  if (bp === 'md') {
-    return 2
+}
+
+export interface HoverLayout {
+  upperEnd: number
+  lowerStart: number
+  interactionTop: number
+  interactionHeight: number
+  twoColumns: boolean
+}
+
+function orientedRect(g: CreaseGeometry, degrees: number): LayoutRect {
+  const r = g.rects[0]
+  if (g.live || degrees === 0) return r
+  const x = g.naturalWidthPx - r.left - r.width
+  const y = g.naturalHeightPx - r.top - r.height
+  if (degrees === 90) return { left: y, top: r.left, width: r.height, height: r.width }
+  if (degrees === 180) return { left: x, top: y, width: r.width, height: r.height }
+  return { left: r.top, top: x, width: r.height, height: r.width }
+}
+
+// The container is in window-local vp. Physical and live crease sources are in px.
+export function resolveHoverLayout(m: WindowLayoutMetrics, container?: LayoutRect): HoverLayout | undefined {
+  const g = m.geometry
+  if (!m.isFoldable || m.foldStatus !== 3 || !g || g.displayId !== g.regionDisplayId ||
+    g.rects.length !== 1 || !(g.density > 0) || ![0, 90, 180, 270].includes(m.displayRotationDeg)) return undefined
+  const rect = orientedRect(g, m.displayRotationDeg)
+  const w = container?.width ?? m.winWidthVp
+  const h = container?.height ?? m.winHeightVp
+  const left = (rect.left - g.windowRect.left) / g.density - (container?.left ?? 0)
+  const top = (rect.top - g.windowRect.top) / g.density - (container?.top ?? 0)
+  const bottom = top + rect.height / g.density
+  if (!(rect.width > rect.height && rect.height > 0 && left <= 0 && left + rect.width / g.density >= w &&
+    top < h && bottom > 0 && w > 0 && h > 0)) return undefined
+  const center = (top + bottom) / 2
+  const upper = Math.max(0, Math.min(top, center - 16))
+  const lower = Math.min(h, Math.max(bottom, center + 40))
+  const useUpper = upper < 144 && upper > h - lower
+  return {
+    upperEnd: upper, lowerStart: lower, interactionTop: useUpper ? 0 : lower,
+    interactionHeight: useUpper ? upper : h - lower, twoColumns: !useUpper && w >= 406 && h - lower >= 208
   }
-  return 1
 }
 
-/**
- * HarmonyOS Responsive App Architecture: migrate bottom Tabs to left rail at >= 840vp.
- */
-export function useSideRailTabs(bp: string): boolean {
-  return bp === 'lg' || bp === 'xl'
-}
+export type ModalHost = 'hoverLower' | 'center' | 'bottom'
 
-/**
- * Shift-layout (挪移布局) for Snap viewfinder: split left viewfinder / right cockpit
- * on foldables (md), tablets/tri-fold (lg/xl), or landscape phones (heightBp === 'sm').
- */
-export function useSplitSnapLayout(bp: string, widthVp: number, heightVp: number, heightBp?: string): boolean {
-  if (bp === 'md' || bp === 'lg' || bp === 'xl') {
-    return true
-  }
-  if (heightBp === 'sm' && widthVp >= 520) {
-    return true
-  }
-  return widthVp >= 540 && widthVp > heightVp
-}
-
-/**
- * Half-folded tabletop hover layout (悬停态): when a foldable device is half-folded (foldStatus === 3)
- * with a horizontal hinge crease, split the viewfinder strictly above the crease and controls below it.
- */
-export function useHoverSplitSnapLayout(
-  foldStatus: number,
-  creaseTopVp: number,
-  creaseBottomVp: number,
-  winHeightVp: number
-): boolean {
-  return foldStatus === 3 &&
-    creaseTopVp >= 120 &&
-    creaseBottomVp > creaseTopVp &&
-    (winHeightVp - creaseBottomVp) >= 160
-}
-
-/**
- * Split-layout (分栏布局) for Inspector details + 16-sector grid at >= 600vp.
- */
-export function useSplitInspectorLayout(bp: string): boolean {
-  return bp === 'md' || bp === 'lg' || bp === 'xl'
-}
-
-/**
- * Inline toolbar (search + segmented toggle on one row) at >= 600vp.
- */
-export function useInlineToolbar(bp: string): boolean {
-  return bp === 'md' || bp === 'lg' || bp === 'xl'
-}
-
-/**
- * Foldable / tablet modal presentation uses centered sheet instead of edge-to-edge bottom sheet.
- */
-export function useCenterSheet(bp: string): boolean {
-  return bp === 'md' || bp === 'lg' || bp === 'xl'
+export function resolveModalHost(m: WindowLayoutMetrics): ModalHost {
+  if (resolveHoverLayout(m)) return 'hoverLower'
+  return m.winWidthVp >= 600 ? 'center' : 'bottom'
 }
 
 /**
@@ -227,7 +287,7 @@ export function useCenterSheet(bp: string): boolean {
  */
 export function contentMaxWidth(bp: string): number {
   if (bp === 'xl') {
-    return 760
+    return 720
   }
   if (bp === 'lg') {
     return 680

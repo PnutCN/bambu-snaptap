@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import type { ActiveSessionRecord } from '../app/WriteSession'
 import type { DumpEntry, FilamentVariant } from './CatalogModels'
 import type { SpoolLedgerRepository, SpoolRecord, SpoolWithAllocations, TagAllocation, WriteProgress } from './SpoolLedgerModels'
 import { hasCatalogAllocation, isActiveTag } from './SpoolLedgerModels'
@@ -53,6 +54,8 @@ export interface ExhaustedPlan {
 export type AllocationPlan = ReadyPlan | ScarcePlan | ExhaustedPlan
 
 export interface ReservationOptions {
+  session?: ActiveSessionRecord
+  isCurrent?: () => boolean
   preferredWeightG?: number
   allowSameSpoolMirror?: boolean
   forceMirrorOnSingleDump?: boolean
@@ -151,6 +154,7 @@ export class UidAllocator {
     // A competing reservation may win between the snapshot and the atomic insert. Re-plan against fresh rows.
     while (true) {
       const rows = await this.ledger.listSpools()
+      if (options.isCurrent && !options.isCurrent()) throw new Error('Cancelled')
       const pool = new Pool(variant, rows, preferred)
       if (!pool.free.length) {
         const exhausted: ExhaustedPlan = {
@@ -181,6 +185,7 @@ export class UidAllocator {
         return scarce
       }
       const id = now.toString(36) + '-' + (++sequence).toString(36)
+      if (options.session) options.session.allocationRef = id
       const spool: SpoolRecord = {
         spoolId: id, protocolId: options.protocolId?.trim() || DEFAULT_ECOSYSTEM_ID, variantId: variant.id,
         status: 'ACTIVE', tagCount: selected.length, accessMode: accessMode, createdAt: now,
@@ -198,7 +203,7 @@ export class UidAllocator {
         }
         allocations.push(allocation)
       }
-      if (!(await this.ledger.reserveSpoolAtomic(spool, allocations))) continue
+      if (!(await this.ledger.reserveSpoolAtomic(spool, allocations, options.session))) continue
       const weight = selected.reduce((min: number, d: DumpEntry) => Math.min(min, d.weightG), selected[0].weightG)
       const ready: ReadyPlan = {
         kind: 'READY', spoolId: id, variant: variant, tags: tags, isNaturalFactoryPair: tagCount > 1 && pair !== undefined,
@@ -208,12 +213,12 @@ export class UidAllocator {
     }
   }
 
-  markProgress(id: string, side: number, state: WriteProgress, previousUid?: string): Promise<boolean> {
-    return this.ledger.markProgress(id, side, state, previousUid)
+  markProgress(id: string, side: number, state: WriteProgress, previousUid?: string, session?: ActiveSessionRecord): Promise<boolean> {
+    return this.ledger.markProgress(id, side, state, previousUid, session)
   }
 
-  markTagWritten(id: string, side: number, nowMs: number = Date.now(), previousUid?: string): Promise<boolean> {
-    return this.ledger.markTagWritten(id, side, nowMs, previousUid)
+  markTagWritten(id: string, side: number, nowMs: number = Date.now(), previousUid?: string, session?: ActiveSessionRecord): Promise<boolean> {
+    return this.ledger.markTagWritten(id, side, nowMs, previousUid, session)
   }
 
   markTagFailed(id: string, side: number): Promise<boolean> {

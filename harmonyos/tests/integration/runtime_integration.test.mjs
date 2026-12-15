@@ -63,7 +63,7 @@ async function setup(t, settings = defaults()) {
   const r = new SpoolSnapTapRuntime(ledger, new InMemorySettingsStore(settings), new NfcReaderBridge(), catalog, dumps)
   await r.initialize()
   r.bind()
-  t.after(() => { r.cancel(); r.unbind() })
+  t.after(() => { r.pauseForBackground(); r.unbind() })
   return { r, ledger }
 }
 
@@ -234,7 +234,7 @@ test('Wrong media are rejected and failed verification never counts as written',
     io.drop = true
     assert.equal((await tap(r, r.write(request(eco)), io)).status,
       eco === Eco.AMS_COMPATIBLE ? 'TearInterrupted' : WriteStatus.Error)
-    r.cancel()
+    await r.abandonSession(r.session.sessionId)
   }
   const [row] = await ledger.listSpools()
   assert.equal(row.allocations[0].state, 'TEAR_PENDING')
@@ -262,16 +262,17 @@ test('cancel settles waits, drops stale events and releases unverified AMS sides
   const { r, ledger } = await setup(t)
   const io = new FakeMifareTagIo()
   const inspect = r.inspect(Eco.CREALITY_CFS)
-  r.cancel()
+  await r.cancelInspector(r.session.tapEpoch)
   assert.equal(await inspect, undefined)
   const write = r.write(request(Eco.AMS_COMPATIBLE))
-  r.cancel()
+  await r.cancelTap(r.session.operationId, r.session.tapEpoch)
   r.onTagDiscovered(tagInfo(io))
   assert.equal((await write).status, WriteStatus.Error)
   assert.deepEqual(io.writes, [])
   const first = await tap(r, r.write(request(Eco.AMS_COMPATIBLE, { dualTagCount: 2 })), io)
   const next = r.write(request(Eco.AMS_COMPATIBLE, { tagIndex: 2, dualTagCount: 2, previousUid: first.uidHex }))
-  r.cancel()
+  await r.cancelTap(r.session.operationId, r.session.tapEpoch)
+  await r.abandonSession(r.session.sessionId)
   assert.equal((await next).status, WriteStatus.Error)
   assert.deepEqual((await ledger.listSpools())[0].allocations.map(a => a.state), ['WRITTEN'])
 })
@@ -346,7 +347,7 @@ test('failAt=11, dismiss and write a second FUID cannot burn the same UID twice'
   const failed = await tap(r, r.write(q), first)
   assert.equal(failed.status, 'TearInterrupted')
   assert.ok(first.burned)
-  r.cancel()
+  await r.abandonSession(r.session.sessionId)
   await new Promise(resolve => setImmediate(resolve))
   const [row] = await ledger.listSpools()
   assert.deepEqual(row.allocations.map(a => a.state), ['TEAR_PENDING'])
@@ -389,6 +390,8 @@ for (const [kind, status, state] of [
   assert.equal((await r.ledger())[0].tagCount, 0)
   assert.equal(await r.markEmpty(row.spool.spoolId), false)
   assert.equal((await r.write({ ...q, tagIndex: 2, previousUid: out.uidHex })).status, WriteStatus.Error)
+  assert.equal(r.session.phase, 'SafetyStopped')
+  assert.equal(await r.abandonSession(r.session.sessionId), true)
   if (kind === 'leaky') {
     const d = await tap(r, r.inspect(Eco.AMS_COMPATIBLE), io)
     assert.ok(d.canWipeCuid)
@@ -490,11 +493,11 @@ test('A verified ACE tag with a failed DB commit is reconciled on restart withou
   } } }
   const r = await SpoolSnapTapRuntime.open(context)
   t.after(() => context.db.close())
-  context.db.exec("CREATE TRIGGER fail_tag BEFORE INSERT ON tag_allocations BEGIN SELECT RAISE(ABORT, 'full'); END")
+  context.db.exec("CREATE TRIGGER fail_tag BEFORE INSERT ON tag_allocations WHEN NEW.state='WRITTEN' BEGIN SELECT RAISE(ABORT, 'full'); END")
   const io = new FakeNtagTagIo()
   const out = await tap(r, r.write(request(Eco.ANYCUBIC_ACE)), io)
   assert.equal(out.status, WriteStatus.WrittenLedgerFailed)
-  assert.equal((await tap(r, r.inspect(Eco.ANYCUBIC_ACE), io)).materialType, 'PLA Matte')
+  assert.equal(await r.inspect(Eco.ANYCUBIC_ACE), undefined)
   const writes = io.writes.length
   context.db.exec('DROP TRIGGER fail_tag')
   const reopened = await SpoolSnapTapRuntime.open(context)
@@ -648,7 +651,7 @@ test('cancelTap cancels NFC wait while preserving Side 2 dual-tag session', asyn
 
   const side2Req = { ...q, tagIndex: 2, previousUid: one.uidHex }
   const cancelledWait = r.write(side2Req)
-  r.cancelTap()
+  await r.cancelTap(r.session.operationId, r.session.tapEpoch)
   assert.equal((await cancelledWait).status, WriteStatus.Error)
 
   // Retry Side 2 on the same spool must still succeed!
@@ -704,7 +707,7 @@ test('Corrupt verified journal does not crash open(), and lazy retry reconciles 
   } } }
   const r = await SpoolSnapTapRuntime.open(context)
   t.after(() => context.db.close())
-  context.db.exec("CREATE TRIGGER fail_tag BEFORE INSERT ON tag_allocations BEGIN SELECT RAISE(ABORT, 'full'); END")
+  context.db.exec("CREATE TRIGGER fail_tag BEFORE INSERT ON tag_allocations WHEN NEW.state='WRITTEN' BEGIN SELECT RAISE(ABORT, 'full'); END")
   const io = new FakeNtagTagIo()
   const out = await tap(r, r.write(request(Eco.ANYCUBIC_ACE)), io)
   assert.equal(out.status, WriteStatus.WrittenLedgerFailed)
@@ -721,3 +724,368 @@ test('Corrupt verified journal does not crash open(), and lazy retry reconciles 
   const reopened = await SpoolSnapTapRuntime.open(context)
   assert.equal((await reopened.ledger()).length, 1)
 })
+
+function restartContext(t) {
+  const context = { resourceManager: { async getRawFileContent(name) {
+    return readFileSync(join(assets, name.replace(/^rfid\//, '')))
+  } } }
+  t.after(() => context.db?.close())
+  return context
+}
+
+function barrier(t, target, method, predicate = () => true) {
+  const reached = Promise.withResolvers()
+  const proceed = Promise.withResolvers()
+  const original = target[method].bind(target)
+  t.mock.method(target, method, async (...args) => {
+    const result = await original(...args)
+    if (predicate(...args)) {
+      reached.resolve()
+      await proceed.promise
+    }
+    return result
+  })
+  return { reached: reached.promise, release: proceed.resolve }
+}
+
+for (const method of ['reserveSpoolAtomic', 'markProgress']) {
+  for (const intent of ['cancel', 'background']) {
+    test(intent + ' while awaiting ' + method + ' revokes RF and holds ownership until cleanup', async t => {
+      const { r, ledger } = await setup(t)
+      const gate = barrier(t, ledger, method)
+      const io = new FakeMifareTagIo('FUID')
+      const q = request(Eco.AMS_COMPATIBLE, { sourceTab: 2 })
+      const result = r.write(q)
+      const { operationId, tapEpoch } = r.session
+      q.customWeightG = 5
+      q.settings.tagType = 'CUID'
+      assert.equal(r.session.params.spoolWeightG, 500)
+      assert.equal(r.session.params.tagType, 'FUID')
+      assert.equal(r.session.ownerTab, 2)
+      assert.equal(r.session.phase, 'WaitingForTag')
+      r.onTagDiscovered(tagInfo(io))
+      assert.equal(r.session.phase, 'Preparing')
+      assert.equal(r.pending, undefined)
+      await gate.reached
+      const cancel = intent === 'cancel' ? r.cancelTap(operationId, tapEpoch) : r.pauseForBackground()
+      assert.ok(r.session.tapEpoch > tapEpoch)
+      assert.equal(await r.inspect(Eco.AMS_COMPATIBLE), undefined)
+      assert.equal((await r.write(q)).detail, 'Busy')
+      gate.release()
+      await cancel
+      assert.equal((await result).status, WriteStatus.Error)
+      assert.deepEqual(io.writes, [])
+      assert.equal(r.session.readerOwner, undefined)
+      assert.equal(io.connected, false)
+      if (method === 'reserveSpoolAtomic') assert.deepEqual(await ledger.listSpools(), [])
+      else {
+        assert.equal(r.session.phase, 'SafetyStopped')
+        r.resumeForeground()
+        assert.ok(await r.abandonSession(r.session.sessionId))
+        assert.equal((await ledger.listSpools())[0].allocations[0].state, 'IN_FLIGHT')
+      }
+    })
+  }
+}
+
+test('CUID unlock is guarded by durable IN_FLIGHT and the last synchronous RF permit', async t => {
+  const { r, ledger } = await setup(t, cuidSettings)
+  const io = new FakeMifareTagIo()
+  await tap(r, r.write(cuidRequest()), io)
+  const ask = await tap(r, r.write(cuidRequest()), io)
+  const staleEpoch = r.session.tapEpoch
+  const id = r.session.operationId
+  const gate = barrier(t, ledger, 'markProgress')
+  io.writes = []
+  const pending = r.write(cuidRequest({ confirmedUid: ask.uidHex }))
+  await r.cancelTap(id, staleEpoch)
+  assert.equal(r.session.operationId, id)
+  assert.equal(r.session.phase, 'WaitingForTag')
+  r.onTagDiscovered(tagInfo(io))
+  await gate.reached
+  assert.deepEqual(io.writes, [])
+  r.pauseForBackground()
+  gate.release()
+  assert.equal((await pending).status, WriteStatus.Error)
+  assert.deepEqual(io.writes, [])
+})
+
+test('process loss after first mutation without receipt isolates the UID, even after acknowledgement', async t => {
+  const context = restartContext(t)
+  const r = await SpoolSnapTapRuntime.open(context)
+  const io = new FakeMifareTagIo('FUID')
+  const gate = barrier(t, io, 'writeSingleBlock')
+  const q = request(Eco.AMS_COMPATIBLE)
+  const pending = tap(r, r.write(q), io)
+  await gate.reached
+  assert.equal(r.session.phase, 'CommittingRf')
+  assert.equal(r.session.canLeaveTab, false)
+  assert.equal(r.session.canDismissHost, false)
+  assert.equal(r.session.canEdit, false)
+  await r.cancelTap(r.session.operationId, r.session.tapEpoch)
+  assert.equal(io.writes.length, 1)
+  // Fork the durable state at the crash boundary; the old RF task cannot touch this copy.
+  const { DatabaseSync } = await import('node:sqlite')
+  const restart = restartContext(t)
+  restart.db = new DatabaseSync(':memory:')
+  for (const { sql } of context.db.prepare("SELECT sql FROM sqlite_master WHERE type='table'").all()) {
+    restart.db.exec(sql)
+  }
+  for (const name of ['spool_records', 'spool_details', 'tag_allocations', 'write_sessions']) {
+    for (const row of context.db.prepare('SELECT * FROM ' + name).all()) {
+      const values = Object.values(row)
+      restart.db.prepare('INSERT INTO ' + name + ' VALUES (' + values.map(() => '?').join(',') + ')').run(...values)
+    }
+  }
+  assert.equal(context.stores.get('spool_pending_writes').has('verified'), false)
+  gate.release()
+  assert.equal((await pending).status, WriteStatus.Success)
+  const recovered = await SpoolSnapTapRuntime.open(restart)
+  assert.equal(recovered.session.phase, 'SafetyStopped')
+  assert.equal((await recovered.write(q)).status, WriteStatus.Error)
+  const [item] = await recovered.ledger()
+  assert.match(item.pendingUids, /IN_FLIGHT/)
+  assert.ok(await recovered.abandonSession(recovered.session.sessionId))
+  assert.equal(recovered.session.phase, 'Idle')
+  assert.equal(await recovered.markEmpty(item.spoolId), false)
+  assert.match((await recovered.ledger())[0].pendingUids, /IN_FLIGHT/)
+})
+
+for (const eco of [Eco.AMS_COMPATIBLE, Eco.CREALITY_CFS]) {
+  test(eco + ' restarts after side 1 journal deletion and continues frozen side 2', async t => {
+    const context = restartContext(t)
+    const r = await SpoolSnapTapRuntime.open(context)
+    const first = new FakeMifareTagIo('FUID')
+    const q = request(eco, { dualTagCount: 2, sourceTab: 3, targetSpoolId: 'original' })
+    const one = await tap(r, r.write(q), first)
+    assert.equal(one.status, WriteStatus.Success)
+    assert.equal(context.stores.get('spool_pending_writes').has('verified'), false)
+    const saved = context.db.prepare('SELECT payload FROM write_sessions').get().payload
+    assert.doesNotMatch(saved, /rawBytes|data48|TagInfo|firmwareDump/)
+    assert.equal(JSON.parse(saved).phase, 'AwaitingSideTwo')
+    const next = await SpoolSnapTapRuntime.open(context)
+    assert.equal(next.session.phase, 'AwaitingSideTwo')
+    assert.equal(next.session.firstUid, one.uidHex)
+    assert.equal(next.session.completedSides, 1)
+    assert.equal(next.session.ownerTab, 3)
+    assert.equal(await next.inspect(eco), undefined)
+    assert.equal((await next.write(q)).status, WriteStatus.Error)
+    const second = new FakeMifareTagIo('FUID')
+    second.blocks[0].set(bytes('0102030404'))
+    const two = await tap(next, next.write({ ...q, previousUid: one.uidHex, tagIndex: 2 }), second)
+    assert.equal(two.status, WriteStatus.Success)
+    assert.equal(two.record.spoolId, one.record.spoolId)
+    assert.equal(two.record.tagCount, 2)
+    assert.equal(next.session.phase, 'Completed')
+    if (eco === Eco.CREALITY_CFS) assert.deepEqual(first.blocks.slice(4, 7), second.blocks.slice(4, 7))
+    const final = await SpoolSnapTapRuntime.open(context)
+    assert.equal(final.session.phase, 'Idle')
+    assert.equal((await final.ledger()).length, 1)
+  })
+}
+
+test('side 2 tear takes precedence over side 1 and resumes only that FUID after restart', async t => {
+  const context = restartContext(t)
+  const r = await SpoolSnapTapRuntime.open(context)
+  const q = request(Eco.AMS_COMPATIBLE, { dualTagCount: 2 })
+  const one = await tap(r, r.write(q), new FakeMifareTagIo('FUID'))
+  const second = new FakeMifareTagIo('FUID')
+  second.uidTear = true
+  const side2 = { ...q, previousUid: one.uidHex, tagIndex: 2 }
+  assert.equal((await tap(r, r.write(side2), second)).status, 'PendingReTapFinish')
+  const reopened = await SpoolSnapTapRuntime.open(context)
+  assert.equal(reopened.session.phase, 'AwaitingRetapSameTag')
+  assert.equal(reopened.session.firstUid, one.uidHex)
+  const other = new FakeMifareTagIo('FUID')
+  assert.equal((await tap(reopened, reopened.write(side2), other)).status, WriteStatus.Error)
+  assert.deepEqual(other.writes, [])
+  assert.equal((await tap(reopened, reopened.write(side2), second)).status, WriteStatus.Success)
+  assert.equal(second.writes.filter(i => i === 0).length, 1)
+  const [row] = await reopened.ledger()
+  assert.equal(row.spoolId, one.record.spoolId)
+  assert.equal(row.tagCount, 2)
+})
+
+test('concurrent callers cannot steal pending, re-register, duplicate a receipt or erase a new one', async t => {
+  const context = restartContext(t)
+  const r = await SpoolSnapTapRuntime.open(context)
+  const registrations = []
+  r.setReader((enabled, token) => registrations.push([enabled, token.tapEpoch]))
+  const gate = barrier(t, r.repository, 'markTagWritten')
+  const io = new FakeMifareTagIo('FUID')
+  const q = request(Eco.AMS_COMPATIBLE)
+  const write = r.write(q)
+  const epoch = r.session.tapEpoch
+  const pending = r.pending
+  assert.equal((await r.write(q)).detail, 'Busy')
+  assert.equal(await r.inspect(Eco.AMS_COMPATIBLE), undefined)
+  assert.equal((await r.manage(TagAction.Backup, {}, q.settings)).status, WriteStatus.Error)
+  for (const host of ['inline', 'sheet', 'hoverLower', 'sheet']) r.present(host)
+  assert.equal(r.session.tapEpoch, epoch)
+  assert.equal(r.pending, pending)
+  r.onTagDiscovered(tagInfo(io))
+  r.onTagDiscovered(tagInfo(io))
+  await gate.reached
+  const reads = [r.ledger(), r.ledger()]
+  assert.equal(r.session.phase, 'ReconcilingLedger')
+  assert.equal((await r.write(q)).detail, 'Busy')
+  const journal = context.stores.get('spool_pending_writes')
+  assert.ok(journal.has('verified'))
+  gate.release()
+  assert.equal((await write).status, WriteStatus.Success)
+  for (const rows of await Promise.all(reads)) assert.equal(rows[0].tagCount, 1)
+  assert.equal(r.repository.markTagWritten.mock.callCount(), 1)
+  assert.equal(journal.has('verified'), false)
+  assert.equal(io.writes.filter(i => i === 0).length, 1)
+  assert.deepEqual(registrations, [[true, epoch], [false, epoch]])
+  assert.equal(r.pending, undefined)
+})
+
+test('reader off failure blocks registration until cleanup succeeds, stale callbacks stay revoked', async t => {
+  const ability = new EntryAbility()
+  ability.context = Object.assign(ability.context, restartContext(t))
+  t.after(() => { ability.onWindowStageDestroy(); ability.context.db?.close() })
+  let fail = true
+  const listeners = []
+  t.mock.method(tag, 'on', (_, e, tech, cb) => listeners.push(cb))
+  t.mock.method(tag, 'off', () => { if (fail) throw Error('unavailable') })
+  ability.onCreate({})
+  await new Promise(resolve => ability.onWindowStageCreate({ loadContent: resolve }))
+  ability.onForeground()
+  const r = UiServices.actions
+  const q = request(Eco.ANYCUBIC_ACE)
+  const wait = r.write(q)
+  await r.cancelTap(r.session.operationId, r.session.tapEpoch)
+  await wait
+  assert.equal(ability.readerCleanupPending, true)
+  assert.equal((await r.write(q)).status, WriteStatus.ReaderUnavailable)
+  assert.equal(listeners.length, 1)
+  fail = false
+  const ok = r.write(q)
+  assert.equal(listeners.length, 2)
+  const old = new FakeNtagTagIo()
+  listeners[0](null, tagInfo(old))
+  listeners[1](null, tagInfo(new FakeNtagTagIo()))
+  assert.equal((await ok).status, WriteStatus.Success)
+  assert.deepEqual(old.writes, [])
+  assert.equal(ability.readerCleanupPending, false)
+})
+
+test('schema upgrade preserves old ledger rows and quarantines orphan IN_FLIGHT until acknowledged', async t => {
+  const context = restartContext(t)
+  const r = await SpoolSnapTapRuntime.open(context)
+  const q = request(Eco.AMS_COMPATIBLE)
+  const first = await tap(r, r.write(q), new FakeMifareTagIo('FUID'))
+  const plan = await r.allocator.planAndReserveSpool(marine, 1)
+  await r.allocator.markProgress(plan.spoolId, 1, 'IN_FLIGHT')
+  context.db.exec('DROP TABLE write_sessions')
+  const restored = await SpoolSnapTapRuntime.open(context)
+  assert.equal(restored.session.phase, 'SafetyStopped')
+  assert.equal(await restored.inspect(Eco.AMS_COMPATIBLE), undefined)
+  assert.equal((await restored.ledger()).find(row => row.spoolId === first.record.spoolId).tagCount, 1)
+  assert.ok(await restored.abandonSession(restored.session.sessionId))
+  const reopened = await SpoolSnapTapRuntime.open(context)
+  assert.equal(reopened.session.phase, 'Idle')
+  assert.equal(await reopened.markEmpty(plan.spoolId), false)
+  assert.match((await reopened.ledger()).find(row => row.spoolId === plan.spoolId).pendingUids, /IN_FLIGHT/)
+})
+
+test('after the side-1 transaction but before receipt deletion restart replays storage only', async t => {
+  const context = restartContext(t)
+  const r = await SpoolSnapTapRuntime.open(context)
+  const first = new FakeMifareTagIo('FUID')
+  const q = request(Eco.AMS_COMPATIBLE, { dualTagCount: 2 })
+  t.mock.method(r.journal, 'delete', async () => { throw Error('Simulated termination') })
+  assert.equal((await tap(r, r.write(q), first)).status, WriteStatus.WrittenLedgerFailed)
+  assert.equal(JSON.parse(context.db.prepare('SELECT payload FROM write_sessions').get().payload).phase,'AwaitingSideTwo')
+  assert.ok(context.stores.get('spool_pending_writes').has('verified'))
+  const restored = await SpoolSnapTapRuntime.open(context)
+  assert.equal(restored.session.phase, 'AwaitingSideTwo')
+  assert.equal(restored.session.firstUid, hex(first.uid))
+  assert.equal(context.stores.get('spool_pending_writes').has('verified'), false)
+  assert.equal(first.writes.filter(i => i === 0).length, 1)
+  assert.equal((await restored.ledger())[0].tagCount,1)
+})
+
+test('a changed journal operation is isolated and cannot be deleted by concurrent ledger reads', async t => {
+  const context = restartContext(t)
+  const r = await SpoolSnapTapRuntime.open(context)
+  const journal = context.stores.get('spool_pending_writes')
+  const gate = barrier(t, r.repository, 'markTagWritten')
+  const pending = tap(r, r.write(request(Eco.AMS_COMPATIBLE)), new FakeMifareTagIo('FUID'))
+  await gate.reached
+  const forged = JSON.parse(journal.get('verified'))
+  forged.operationId += '-different'
+  journal.set('verified', JSON.stringify(forged))
+  gate.release()
+  assert.equal((await pending).status,WriteStatus.WrittenLedgerFailed)
+  assert.equal(r.session.phase,'SafetyStopped')
+  await Promise.all([r.ledger(),r.ledger()])
+  const restored = await SpoolSnapTapRuntime.open(context)
+  assert.equal(restored.session.phase,'SafetyStopped')
+  assert.equal(await restored.inspect(Eco.AMS_COMPATIBLE),undefined)
+  assert.equal(journal.get('verified'),JSON.stringify(forged))
+})
+
+test('non-AMS overwrite confirmation survives restart, pause and reparenting with the original digest', async t => {
+  const context = restartContext(t)
+  const r = await SpoolSnapTapRuntime.open(context)
+  const io = new FakeNtagTagIo(504)
+  io.memory[17] = 42
+  const q = request(Eco.ANYCUBIC_ACE)
+  const ask = await tap(r, r.write(q), io)
+  const restored = await SpoolSnapTapRuntime.open(context)
+  assert.equal(restored.session.phase,'ConfirmOverwrite')
+  const confirmed = {...q,confirmedUid:ask.uidHex}
+  const wait = restored.write(confirmed)
+  restored.present('hoverLower')
+  restored.pauseForBackground()
+  const epoch = restored.session.tapEpoch
+  restored.pauseForBackground()
+  assert.equal(restored.session.tapEpoch,epoch)
+  assert.equal((await wait).status,WriteStatus.Error)
+  assert.equal(restored.session.phase,'ConfirmOverwrite')
+  restored.resumeForeground()
+  io.memory[90] ^= 1
+  assert.equal((await tap(restored,restored.write(confirmed),io)).status,WriteStatus.Error)
+  assert.deepEqual(io.writes,[])
+  io.memory[90] ^= 1
+  assert.equal((await tap(restored,restored.write(confirmed),io)).status,WriteStatus.Success)
+})
+
+test('a session insert error rolls back the whole reservation, not just the session row', async t => {
+  const context = restartContext(t)
+  const r = await SpoolSnapTapRuntime.open(context)
+  context.db.exec("CREATE TRIGGER reject_session BEFORE INSERT ON write_sessions BEGIN SELECT RAISE(ABORT, 'full'); END")
+  const io = new FakeMifareTagIo()
+  assert.equal((await tap(r,r.write(request(Eco.AMS_COMPATIBLE)),io)).status,WriteStatus.Error)
+  assert.deepEqual(io.writes,[])
+  assert.deepEqual(await r.repository.listSpools(),[])
+})
+
+for (const eco of [Eco.AMS_COMPATIBLE, Eco.CREALITY_CFS, Eco.ANYCUBIC_ACE, Eco.OPEN_PRINT_TAG]) {
+  test(eco + ' cancels after persistence in the last driver await immediately before RF', async t => {
+    const { HarmonySession } = await import('../../entry/src/main/ets/nfc/io/HarmonySession.ets')
+    const { r, ledger } = await setup(t)
+    const reached = Promise.withResolvers()
+    const proceed = Promise.withResolvers()
+    const original = HarmonySession.prototype.prepareMutation
+    t.mock.method(HarmonySession.prototype,'prepareMutation',async function () {
+      await original.call(this)
+      reached.resolve()
+      await proceed.promise
+    })
+    const io = eco === Eco.OPEN_PRINT_TAG ? new FakeNfcVTagIo() :
+      eco === Eco.ANYCUBIC_ACE ? new FakeNtagTagIo(504) : new FakeMifareTagIo()
+    const operation = tap(r,r.write(request(eco)),io)
+    await reached.promise
+    assert.equal(r.session.phase,'Preparing')
+    assert.equal((await ledger.listSpools())[0].allocations[0].state,'IN_FLIGHT')
+    const drained = r.cancelTap(r.session.operationId,r.session.tapEpoch)
+    proceed.resolve()
+    await drained
+    assert.equal((await operation).status,WriteStatus.Error)
+    assert.deepEqual(io.writes,[])
+    assert.equal(r.session.phase,'SafetyStopped')
+  })
+}

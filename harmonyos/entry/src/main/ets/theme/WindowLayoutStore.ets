@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { AppStorageV2 } from '@kit.ArkUI'
+import { defaultWindowLayoutMetrics } from './BreakpointSystem'
 import type { HeightBreakpointKind, WidthBreakpoint, WindowLayoutMetrics } from './BreakpointSystem'
 
 /**
@@ -8,36 +9,25 @@ import type { HeightBreakpointKind, WidthBreakpoint, WindowLayoutMetrics } from 
  */
 @ObservedV2
 export class WindowLayoutState {
-  @Trace widthBp: WidthBreakpoint = 'sm'
-  @Trace heightBp: HeightBreakpointKind = 'lg'
-  @Trace winWidthVp: number = 390
-  @Trace winHeightVp: number = 844
-  @Trace isLandscape: boolean = false
-  @Trace isFoldable: boolean = false
-  @Trace foldStatus: number = 0
-  @Trace safeTopVp: number = 36
-  @Trace safeBottomVp: number = 16
-  @Trace safeLeftVp: number = 0
-  @Trace safeRightVp: number = 0
-  @Trace foldCreaseTopVp: number = 0
-  @Trace foldCreaseBottomVp: number = 0
-  @Trace displayRotationDeg: number = 0
+  @Trace metrics: WindowLayoutMetrics = defaultWindowLayoutMetrics()
+
+  get widthBp(): WidthBreakpoint { return this.metrics.widthBp }
+  get heightBp(): HeightBreakpointKind { return this.metrics.heightBp }
+  get winWidthVp(): number { return this.metrics.winWidthVp }
+  get winHeightVp(): number { return this.metrics.winHeightVp }
+  get isLandscape(): boolean { return this.metrics.isLandscape }
+  get isFoldable(): boolean { return this.metrics.isFoldable }
+  get foldStatus(): number { return this.metrics.foldStatus }
+  get safeTopVp(): number { return this.metrics.safeTopVp }
+  get safeBottomVp(): number { return this.metrics.safeBottomVp }
+  get safeLeftVp(): number { return this.metrics.safeLeftVp }
+  get safeRightVp(): number { return this.metrics.safeRightVp }
+  get foldCreaseTopVp(): number { return this.metrics.foldCreaseTopVp }
+  get foldCreaseBottomVp(): number { return this.metrics.foldCreaseBottomVp }
+  get displayRotationDeg(): number { return this.metrics.displayRotationDeg }
 
   apply(metrics: WindowLayoutMetrics): void {
-    this.widthBp = metrics.widthBp
-    this.heightBp = metrics.heightBp
-    this.winWidthVp = metrics.winWidthVp
-    this.winHeightVp = metrics.winHeightVp
-    this.isLandscape = metrics.isLandscape
-    this.isFoldable = metrics.isFoldable
-    this.foldStatus = metrics.foldStatus
-    this.safeTopVp = metrics.safeTopVp
-    this.safeBottomVp = metrics.safeBottomVp
-    this.safeLeftVp = metrics.safeLeftVp
-    this.safeRightVp = metrics.safeRightVp
-    this.foldCreaseTopVp = metrics.foldCreaseTopVp
-    this.foldCreaseBottomVp = metrics.foldCreaseBottomVp
-    this.displayRotationDeg = metrics.displayRotationDeg
+    if (metrics.layoutRevision > this.metrics.layoutRevision) this.metrics = metrics
   }
 }
 

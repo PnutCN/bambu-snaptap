@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { preferences } from '@kit.ArkData'
 import { HarmonyDesignTokens as D, sheetOptions } from '../theme/HarmonyDesignTokens'
-import { pageHorizontalMargin, useSideRailTabs } from '../theme/BreakpointSystem'
+import { WritePhase as Phase, WriteSessionView } from '../app/WriteSession'
+import { barHeight, pageHorizontalMargin, resolveModalHost, resolveNavigationMode, useSideRailTabs } from '../theme/BreakpointSystem'
 import type { WindowLayoutMetrics } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
-import { AppSettings, cloneSettings, defaults, FilamentVariant, HardwareState, PrinterEcosystem as Eco,
+import { WriteDraft, AppSettings, cloneSettings, defaults, FilamentVariant, HardwareState, PrinterEcosystem as Eco,
   SpoolRecord, UiServices, VariantCapacity } from '../components/UiModels'
 import { protocol } from '../components/Ecosystems'
 import { OcrStatus } from '../vision/CoreVisionOcrService'
@@ -16,10 +17,10 @@ import { EcosystemPickerSheet } from '../components/EcosystemPickerSheet'
 import { CandidateSheet } from '../components/CandidateSheet'
 import { TapWriteSheet } from '../components/TapWriteSheet'
 import { NfcHardwareGuardBanner } from '../components/NfcHardwareGuardBanner'
-import { CircularIconBtn } from '../components/Shared'
+import { CircularIconBtn, HoverSheetHost, SheetPanel } from '../components/Shared'
 import { SettingsPage } from './SettingsPage'
 
-enum SpoolPanelKind { Ecosystems, Matches, Spool }
+enum SpoolPanelKind { Ecosystems, Matches, Spool, Confirmation }
 
 @Entry
 @ComponentV2
@@ -34,11 +35,18 @@ struct Index {
   @Local private foreground: boolean = true
   @Local private configuring: boolean = false
   @Local private showPanel: boolean = false
-  @Local private sheetLocked: boolean = false
+  @Local private session: WriteSessionView = UiServices.actions?.session ?? new WriteSessionView()
+  @Local private draft: WriteDraft = new WriteDraft()
+  @Local private writeSettings: AppSettings = defaults()
+  @Local private confirmation: Resource = $r('app.string.confirm')
+  private accept: () => void = () => {}
+  private refreshVersion: number = 0
+  private navigating: boolean = false
   @Local private panel: SpoolPanelKind = SpoolPanelKind.Ecosystems
   @Local private loadFailed: boolean = false
   @Local private storageError: boolean = false
   @Local private capacities: Map<string, VariantCapacity> = new Map<string, VariantCapacity>()
+  private candidateMaterial: string = ''
   @Local private selection: FilamentVariant | undefined = undefined
   @Local private frozenPayload: SnapFrozenPayload = {
     candidates: [], status: OcrStatus.Empty, primaryHex: '', secondaryHex: '', ocrText: '', ocrOnly: false, pills: []
@@ -62,11 +70,13 @@ struct Index {
     }
     UiServices.onWindowLayoutChanged = (metrics: WindowLayoutMetrics) => {
       this.layout.apply(metrics)
+      this.syncHost()
     }
     UiServices.hardwareChanged = () => this.checkHardware()
     this.settings = UiServices.actions?.settings() ?? defaults()
     this.catalog = UiServices.actions?.catalog() ?? []
     this.loadFailed = this.catalog.length === 0
+    if (this.session.isActive && this.session.params) this.resumeSession()
     try {
       const hostContext = this.getUIContext().getHostContext()
       if (hostContext) {
@@ -102,23 +112,62 @@ struct Index {
 
   onPageShow(): void {
     this.foreground = true
+    UiServices.actions?.resumeForeground()
     this.syncStatusBar()
     this.checkHardware()
   }
 
   onPageHide(): void {
     this.foreground = false
-    this.sheetLocked = false
-    this.showPanel = false
-    UiServices.actions?.cancel()
+    UiServices.actions?.pauseForBackground()
+  }
+
+  @Monitor('session.revision')
+  onStorageChanged(): void { this.refresh() }
+
+  private syncHost(): void {
+    UiServices.actions?.present(!this.showPanel ? 'none' :
+      resolveModalHost(this.layout.metrics) === 'hoverLower' ? 'hoverLower' : 'sheet')
+  }
+
+  private setPanel(open: boolean): void {
+    this.showPanel = open
+    this.syncHost()
+  }
+
+  // Synchronous Tabs veto, followed by one deferred navigation after the reader drains.
+  private canRoute(retry: () => void): boolean {
+    if (this.draft.saving || this.navigating) return false
+    const s = this.session
+    if (s.canLeaveTab) return true
+    if (s.phase === Phase.CommittingRf || s.phase === Phase.ReconcilingLedger) return false
+    const port = UiServices.actions
+    if (!port || !s.readerOwner) return false
+    this.navigating = true
+    const wait = s.readerOwner === 'write' ? port.cancelTap(s.operationId, s.tapEpoch) : port.cancelInspector(s.tapEpoch)
+    wait.then(() => {
+      this.navigating = false
+      if (this.foreground && s.canLeaveTab) retry()
+    })
+    return false
+  }
+
+  private dismiss(): boolean {
+    if (!this.canRoute(() => this.dismiss()) || !this.session.canDismissHost) return false
+    this.setPanel(false)
+    return true
+  }
+
+  private openSettings(): void {
+    if (!this.canRoute(() => this.openSettings()) || !this.session.canEdit) return
+    this.configuring = true
+    this.syncStatusBar()
   }
 
   onBackPress(): boolean {
+    if (!this.canRoute(() => this.onBackPress())) return true
     if (this.showPanel) {
-      if (this.sheetLocked) {
-        return true
-      }
-      this.showPanel = false
+      this.dismiss()
       return true
     }
     if (this.configuring) {
@@ -147,10 +196,13 @@ struct Index {
   }
 
   private async refresh(): Promise<void> {
+    const version = ++this.refreshVersion
     try {
       const scanned = await UiServices.actions?.ledger() ?? []
-      this.records = this.manualRecords.concat(scanned)
+      if (version !== this.refreshVersion) return
       const cap = await UiServices.actions?.capacities?.()
+      if (version !== this.refreshVersion) return
+      this.records = this.manualRecords.concat(scanned)
       if (cap) {
         this.capacities = cap
       }
@@ -193,6 +245,7 @@ struct Index {
   }
 
   private async markEmpty(record: SpoolRecord): Promise<void> {
+    if (this.session.isLocked || this.draft.saving || record.pendingUids) return
     try {
       if (record.spoolId.startsWith('manual-')) {
         await this.enqueueManual(async () => {
@@ -216,6 +269,7 @@ struct Index {
   }
 
   private async updateRecordNote(record: SpoolRecord, note: string): Promise<void> {
+    if (this.session.isLocked || this.draft.saving) return
     const clean = note.trim().length > 0 ? note.trim() : null
     try {
       if (record.spoolId.startsWith('manual-')) {
@@ -246,29 +300,31 @@ struct Index {
       this.storageError = true
       return false
     }
-    const ok = await this.enqueueManual(async () => {
-      const record: SpoolRecord = {
-        spoolId: 'manual-' + Date.now() + '-' + (++this.manualSeq),
-        protocolId: this.settings.selectedEcosystemId,
-        variantId: item.id,
-        material: item.material,
-        category: item.category,
-        createdAt: Date.now(),
-        emptiedAt: null,
-        note: null,
-        status: 'ACTIVE',
-        accessMode: '',
-        colorHex: item.primaryRgbaHex,
-        spoolWeightG: weight,
-        remainingWeightG: remaining,
-        tagCount: 0
-      }
-      return this.persistManual([record].concat(this.manualRecords))
-    })
-    if (!ok) {
-      return false
+    if (this.draft.saving || !this.session.canEdit) return false
+    this.draft.saving = true
+    const record: SpoolRecord = {
+      spoolId: 'manual-' + Date.now() + '-' + (++this.manualSeq),
+      protocolId: this.writeSettings.selectedEcosystemId,
+      variantId: item.id,
+      material: item.material,
+      category: item.category,
+      createdAt: Date.now(),
+      emptiedAt: null,
+      note: null,
+      status: 'ACTIVE',
+      accessMode: '',
+      colorHex: item.primaryRgbaHex,
+      spoolWeightG: weight,
+      remainingWeightG: remaining,
+      tagCount: 0
     }
-    await this.refresh()
+    try {
+      const ok = await this.enqueueManual(() => this.persistManual([record].concat(this.manualRecords)))
+      if (!ok) return false
+      await this.refresh()
+    } finally {
+      this.draft.saving = false
+    }
     this.switchTab(3)
     return true
   }
@@ -283,21 +339,57 @@ struct Index {
   }
 
   private switchTab(index: number): void {
-    this.showPanel = false
+    if (!this.canRoute(() => this.switchTab(index))) return
+    this.setPanel(false)
     this.tab = index
     this.tabs.changeIndex(index)
     this.syncStatusBar()
   }
 
   private choose(): void {
+    if (!this.canRoute(() => this.choose()) || !this.session.canSwitchSelection) return
     this.panel = SpoolPanelKind.Ecosystems
-    this.showPanel = true
+    this.setPanel(true)
   }
 
-  private pick(variant: FilamentVariant): void {
-    this.selection = variant
+  private confirmAction(message: Resource, accept: () => void): void {
+    if (!this.session.canEdit || this.draft.saving) return
+    this.confirmation = message
+    this.accept = accept
+    this.panel = SpoolPanelKind.Confirmation
+    this.setPanel(true)
+  }
+
+  private resumeSession(): void {
+    const p = this.session.params
+    if (!p || !this.session.isActive) return
+    this.selection = this.catalog.find((v: FilamentVariant) => v.id === p.variantId)
+    this.tab = p.sourceTab
+    this.writeSettings = cloneSettings(this.settings, {
+      selectedEcosystemId: p.ecosystemId, tagType: p.tagType, cuidAccessMode: p.cuidAccessMode
+    })
+    this.draft.weight = p.spoolWeightG
+    this.draft.remaining = p.remainingWeightG ?? p.spoolWeightG
+    this.draft.count = p.dualTag ? 2 : 1
+    this.draft.targetSpoolId = p.targetSpoolId
     this.panel = SpoolPanelKind.Spool
-    this.showPanel = true
+    this.setPanel(true)
+    this.syncStatusBar()
+  }
+
+  private pick(variant: FilamentVariant, record?: SpoolRecord): void {
+    if (!this.session.canSwitchSelection || this.draft.saving || record?.pendingUids) return
+    UiServices.actions?.resetDraft()
+    this.selection = variant
+    const eco = record?.protocolId ?? this.settings.selectedEcosystemId
+    this.writeSettings = cloneSettings(this.settings, { selectedEcosystemId: eco })
+    this.draft = new WriteDraft()
+    this.draft.weight = record?.spoolWeightG ?? variant.defaultWeightG
+    this.draft.remaining = record?.remainingWeightG ?? this.draft.weight
+    this.draft.count = eco === Eco.AMS_COMPATIBLE || eco === Eco.CREALITY_CFS ? 2 : 1
+    this.draft.targetSpoolId = record?.spoolId
+    this.panel = SpoolPanelKind.Spool
+    this.setPanel(true)
   }
 
   private currentPageTitle(): Resource {
@@ -313,43 +405,61 @@ struct Index {
 
   @Builder
   sheet() {
-    if (this.panel === SpoolPanelKind.Ecosystems) {
+    if (this.panel === SpoolPanelKind.Confirmation) {
+      SheetPanel({ title: $r('app.string.confirm'), close: () => this.dismiss() }) {
+        Text(this.confirmation).fontColor(D.ink)
+        Button($r('app.string.confirm')).onClick(() => {
+          this.dismiss()
+          if (this.session.canEdit) this.accept()
+        })
+        Button($r('app.string.cancel')).onClick(() => this.dismiss())
+      }
+    } else if (this.panel === SpoolPanelKind.Ecosystems) {
       EcosystemPickerSheet({
         active: this.settings.selectedEcosystemId,
-        close: () => { this.showPanel = false },
+        close: () => this.dismiss(),
         select: (eco: Eco) => {
+          if (!this.session.canSwitchSelection || this.draft.saving) return
           this.settings = cloneSettings(this.settings, { selectedEcosystemId: eco })
           this.saveSettings()
-          this.showPanel = false
+          this.setPanel(false)
         }
       })
     } else if (this.panel === SpoolPanelKind.Matches) {
       CandidateSheet({
         payload: this.frozenPayload,
+        initialMaterial: this.candidateMaterial,
+        rememberMaterial: (material: string) => { this.candidateMaterial = material },
         ecosystem: this.settings.selectedEcosystemId,
         catalogCount: this.catalog.length,
         capacities: this.capacities,
         variantsById: this.variantMap(),
         pick: (v: FilamentVariant) => this.pick(v),
         manual: () => this.switchTab(1),
-        close: () => { this.showPanel = false }
+        close: () => this.dismiss()
       })
+    } else if (!this.selection && this.session.phase === Phase.SafetyStopped) {
+      SheetPanel({ title: $r('app.string.write_safety_stop'), close: () => this.dismiss() }) {
+        Text($r('app.string.unknown_write')).fontColor(D.dangerText)
+        Button($r('app.string.confirm')).onClick(async () => {
+          if (await UiServices.actions?.abandonSession(this.session.sessionId)) this.dismiss()
+        })
+      }
     } else if (this.selection) {
       TapWriteSheet({
         variant: this.selection,
-        settings: this.settings,
+        settings: this.writeSettings,
+        sourceTab: this.tab,
+        draft: this.draft,
+        session: this.session,
         onUpdateSettings: (next: AppSettings) => {
-          this.settings = next
+          if (!this.session.canEdit || this.draft.saving) return
+          this.writeSettings = next
+          this.settings = cloneSettings(next, { selectedEcosystemId: this.settings.selectedEcosystemId })
           this.saveSettings()
         },
-        onBusyChange: (busy: boolean) => {
-          this.sheetLocked = busy
-        },
         chooseEcosystem: () => this.choose(),
-        close: () => {
-          this.sheetLocked = false
-          this.showPanel = false
-        },
+        close: () => this.dismiss(),
         refresh: () => this.refresh(),
         save: (g: number, left: number) => this.addRecord(g, left)
       })
@@ -391,24 +501,24 @@ struct Index {
         label: $r('app.string.settings'),
         btnSize: 40,
         iconSize: 20,
-        action: () => {
-          this.configuring = true
-          this.syncStatusBar()
-        }
+        action: () => this.openSettings()
       })
     }
     .width('100%')
     .padding({
       left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
       right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
-      top: Math.max(12, this.layout.safeTopVp + 6),
+      top: this.session.isActive && !this.showPanel ? 12 : Math.max(12, this.layout.safeTopVp + 6),
       bottom: 8
     })
   }
 
   @Builder
   tabLabel(index: number, icon: Resource, label: Resource) {
-    Column({ space: 3 }) {
+    Flex({
+      direction: resolveNavigationMode(this.layout.metrics) === 'horizontal' ? FlexDirection.Row : FlexDirection.Column,
+      alignItems: ItemAlign.Center, justifyContent: FlexAlign.Center
+    }) {
       Image(icon)
         .width(22)
         .height(22)
@@ -416,7 +526,8 @@ struct Index {
           ? (this.isImmersiveTab() ? D.cameraBrand : D.brandText)
           : (this.isImmersiveTab() ? '#99FFFFFF' : D.muted))
       Text(label)
-        .fontSize(11)
+        .margin({ left: resolveNavigationMode(this.layout.metrics) === 'horizontal' ? 8 : 0 })
+        .fontSize(resolveNavigationMode(this.layout.metrics) === 'horizontal' ? 14 : 11)
         .fontWeight(index === this.tab ? 600 : FontWeight.Regular)
         .fontColor(index === this.tab
           ? (this.isImmersiveTab() ? D.cameraBrand : D.brandText)
@@ -425,16 +536,14 @@ struct Index {
         .maxFontScale(1.15)
     }
     .width('100%')
-    .height(useSideRailTabs(this.layout.widthBp) ? 68 : (this.layout.widthBp === 'xs' ? 48 : 56))
-    .justifyContent(FlexAlign.Center)
-    .alignItems(HorizontalAlign.Center)
-    .padding({ bottom: useSideRailTabs(this.layout.widthBp) ? 0 : Math.min(12, Math.floor(this.layout.safeBottomVp / 3)) })
+    .height(useSideRailTabs(this.layout.metrics) ? 68 : barHeight(this.layout.metrics))
+    .padding({ bottom: useSideRailTabs(this.layout.metrics) ? 0 : this.layout.safeBottomVp })
   }
 
   @Builder
   tabBody() {
     Tabs({
-      barPosition: useSideRailTabs(this.layout.widthBp) ? BarPosition.Start : BarPosition.End,
+      barPosition: useSideRailTabs(this.layout.metrics) ? BarPosition.Start : BarPosition.End,
       controller: this.tabs,
       index: this.tab
     }) {
@@ -446,15 +555,14 @@ struct Index {
           hardware: this.hardware,
           manual: () => this.switchTab(1),
           chooseEcosystem: () => this.choose(),
-          openSettings: () => {
-            this.configuring = true
-            this.syncStatusBar()
-          },
+          openSettings: () => this.openSettings(),
           quickWrite: (v: FilamentVariant) => this.pick(v),
           matches: (payload: SnapFrozenPayload) => {
+            if (!this.session.canSwitchSelection || this.draft.saving) return
+            this.candidateMaterial = ''
             this.frozenPayload = payload
             this.panel = SpoolPanelKind.Matches
-            this.showPanel = true
+            this.setPanel(true)
           }
         })
       }.tabBar(this.tabLabel(0, $r('app.media.snap'), $r('app.string.tab_snap')))
@@ -489,10 +597,12 @@ struct Index {
           this.structuredHeaderBar()
           NfcHardwareGuardBanner({ hardware: this.hardware, active: this.settings.selectedEcosystemId, choose: () => this.choose() })
           InspectorTab({
+            locked: this.session.isActive,
+            confirmRecovery: (message: Resource, accept: () => void) => this.confirmAction(message, accept),
             settings: this.settings,
             ecosystem: this.settings.selectedEcosystemId,
             catalog: this.catalog,
-            active: this.foreground && this.tab === 2 && !this.showPanel && !this.configuring,
+            active: this.foreground && this.tab === 2 && (!this.showPanel || this.panel === SpoolPanelKind.Confirmation) && !this.configuring,
             choose: () => this.choose(),
             refresh: () => this.refresh(),
             cloneVariant: (v: FilamentVariant) => this.pick(v)
@@ -512,28 +622,24 @@ struct Index {
           LedgerTab({
             records: this.records,
             catalog: this.catalog,
-            empty: (r: SpoolRecord) => this.markEmpty(r),
+            locked: this.session.isLocked,
+            confirmEmpty: (r: SpoolRecord) => this.confirmAction($r('app.string.confirm_empty'), () => this.markEmpty(r)),
             editNote: (r: SpoolRecord, note: string) => this.updateRecordNote(r, note),
-            writeAgain: (v: FilamentVariant, r: SpoolRecord) => {
-              if (r.protocolId !== this.settings.selectedEcosystemId) {
-                this.settings = cloneSettings(this.settings, { selectedEcosystemId: r.protocolId })
-                this.saveSettings()
-              }
-              this.pick(v)
-            }
+            writeAgain: (v: FilamentVariant, r: SpoolRecord) => this.pick(v, r)
           }).layoutWeight(1)
         }.width('100%').height('100%').backgroundColor(D.canvas)
       }.tabBar(this.tabLabel(3, $r('app.media.ledger'), $r('app.string.tab_ledger')))
     }
-    .vertical(useSideRailTabs(this.layout.widthBp))
-    .barWidth(useSideRailTabs(this.layout.widthBp) ? 84 : '100%')
-    .barHeight(useSideRailTabs(this.layout.widthBp) ? '100%' : ((this.layout.widthBp === 'xs' ? 48 : 56) + Math.min(24, this.layout.safeBottomVp)))
+    .vertical(useSideRailTabs(this.layout.metrics))
+    .barWidth(useSideRailTabs(this.layout.metrics) ? 84 : '100%')
+    .barHeight(useSideRailTabs(this.layout.metrics) ? '100%' : barHeight(this.layout.metrics))
     .barBackgroundColor(this.isImmersiveTab() ? D.cameraTabBarBg : D.card)
     .barBackgroundBlurStyle(this.isImmersiveTab() ? BlurStyle.NONE : BlurStyle.Thin)
     .scrollable(false)
     .layoutWeight(1)
     .width('100%')
     .height('100%')
+    .onContentWillChange((_from: number, to: number) => this.canRoute(() => this.switchTab(to)))
     .onChange((index: number) => {
       this.tab = index
       this.syncStatusBar()
@@ -545,27 +651,47 @@ struct Index {
   }
 
   build() {
-    Navigation() {
-      if (this.configuring) {
-        SettingsPage({
-          settings: this.settings,
-          onUpdateSettings: (next: AppSettings) => {
-            this.settings = next
-            this.saveSettings()
-          },
-          back: () => {
-            this.configuring = false
-            this.syncStatusBar()
-          },
-          choose: () => this.choose()
-        })
-      } else {
-        this.tabBody()
+    Stack() {
+      Navigation() {
+        if (this.configuring) {
+          SettingsPage({
+            settings: this.settings,
+            onUpdateSettings: (next: AppSettings) => {
+              this.settings = next
+              this.saveSettings()
+            },
+            back: () => {
+              this.configuring = false
+              this.syncStatusBar()
+            },
+            choose: () => this.choose()
+          })
+        } else {
+          Column() {
+            if (this.session.isActive && !this.session.params) {
+              Text($r('app.string.unknown_write')).fontColor(D.dangerText)
+                .padding({ top: this.layout.safeTopVp, bottom: 8, left: 16, right: 16 })
+            } else if (this.session.isActive && !this.showPanel) {
+              Button(this.session.phase === Phase.AwaitingSideTwo ?
+                $r('app.string.resume_second') : $r('app.string.resume_session'))
+                .width('100%').height(D.touch).borderRadius(0).backgroundColor(D.brand)
+                .fontColor(D.brandOn).margin({ top: this.layout.safeTopVp }).onClick(() => this.resumeSession())
+            }
+            this.tabBody()
+          }.width('100%').height('100%')
+        }
+      }
+      .mode(NavigationMode.Stack)
+      .hideTitleBar(true)
+      .backgroundColor(this.isImmersiveTab() && !this.configuring ? '#000000' : D.canvas)
+      if (this.showPanel && resolveModalHost(this.layout.metrics) === 'hoverLower') {
+        HoverSheetHost() { this.sheet() }
       }
     }
-    .mode(NavigationMode.Stack)
-    .hideTitleBar(true)
-    .backgroundColor(this.isImmersiveTab() && !this.configuring ? '#000000' : D.canvas)
-    .bindSheet(this.showPanel!!, this.sheet(), sheetOptions(this.layout.widthBp, this.sheetLocked))
+    .width('100%')
+    .height('100%')
+    .bindSheet(this.showPanel && resolveModalHost(this.layout.metrics) !== 'hoverLower', this.sheet(),
+      sheetOptions(this.layout.metrics, () => resolveModalHost(this.layout.metrics) !== 'hoverLower' && this.dismiss(),
+        !this.session.canDismissHost || this.draft.saving))
   }
 }

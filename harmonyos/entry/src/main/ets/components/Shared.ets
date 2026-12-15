@@ -2,7 +2,7 @@
 import { i18n } from '@kit.LocalizationKit'
 import { LengthMetrics } from '@kit.ArkUI'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { pageHorizontalMargin } from '../theme/BreakpointSystem'
+import { resolveHoverLayout, pageHorizontalMargin } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
 import { FilamentVariant, PrinterEcosystem as Eco, VariantCapacity } from './UiModels'
 import { MatchReasonKind } from '../domain/FilamentMatcher'
@@ -266,6 +266,34 @@ export struct SegmentedToggle {
 @Builder
 function defaultContent() {}
 
+// Each SheetPanel owns its scroll view. Clip the entire host (including its header and hit targets).
+@ComponentV2
+export struct HoverSheetHost {
+  @BuilderParam content: () => void = defaultContent
+  @Local layout: WindowLayoutState = connectWindowLayout()
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      Column().width('100%').height('100%').backgroundColor('#66000000').hitTestBehavior(HitTestMode.Block)
+      Scroll() {
+        Column() {
+          this.content()
+        }
+        .width('100%')
+        .height(Math.max(220, this.layout.winHeightVp - this.layout.foldCreaseBottomVp - this.layout.safeBottomVp))
+      }
+      .width('100%')
+      .height(Math.max(0, this.layout.winHeightVp - this.layout.foldCreaseBottomVp - this.layout.safeBottomVp))
+      .position({ x: 0, y: this.layout.foldCreaseBottomVp })
+      .padding({ left: this.layout.safeLeftVp, right: this.layout.safeRightVp })
+      .backgroundColor(D.canvas)
+      .clip(true)
+    }
+    .width('100%')
+    .height('100%')
+  }
+}
+
 @ComponentV2
 export struct SheetPanel {
   @Param title: ResourceStr = $r('app.string.entry_ability_label')
@@ -358,7 +386,7 @@ export struct SheetPanel {
     .padding({
       left: Math.min(20, pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp)),
       right: Math.min(20, pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp)),
-      top: 16,
+      top: resolveHoverLayout(this.layout.metrics) ? 8 : 16,
       bottom: 8
     })
     .backgroundColor(D.canvas)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { relationalStore } from '@kit.ArkData'
 import type { common } from '@kit.AbilityKit'
+import type { ActiveSessionRecord } from '../app/WriteSession'
 import type { DumpEntry } from './CatalogModels'
 import { DEFAULT_ECOSYSTEM_ID } from './SettingsModels'
 
@@ -32,18 +33,21 @@ export interface TagAllocation extends DumpEntry {
 }
 
 export interface SpoolWithAllocations {
+  session?: ActiveSessionRecord
   spool: SpoolRecord
   allocations: TagAllocation[]
 }
 
 export interface SpoolLedgerRepository {
   listSpools(): Promise<SpoolWithAllocations[]>
-  reserveSpoolAtomic(record: SpoolRecord, allocations: TagAllocation[]): Promise<boolean>
-  recordProtocolTag(record: SpoolRecord, uid: string, weightG: number): Promise<boolean>
-  markProgress(id: string, side: number, state: WriteProgress, previousUid?: string): Promise<boolean>
-  markTagWritten(spoolId: string, side: number, nowMs?: number, previousUid?: string): Promise<boolean>
+  saveSession(session: ActiveSessionRecord): Promise<boolean>
+  closeSession(id: string, sessionId: string): Promise<boolean>
+  reserveSpoolAtomic(record: SpoolRecord, allocations: TagAllocation[], session?: ActiveSessionRecord): Promise<boolean>
+  recordProtocolTag(record: SpoolRecord, uid: string, weightG: number, session?: ActiveSessionRecord, pending?: boolean): Promise<boolean>
+  markProgress(id: string, side: number, state: WriteProgress, previousUid?: string, session?: ActiveSessionRecord): Promise<boolean>
+  markTagWritten(spoolId: string, side: number, nowMs?: number, previousUid?: string, session?: ActiveSessionRecord): Promise<boolean>
   markTagFailed(spoolId: string, side: number): Promise<boolean>
-  releaseUnburnedInFlight(spoolId: string, side: number): Promise<boolean>
+  releaseUnburnedInFlight(spoolId: string, side: number, session?: ActiveSessionRecord): Promise<boolean>
   cancelUnwrittenSpool(spoolId: string): Promise<boolean>
   markSpoolEmptyAndReclaim(spoolId: string, nowMs?: number): Promise<boolean>
   reclaimWipedCuidUid(uidHex: string, nowMs?: number): Promise<boolean>
@@ -78,7 +82,7 @@ function retirePrevious(rows: SpoolWithAllocations[], changed: SpoolWithAllocati
   for (const row of rows) {
     if (row.spool.spoolId === id || row.spool.status !== 'ACTIVE' || hasCatalogAllocation(row) !== ams) continue
     for (const t of row.allocations) {
-      if (t.uidHex !== uid || !isActiveTag(t) || t.state === 'RESERVED') continue
+      if (t.uidHex !== uid || t.state !== 'WRITTEN') continue
       t.state = 'RECLAIMED'
       t.reclaimedAt = now
       closeIfEmpty(row, now)
@@ -91,8 +95,40 @@ abstract class LedgerBase implements SpoolLedgerRepository {
   abstract listSpools(): Promise<SpoolWithAllocations[]>
   protected abstract edit(change: LedgerEdit): Promise<boolean>
 
-  reserveSpoolAtomic(record: SpoolRecord, allocations: TagAllocation[]): Promise<boolean> {
-    const input: SpoolWithAllocations = { spool: record, allocations: allocations }
+  saveSession(session: ActiveSessionRecord): Promise<boolean> {
+    return this.edit((rows: SpoolWithAllocations[]) => {
+      const row = rows.find((r: SpoolWithAllocations) => r.spool.spoolId === session.allocationRef)
+      if (!row) return null
+      if (row.session) {
+        if (row.session.sessionId !== session.sessionId || row.session.operationId !== session.operationId) return null
+      } else if (session.phase !== 'SafetyStopped' || !row.allocations.some((a: TagAllocation) =>
+        a.side === session.sideIndex && a.uidHex === session.targetIdentity && a.state !== 'WRITTEN' &&
+        a.state !== 'RESERVED' && isActiveTag(a))) return null
+      row.session = session
+      return row
+    })
+  }
+
+  // Detach the workflow without ever reclaiming an uncertain assignment.
+  closeSession(id: string, sessionId: string): Promise<boolean> {
+    return this.edit((rows: SpoolWithAllocations[]) => {
+      const row = rows.find((r: SpoolWithAllocations) => r.spool.spoolId === id)
+      if (!row || row.session?.sessionId !== sessionId) return null
+      if (row.allocations.some((a: TagAllocation) => a.state === 'IN_FLIGHT' || a.state === 'TEAR_PENDING' ||
+        a.state === 'LEAKY_WRITTEN' || a.state === 'SELF_TEST_PENDING')) {
+        row.session.acknowledged = true
+      } else {
+        row.session = undefined
+      }
+      row.allocations = row.allocations.filter((a: TagAllocation) => a.state !== 'RESERVED')
+      row.spool.tagCount = row.allocations.length
+      closeIfEmpty(row, Date.now())
+      return row
+    })
+  }
+
+  reserveSpoolAtomic(record: SpoolRecord, allocations: TagAllocation[], session?: ActiveSessionRecord): Promise<boolean> {
+    const input: SpoolWithAllocations = { spool: record, allocations: allocations, session: session }
     const entry = copyEntry(input)
     const spool = entry.spool
     spool.protocolId = spool.protocolId?.trim() || DEFAULT_ECOSYSTEM_ID
@@ -128,7 +164,7 @@ abstract class LedgerBase implements SpoolLedgerRepository {
   }
 
   // Non-AMS tags keep their physical UID. There is no catalog dump or tray to reserve.
-  recordProtocolTag(record: SpoolRecord, uid: string, weightG: number): Promise<boolean> {
+  recordProtocolTag(record: SpoolRecord, uid: string, weightG: number, session?: ActiveSessionRecord, pending?: boolean): Promise<boolean> {
     const side = record.tagCount
     if (!record.spoolId || !record.protocolId || record.protocolId === DEFAULT_ECOSYSTEM_ID ||
       (side !== 1 && !(side === 2 && record.protocolId === 'CREALITY_CFS')) ||
@@ -136,19 +172,42 @@ abstract class LedgerBase implements SpoolLedgerRepository {
       !Number.isInteger(weightG) || weightG <= 0) throw new Error('Invalid verified tag')
     const tag: TagAllocation = {
       spoolId: record.spoolId, side: side, uidHex: uid, weightG: weightG, dumpIndex: -1, trayGroupId: 0,
-      state: 'WRITTEN', writtenAt: Date.now(), reclaimedAt: null, isMirroredSameUid: false
+      state: pending ? (session?.phase === 'ConfirmOverwrite' ? 'RESERVED' : 'IN_FLIGHT') : 'WRITTEN',
+      writtenAt: pending ? null : Date.now(), reclaimedAt: null, isMirroredSameUid: false
     }
     return this.edit((rows: SpoolWithAllocations[], changed: SpoolWithAllocations[]) => {
       const row = rows.find((r: SpoolWithAllocations) => r.spool.spoolId === record.spoolId)
+      if (session && row && row.session?.sessionId !== session.sessionId) return null
+      if (session && pending && row) {
+        const reserved = row.allocations.find((a: TagAllocation) => a.side === side)
+        if (reserved) {
+          if (reserved.state !== 'RESERVED' || row.session?.operationId !== session.operationId) return null
+          reserved.uidHex = uid
+          reserved.state = tag.state
+          row.session = session
+          return row
+        }
+      }
+      if (session && !pending) {
+        const current = row?.allocations.find((a: TagAllocation) => a.side === side)
+        if (!row || !current || current.uidHex !== uid || current.state !== 'IN_FLIGHT' ||
+          row.session?.operationId !== session.committedOperation) return null
+        current.state = 'WRITTEN'
+        current.writtenAt = Date.now()
+        row.session = session
+        retirePrevious(rows, changed, record.spoolId, uid, false, Date.now())
+        return row
+      }
       if (side === 1) {
         if (row) return null
-        retirePrevious(rows, changed, record.spoolId, uid, false, Date.now())
-        return copyEntry({ spool: record, allocations: [tag] })
+        if (!pending) retirePrevious(rows, changed, record.spoolId, uid, false, Date.now())
+        return copyEntry({ spool: record, allocations: [tag], session: session })
       }
       if (!row || row.spool.status !== 'ACTIVE' || row.spool.protocolId !== record.protocolId ||
         row.spool.variantId !== record.variantId || row.allocations.length !== 1 ||
         row.allocations[0].uidHex === uid || row.allocations[0].weightG !== weightG) return null
-      retirePrevious(rows, changed, record.spoolId, uid, false, Date.now())
+      if (!pending) retirePrevious(rows, changed, record.spoolId, uid, false, Date.now())
+      row.session = session
       row.allocations.push(tag)
       row.spool.tagCount = side
       return row
@@ -156,7 +215,7 @@ abstract class LedgerBase implements SpoolLedgerRepository {
   }
 
   private transition(id: string, side: number, state: AllocationState, now: number,
-    previousUid?: string): Promise<boolean> {
+    previousUid?: string, session?: ActiveSessionRecord): Promise<boolean> {
     return this.edit((rows: SpoolWithAllocations[], changed: SpoolWithAllocations[]) => {
       const row = rows.find((r: SpoolWithAllocations) => r.spool.spoolId === id)
       if (!row || row.spool.status !== 'ACTIVE') return null
@@ -166,6 +225,16 @@ abstract class LedgerBase implements SpoolLedgerRepository {
       if (tag.state === 'RESERVED') {
         if (state !== 'IN_FLIGHT' && state !== 'WRITTEN' && state !== 'FAILED') return null
       } else if (tag.state !== 'IN_FLIGHT' && tag.state !== 'TEAR_PENDING') return null
+      if (session) {
+        if (row.session?.sessionId !== session.sessionId || row.session.sideIndex !== side ||
+          row.session.operationId !== session.sessionId + '-' + side ||
+          tag.uidHex !== session.targetIdentity) return null
+        row.session = session
+        if (state === 'LEAKY_WRITTEN' || state === 'SELF_TEST_PENDING') {
+          row.allocations = row.allocations.filter((a: TagAllocation) => a.state !== 'RESERVED')
+          row.spool.tagCount = row.allocations.length
+        }
+      }
       tag.state = state
       if (state === 'WRITTEN' || state === 'LEAKY_WRITTEN' || state === 'SELF_TEST_PENDING') {
         tag.writtenAt = now
@@ -176,12 +245,12 @@ abstract class LedgerBase implements SpoolLedgerRepository {
     })
   }
 
-  markProgress(id: string, side: number, state: WriteProgress, previousUid?: string): Promise<boolean> {
-    return this.transition(id, side, state, Date.now(), previousUid)
+  markProgress(id: string, side: number, state: WriteProgress, previousUid?: string, session?: ActiveSessionRecord): Promise<boolean> {
+    return this.transition(id, side, state, Date.now(), previousUid, session)
   }
 
-  markTagWritten(spoolId: string, side: number, nowMs: number = Date.now(), previousUid?: string): Promise<boolean> {
-    return this.transition(spoolId, side, 'WRITTEN', nowMs, previousUid)
+  markTagWritten(spoolId: string, side: number, nowMs: number = Date.now(), previousUid?: string, session?: ActiveSessionRecord): Promise<boolean> {
+    return this.transition(spoolId, side, 'WRITTEN', nowMs, previousUid, session)
   }
 
   markTagFailed(spoolId: string, side: number): Promise<boolean> {
@@ -189,13 +258,15 @@ abstract class LedgerBase implements SpoolLedgerRepository {
   }
 
   // Strictly for verified read-only Block 0 aborts where the target UID was proven never burned.
-  releaseUnburnedInFlight(spoolId: string, side: number): Promise<boolean> {
+  releaseUnburnedInFlight(spoolId: string, side: number, session?: ActiveSessionRecord): Promise<boolean> {
     return this.edit((rows: SpoolWithAllocations[]) => {
       const row = rows.find((r: SpoolWithAllocations) => r.spool.spoolId === spoolId)
       if (!row || row.spool.status !== 'ACTIVE') return null
       const tag = row.allocations.find((t: TagAllocation) => t.side === side)
       if (!tag || tag.state !== 'IN_FLIGHT') return null
-      tag.state = 'RESERVED'
+      if (session && row.session?.sessionId !== session.sessionId) return null
+      if (session) row.session = session
+      tag.state = session?.resumeUids?.length ? 'TEAR_PENDING' : 'RESERVED'
       return row
     })
   }
@@ -268,7 +339,7 @@ export class InMemorySpoolLedger extends LedgerBase {
     if (!row) return false
     for (const other of changed) this.rows.set(other.spool.spoolId, other)
     if (row.allocations.length === 0) this.rows.delete(row.spool.spoolId)
-    else this.rows.set(row.spool.spoolId, row)
+    else this.rows.set(row.spool.spoolId, copyEntry(row))
     return true
   }
 }
@@ -283,69 +354,87 @@ const SCHEMA: string[] = [
     'reclaimedAt INTEGER, PRIMARY KEY (spoolId, side))',
   'CREATE TABLE IF NOT EXISTS spool_details (spoolId TEXT PRIMARY KEY REFERENCES spool_records(spoolId) ' +
     'ON DELETE CASCADE, remainingWeightG INTEGER, tagType TEXT)',
+  // Additive migration: existing spools remain readable with a NULL session.
+  'CREATE TABLE IF NOT EXISTS write_sessions (spoolId TEXT PRIMARY KEY REFERENCES spool_records(spoolId) ' +
+    'ON DELETE CASCADE, payload TEXT NOT NULL)',
   'CREATE INDEX IF NOT EXISTS uid_state ON tag_allocations(uidHex, state)',
   'CREATE INDEX IF NOT EXISTS tray_state ON tag_allocations(trayGroupId, state)'
 ]
 
 const READ_LEDGER: string = 'SELECT s.spoolId, s.protocolId, s.variantId, s.status, s.tagCount, s.accessMode, ' +
   's.createdAt, s.emptiedAt, s.note, a.side, a.dumpIndex, a.uidHex, a.trayGroupId, a.weightG, a.state, ' +
-  'a.isMirroredSameUid, a.writtenAt, a.reclaimedAt, d.remainingWeightG, d.tagType FROM spool_records s ' +
+  'a.isMirroredSameUid, a.writtenAt, a.reclaimedAt, d.remainingWeightG, d.tagType, w.payload FROM spool_records s ' +
+  'LEFT JOIN write_sessions w ON s.spoolId = w.spoolId ' +
   'LEFT JOIN spool_details d ON s.spoolId = d.spoolId JOIN tag_allocations a ' +
   'ON s.spoolId = a.spoolId ORDER BY s.createdAt, s.spoolId, a.side'
 
 async function loadLedger(db: relationalStore.RdbStore): Promise<SpoolWithAllocations[]> {
-  const cursor = await db.querySql(READ_LEDGER)
-  const rows: SpoolWithAllocations[] = []
   try {
-    let current: SpoolWithAllocations | null = null
-    while (cursor.goToNextRow()) {
-      const id = cursor.getString(0)
-      if (!current || current.spool.spoolId !== id) {
-        const spool: SpoolRecord = {
-          spoolId: id, protocolId: cursor.getString(1), variantId: cursor.getString(2),
-          status: cursor.getString(3) as SpoolStatus, tagCount: cursor.getLong(4), accessMode: cursor.getString(5),
-          createdAt: cursor.getLong(6), emptiedAt: cursor.isColumnNull(7) ? null : cursor.getLong(7),
-          note: cursor.isColumnNull(8) ? null : cursor.getString(8)
+    const cursor = await db.querySql(READ_LEDGER)
+    const rows: SpoolWithAllocations[] = []
+    try {
+      let current: SpoolWithAllocations | null = null
+      while (cursor.goToNextRow()) {
+        const id = cursor.getString(0)
+        if (!current || current.spool.spoolId !== id) {
+          const spool: SpoolRecord = {
+            spoolId: id, protocolId: cursor.getString(1), variantId: cursor.getString(2),
+            status: cursor.getString(3) as SpoolStatus, tagCount: cursor.getLong(4), accessMode: cursor.getString(5),
+            createdAt: cursor.getLong(6), emptiedAt: cursor.isColumnNull(7) ? null : cursor.getLong(7),
+            note: cursor.isColumnNull(8) ? null : cursor.getString(8)
+          }
+          if (!cursor.isColumnNull(18)) spool.remainingWeightG = cursor.getLong(18)
+          if (!cursor.isColumnNull(19)) spool.tagType = cursor.getString(19)
+          current = { spool: spool, allocations: [] }
+          if (!cursor.isColumnNull(20)) current.session = JSON.parse(cursor.getString(20)) as ActiveSessionRecord
+          rows.push(current)
         }
-        if (!cursor.isColumnNull(18)) spool.remainingWeightG = cursor.getLong(18)
-        if (!cursor.isColumnNull(19)) spool.tagType = cursor.getString(19)
-        current = { spool: spool, allocations: [] }
-        rows.push(current)
+        const tag: TagAllocation = {
+          spoolId: id, side: cursor.getLong(9), dumpIndex: cursor.getLong(10), uidHex: cursor.getString(11),
+          trayGroupId: cursor.getLong(12), weightG: cursor.getLong(13), state: cursor.getString(14) as AllocationState,
+          isMirroredSameUid: cursor.getLong(15) === 1, writtenAt: cursor.isColumnNull(16) ? null : cursor.getLong(16),
+          reclaimedAt: cursor.isColumnNull(17) ? null : cursor.getLong(17)
+        }
+        current.allocations.push(tag)
       }
-      const tag: TagAllocation = {
-        spoolId: id, side: cursor.getLong(9), dumpIndex: cursor.getLong(10), uidHex: cursor.getString(11),
-        trayGroupId: cursor.getLong(12), weightG: cursor.getLong(13), state: cursor.getString(14) as AllocationState,
-        isMirroredSameUid: cursor.getLong(15) === 1, writtenAt: cursor.isColumnNull(16) ? null : cursor.getLong(16),
-        reclaimedAt: cursor.isColumnNull(17) ? null : cursor.getLong(17)
-      }
-      current.allocations.push(tag)
+      return rows
+    } finally {
+      cursor.close()
     }
-    return rows
-  } finally {
-    cursor.close()
+  } catch (error) {
+    throw new Error('Ledger read failed: ' + (error as Error).message)
   }
 }
 
 async function saveEntry(db: relationalStore.RdbStore, row: SpoolWithAllocations): Promise<void> {
-  const s = row.spool
-  await db.executeSql('DELETE FROM spool_details WHERE spoolId = ?', [s.spoolId])
-  await db.executeSql('DELETE FROM tag_allocations WHERE spoolId = ?', [s.spoolId])
-  if (!row.allocations.length) {
-    await db.executeSql('DELETE FROM spool_records WHERE spoolId = ?', [s.spoolId])
-    return
-  }
-  await db.executeSql('INSERT OR REPLACE INTO spool_records (spoolId, protocolId, variantId, status, tagCount, ' +
-    'accessMode, createdAt, emptiedAt, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    [s.spoolId, s.protocolId, s.variantId, s.status, s.tagCount, s.accessMode, s.createdAt, s.emptiedAt, s.note])
-  if (s.remainingWeightG !== undefined || s.tagType !== undefined) {
-    await db.executeSql('INSERT INTO spool_details (spoolId, remainingWeightG, tagType) VALUES (?, ?, ?)',
-      [s.spoolId, s.remainingWeightG ?? null, s.tagType ?? null])
-  }
-  for (const t of row.allocations) {
-    await db.executeSql('INSERT INTO tag_allocations (spoolId, side, dumpIndex, uidHex, trayGroupId, weightG, state, ' +
-      'isMirroredSameUid, writtenAt, reclaimedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [s.spoolId, t.side, t.dumpIndex, t.uidHex, t.trayGroupId, t.weightG, t.state,
-        t.isMirroredSameUid ? 1 : 0, t.writtenAt, t.reclaimedAt])
+  try {
+    const s = row.spool
+    await db.executeSql('DELETE FROM write_sessions WHERE spoolId = ?', [s.spoolId])
+    await db.executeSql('DELETE FROM spool_details WHERE spoolId = ?', [s.spoolId])
+    await db.executeSql('DELETE FROM tag_allocations WHERE spoolId = ?', [s.spoolId])
+    if (!row.allocations.length) {
+      await db.executeSql('DELETE FROM spool_records WHERE spoolId = ?', [s.spoolId])
+      return
+    }
+    await db.executeSql('INSERT OR REPLACE INTO spool_records (spoolId, protocolId, variantId, status, tagCount, ' +
+      'accessMode, createdAt, emptiedAt, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [s.spoolId, s.protocolId, s.variantId, s.status, s.tagCount, s.accessMode, s.createdAt, s.emptiedAt, s.note])
+    if (row.session) {
+      await db.executeSql('INSERT INTO write_sessions (spoolId, payload) VALUES (?, ?)',
+        [s.spoolId, JSON.stringify(row.session)])
+    }
+    if (s.remainingWeightG !== undefined || s.tagType !== undefined) {
+      await db.executeSql('INSERT INTO spool_details (spoolId, remainingWeightG, tagType) VALUES (?, ?, ?)',
+        [s.spoolId, s.remainingWeightG ?? null, s.tagType ?? null])
+    }
+    for (const t of row.allocations) {
+      await db.executeSql('INSERT INTO tag_allocations (spoolId, side, dumpIndex, uidHex, trayGroupId, weightG, state, ' +
+        'isMirroredSameUid, writtenAt, reclaimedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [s.spoolId, t.side, t.dumpIndex, t.uidHex, t.trayGroupId, t.weightG, t.state,
+          t.isMirroredSameUid ? 1 : 0, t.writtenAt, t.reclaimedAt])
+    }
+  } catch (error) {
+    throw new Error('Ledger persistence failed: ' + (error as Error).message)
   }
 }
 

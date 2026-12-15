@@ -4,10 +4,12 @@ import { CameraPreview, centerRgb, CoreVisionOcrService, OcrStatus } from '../vi
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
 import {
   computeCameraSurfaceRect,
-  useHoverSplitSnapLayout,
-  useSideRailTabs,
-  useSplitSnapLayout
+  resolveHoverLayout,
+  resolvePaneBudget,
+  isSmallSquare,
+  useSideRailTabs
 } from '../theme/BreakpointSystem'
+import type { HoverLayout, PaneBudget } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
 import {
   FilamentVariant,
@@ -173,7 +175,7 @@ export struct SnapTab {
     }
   }
 
-  @Monitor('layout.displayRotationDeg', 'layout.foldStatus', 'layout.winWidthVp', 'layout.winHeightVp')
+  @Monitor('layout.metrics')
   onLayoutOrientationChanged(): void {
     if (this.state === PreviewState.Ready) {
       this.camera.syncPreviewRotation()
@@ -186,46 +188,44 @@ export struct SnapTab {
   }
 
   private isCompactOuter(): boolean {
-    return this.layout.widthBp === 'xs'
+    return this.layout.widthBp === 'xs' || isSmallSquare(this.layout.metrics)
+  }
+
+  @Local private containerLeftVp: number = 0
+  @Local private containerTopVp: number = 0
+
+  private hover(): HoverLayout | undefined {
+    return resolveHoverLayout(this.layout.metrics, {
+      left: this.containerLeftVp, top: this.containerTopVp,
+      width: this.containerWidthVp || this.layout.winWidthVp,
+      height: this.containerHeightVp || this.layout.winHeightVp
+    })
   }
 
   private isHoverMode(): boolean {
-    const h = this.containerHeightVp > 0 ? this.containerHeightVp : this.layout.winHeightVp
-    return useHoverSplitSnapLayout(
-      this.layout.foldStatus,
-      this.layout.foldCreaseTopVp,
-      this.layout.foldCreaseBottomVp,
-      h
-    )
+    return !!this.hover()
+  }
+
+  private snapBudget(): PaneBudget {
+    const net = this.containerHeightVp - this.layout.safeTopVp -
+      (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0)
+    return resolvePaneBudget('Snap', this.layout.metrics, net)
   }
 
   private isSplitMode(): boolean {
-    if (this.isHoverMode()) {
-      return false
-    }
-    return useSplitSnapLayout(
-      this.layout.widthBp,
-      this.layout.winWidthVp,
-      this.layout.winHeightVp,
-      this.layout.heightBp
-    )
+    return this.state === PreviewState.Ready && this.snapBudget().split
   }
 
   private effectiveWidthVp(): number {
-    if (this.containerWidthVp > 0) {
-      return this.containerWidthVp
-    }
-    return Math.max(240, this.layout.winWidthVp - (useSideRailTabs(this.layout.widthBp) ? 84 : 0))
+    return this.containerWidthVp || this.layout.winWidthVp - (useSideRailTabs(this.layout.metrics) ? 84 : 0)
   }
 
   private cockpitWidthVp(): number {
-    const total = this.effectiveWidthVp()
-    return Math.min(400, Math.max(260, Math.round(total * 0.44)))
+    return this.snapBudget().right + this.layout.safeRightVp
   }
 
   private splitCameraWidthVp(): number {
-    const total = this.effectiveWidthVp()
-    return Math.max(200, total - this.cockpitWidthVp())
+    return this.snapBudget().left + this.layout.safeLeftVp
   }
 
   private isTightCockpit(): boolean {
@@ -706,6 +706,7 @@ export struct SnapTab {
           .border({ width: 1, color: '#88000000' })
       }
       .onClick(() => {
+        if (this.isHoverMode()) return
         this.camera.focusCenter()
         this.sample(false)
       })
@@ -1035,7 +1036,7 @@ export struct SnapTab {
       }
     }
     .width('100%')
-    .height('100%')
+    .height(this.isHoverMode() ? 'auto' : '100%')
     .padding(this.isCompactOuter() ? 16 : 24)
     .justifyContent(FlexAlign.Center)
     .alignItems(HorizontalAlign.Center)
@@ -1073,20 +1074,22 @@ export struct SnapTab {
             }
           })
           .onClick(() => {
-            if (this.state === PreviewState.Ready) {
+            if (!this.isHoverMode() && this.state === PreviewState.Ready) {
               this.camera.focusCenter()
               this.sample(false)
             }
           })
 
-        if (this.state === PreviewState.Ready) {
+        if (this.state === PreviewState.Ready && (this.hover()?.upperEnd ?? 144) >= 144) {
           this.reticleOverlay()
-        } else {
+        } else if (!this.isHoverMode()) {
           this.cameraPlaceholder()
         }
       }
       .width(this.isSplitMode() ? this.splitCameraWidthVp() : '100%')
-      .height(this.isHoverMode() ? this.layout.foldCreaseTopVp : '100%')
+      .height(this.hover()?.upperEnd ?? '100%')
+      .enabled(!this.isHoverMode())
+      .hitTestBehavior(this.isHoverMode() ? HitTestMode.None : HitTestMode.Default)
       .clip(true)
       .backgroundColor('#000000')
 
@@ -1116,22 +1119,14 @@ export struct SnapTab {
 
       // 3. Adaptive HUD + Controls Dock (Hover split / Foldable-Landscape split / Full-bleed portrait overlay)
       if (this.isHoverMode()) {
-        // Half-folded hover mode: keep only compact top bar on top pane so reticle is 100% unobstructed;
-        // diagnostic banners & controls live cleanly below the horizontal hinge crease.
-        Column() {
-          this.topHudBar(true, false)
-        }
-        .width('100%')
-        .position({ x: 0, y: 0 })
-        .hitTestBehavior(HitTestMode.Transparent)
-
         Scroll() {
           Column({ space: 10 }) {
+            this.topHudBar(false, false)
             this.diagnosticBanners()
             if (this.state === PreviewState.Ready) {
               this.controlsDock()
             } else {
-              this.cockpitIdleTips()
+              this.cameraPlaceholder()
             }
           }
           .width('100%')
@@ -1139,12 +1134,13 @@ export struct SnapTab {
             left: 16 + this.layout.safeLeftVp,
             right: 16 + this.layout.safeRightVp,
             top: 12,
-            bottom: 16 + (useSideRailTabs(this.layout.widthBp) ? this.layout.safeBottomVp : 0)
+            bottom: 16 + (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0)
           })
         }
         .width('100%')
-        .height(Math.max(120, (this.containerHeightVp > 0 ? this.containerHeightVp : this.layout.winHeightVp) - this.layout.foldCreaseBottomVp))
-        .position({ x: 0, y: this.layout.foldCreaseBottomVp })
+        .height(this.hover()?.interactionHeight ?? 0)
+        .position({ x: 0, y: this.hover()?.interactionTop ?? 0 })
+        .clip(true)
         .backgroundColor('#0E1012')
         .border({ width: { top: 0.5 }, color: '#26FFFFFF' })
         .scrollBar(BarState.Off)
@@ -1164,7 +1160,7 @@ export struct SnapTab {
                 left: 14,
                 right: 14 + this.layout.safeRightVp,
                 top: 12,
-                bottom: 16 + (useSideRailTabs(this.layout.widthBp) ? this.layout.safeBottomVp : 0)
+                bottom: 16 + (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0)
               })
             } else {
               Column() {
@@ -1175,7 +1171,7 @@ export struct SnapTab {
                 left: 14,
                 right: 14 + this.layout.safeRightVp,
                 top: 12,
-                bottom: 20 + (useSideRailTabs(this.layout.widthBp) ? this.layout.safeBottomVp : 0)
+                bottom: 20 + (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0)
               })
             }
           }
@@ -1184,7 +1180,7 @@ export struct SnapTab {
         }
         .width(this.cockpitWidthVp())
         .height('100%')
-        .position({ x: this.splitCameraWidthVp(), y: 0 })
+        .position({ x: this.splitCameraWidthVp() + 1, y: 0 })
         .backgroundColor('#0E1012')
         .border({ width: { left: 0.5 }, color: '#26FFFFFF' })
         .scrollBar(BarState.Off)
@@ -1218,6 +1214,8 @@ export struct SnapTab {
       const w = Number(newArea.width)
       const h = Number(newArea.height)
       if (w > 0 && h > 0) {
+        this.containerLeftVp = Number(newArea.globalPosition.x)
+        this.containerTopVp = Number(newArea.globalPosition.y)
         this.containerWidthVp = w
         this.containerHeightVp = h
       }

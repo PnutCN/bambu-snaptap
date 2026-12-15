@@ -21,7 +21,8 @@ registerHooks({
   },
   load(url, context, nextLoad) {
     if (!url.endsWith('.ets')) return nextLoad(url, context)
-    const source = stripTypeScriptTypes(readFileSync(new URL(url), 'utf8'), { mode: 'transform', sourceUrl: url })
+    const source = stripTypeScriptTypes(readFileSync(new URL(url), 'utf8')
+      .replace(/@ObservedV2\s+|@Trace\s+/g, ''), { mode: 'transform', sourceUrl: url })
     return { shortCircuit: true, format: 'module', source }
   }
 })

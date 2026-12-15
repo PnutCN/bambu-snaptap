@@ -18,7 +18,7 @@ import { HarmonyRdbSpoolLedger } from '../domain/SpoolLedgerModels'
 import type { WriteProgress, SpoolLedgerRepository, SpoolRecord as StoredSpool, SpoolWithAllocations,
   TagAllocation } from '../domain/SpoolLedgerModels'
 import { UidAllocator } from '../domain/UidAllocator'
-import type { ReadyPlan, VariantCapacity } from '../domain/UidAllocator'
+import type { VariantCapacity } from '../domain/UidAllocator'
 import { equal, hex } from '../nfc/Bytes'
 import { PrinterEcosystem as Eco, TagChipFamily, ecosystemFromId, ecosystemMetadata } from '../nfc/PrinterEcosystem'
 import { MultiProtocolWriteOutcome, UnifiedDecodedTag as Decoded } from '../nfc/MultiProtocolModels'
@@ -27,7 +27,8 @@ import { ProtocolAdapterBootstrap } from '../nfc/ProtocolAdapterBootstrap'
 import { NfcReaderBridge } from '../nfc/io/NfcReaderBridge'
 import { HarmonyMifareTagIo } from '../nfc/io/HarmonyMifareTagIo'
 import { AccessBitMode as Mode, TagTargetType } from '../nfc/protocols/ams/AccessBitMode'
-import type { WriteSession } from '../nfc/protocols/ams/AmsWriteEngine'
+import { WritePhase as Phase, WriteSessionView } from './WriteSession'
+import type { ActiveSessionRecord, ReaderOwner, TapPermit, WritePresentation, WriteSessionParams } from './WriteSession'
 import { CuidWipeEngine } from '../nfc/protocols/ams/CuidWipeEngine'
 
 function uiSettings(s: StoredSettings): AppSettings {
@@ -61,35 +62,21 @@ function failed(detail: string): Outcome {
   return { status: WriteStatus.Error, detail: detail }
 }
 
-interface Confirmation {
-  uid: string
-  digest: string
-  expires: number
-}
-
 interface VerifiedWrite {
   record: StoredSpool
   uid: string
   weight: number
   oldUid?: string
   warning?: WriteProgress
+  operationId: string
+  sessionId: string
 }
 
-interface ActiveSpool {
-  confirmation?: Confirmation
-  oldUid?: string
-  remaining?: number
-  firstUid?: string
-  retry?: WriteSession
-  tagType: string
-  accessMode: string
-  count: number
-  spoolId: string
-  variantId: string
-  weight: number
-  ecosystem: Eco
-  serial: string
-  plan?: ReadyPlan
+function sameReceipt(a: VerifiedWrite, b: VerifiedWrite): boolean {
+  return a.operationId === b.operationId && a.sessionId === b.sessionId && a.uid === b.uid &&
+    a.record.spoolId === b.record.spoolId && a.record.tagCount === b.record.tagCount &&
+    a.record.protocolId === b.record.protocolId && a.record.variantId === b.record.variantId &&
+    a.warning === b.warning && a.oldUid === b.oldUid && a.weight === b.weight
 }
 
 interface Backup {
@@ -112,16 +99,23 @@ export class SpoolSnapTapRuntime implements SpoolActions {
   private cached: AppSettings = defaults()
   private backups?: preferences.Preferences
   private inspected?: Decoded
-  private active?: ActiveSpool
+  readonly session: WriteSessionView = new WriteSessionView()
+  private active?: ActiveSessionRecord
   private pending?: (info?: tag.TagInfo) => void
-  private reader?: (enabled: boolean) => void
+  private reader?: (enabled: boolean, permit: TapPermit) => void
   private readerFailure: string = ''
   private noClassic: boolean = false
   private journal?: preferences.Preferences
   private outstanding?: VerifiedWrite
-  private busy: boolean = false
-  private generation: number = 0
-  private tapCancelToken: number = 0
+  private commits: Promise<void> = Promise.resolve()
+  private permit?: TapPermit
+  private drained: Promise<void> = Promise.resolve()
+  private resolveDrain?: () => void
+  private registeredPermit?: TapPermit
+  private foreground: boolean = true
+  private mutating: boolean = false
+  private flightPersisted: boolean = false
+  private isolated: boolean = false
   private waitingEco?: Eco
 
   constructor(ledger: SpoolLedgerRepository, settings: SettingsStore, bridge: NfcReaderBridge,
@@ -136,51 +130,162 @@ export class SpoolSnapTapRuntime implements SpoolActions {
   }
 
   static async open(context: common.UIAbilityContext): Promise<SpoolSnapTapRuntime> {
-    const resources = context.resourceManager
-    const bytes = await resources.getRawFileContent('rfid/catalog.json')
-    const catalog = parseCatalogJson(util.TextDecoder.create('utf-8').decodeToString(bytes))
-    const dumps = new DumpStore(await resources.getRawFileContent('rfid/dumps.bin'))
-    const header = dumps.readHeader()
-    if (header.recordCount !== catalog.dumpCount || !catalog.upstreamCommit.startsWith(header.upstreamCommitPrefix)) {
-      throw new Error('Catalog and dump versions differ')
-    }
-    const ledger = new HarmonyRdbSpoolLedger(context)
-    await ledger.listSpools()
-    const settings = new HarmonyPreferencesSettingsStore(context)
     try {
-      await settings.migrateManualRecords(context)
-    } catch {
-      hilog.warn(0, 'SpoolRuntime', 'Unable to migrate manual records')
-    }
-    const runtime = new SpoolSnapTapRuntime(ledger, settings,
-      new NfcReaderBridge(ProtocolAdapterBootstrap.registerAll()), catalog, dumps)
-    await runtime.initialize()
-    runtime.backups = await preferences.getPreferences(context, { name: 'spool_tag_backups' })
-    runtime.journal = await preferences.getPreferences(context, { name: 'spool_pending_writes' })
-    const pending = await runtime.journal.get('verified', '') as string
-    if (pending) {
-      try {
-        runtime.outstanding = JSON.parse(pending) as VerifiedWrite
-        try {
-          await runtime.commitVerified(runtime.outstanding)
-        } catch {
-          hilog.warn(0, 'SpoolRuntime', 'Verified tag still awaiting ledger storage')
-        }
-      } catch {
-        hilog.warn(0, 'SpoolRuntime', 'Corrupt verified write journal ignored')
-        try {
-          await runtime.journal.delete('verified')
-          await runtime.journal.flush()
-        } catch {
-          // Best-effort cleanup of malformed journal entry.
-        }
+      const resources = context.resourceManager
+      const bytes = await resources.getRawFileContent('rfid/catalog.json')
+      const catalog = parseCatalogJson(util.TextDecoder.create('utf-8').decodeToString(bytes))
+      const dumps = new DumpStore(await resources.getRawFileContent('rfid/dumps.bin'))
+      const header = dumps.readHeader()
+      if (header.recordCount !== catalog.dumpCount || !catalog.upstreamCommit.startsWith(header.upstreamCommitPrefix)) {
+        throw new Error('Catalog and dump versions differ')
       }
+      const ledger = new HarmonyRdbSpoolLedger(context)
+      await ledger.listSpools()
+      const settings = new HarmonyPreferencesSettingsStore(context)
+      try {
+        await settings.migrateManualRecords(context)
+      } catch {
+        hilog.warn(0, 'SpoolRuntime', 'Unable to migrate manual records')
+      }
+      const runtime = new SpoolSnapTapRuntime(ledger, settings,
+        new NfcReaderBridge(ProtocolAdapterBootstrap.registerAll()), catalog, dumps)
+      runtime.backups = await preferences.getPreferences(context, { name: 'spool_tag_backups' })
+      runtime.journal = await preferences.getPreferences(context, { name: 'spool_pending_writes' })
+      await runtime.initialize()
+      return runtime
+    } catch (error) {
+      throw new Error('Unable to open offline runtime: ' + (error as Error).message)
     }
-    return runtime
   }
 
   async initialize(): Promise<void> {
     this.cached = uiSettings(await this.store.getSettings())
+    let saved: string
+    try {
+      saved = await this.journal?.get('verified', '') as string
+    } catch {
+      this.isolate()
+      return
+    }
+    if (saved) {
+      try {
+        const receipt = JSON.parse(saved) as VerifiedWrite
+        if (!receipt?.operationId || !receipt.record?.spoolId || !receipt.uid) throw new Error('Invalid receipt')
+        this.outstanding = receipt
+        await this.commitVerified()
+      } catch {
+        if (!this.outstanding) this.isolate()
+      }
+    }
+    if (!this.outstanding && !this.isolated) await this.recover()
+  }
+
+  private isolate(): void {
+    this.isolated = true
+    this.session.statusNotice = 'SafetyStopped'
+    this.session.setPhase(Phase.SafetyStopped)
+  }
+
+  private project(record: ActiveSessionRecord, phase: Phase): void {
+    const view = this.session
+    // Keep the public projection detached even if a consumer bypasses readonly typing.
+    view.params = JSON.parse(JSON.stringify(record.params)) as WriteSessionParams
+    view.ownerTab = record.params.sourceTab
+    view.sessionId = record.sessionId
+    view.operationId = record.operationId
+    view.firstUid = record.firstUid
+    view.completedSides = phase === Phase.Completed ? record.totalSides : record.firstUid ? 1 : 0
+    view.lastUid = phase === Phase.Completed ? record.targetIdentity : undefined
+    view.overwriteUid = record.overwriteContext?.uid ?? ''
+    view.setPhase(phase)
+  }
+
+  private async recover(): Promise<void> {
+    const rows = await this.repository.listSpools()
+    const held = rows.filter((row: SpoolWithAllocations) => row.session && !row.session.acknowledged)
+    if (held.length > 1) {
+      this.isolate()
+      return
+    }
+    const row = held[0]
+    const a = row?.session
+    if (!a) {
+      // Databases predating write_sessions may contain a torn assignment but no
+      // operation evidence. It must never be silently converted into a fresh plan.
+      for (const old of rows) {
+        if (old.session || old.spool.status !== 'ACTIVE') continue
+        const pending = old.allocations.find((t: TagAllocation) => t.state === 'IN_FLIGHT' ||
+          t.state === 'TEAR_PENDING' || t.state === 'LEAKY_WRITTEN' || t.state === 'SELF_TEST_PENDING')
+        if (!pending) continue
+        const id = 'legacy-' + old.spool.spoolId
+        const orphan: ActiveSessionRecord = {
+          sessionId: id, operationId: id + '-' + pending.side, allocationRef: old.spool.spoolId,
+          sideIndex: pending.side, totalSides: old.spool.tagCount, phase: Phase.SafetyStopped,
+          targetIdentity: pending.uidHex, catalogVersion: '', serial: '',
+          params: {
+            sourceTab: 3, variantId: old.spool.variantId, ecosystemId: ecosystemFromId(old.spool.protocolId),
+            tagType: old.spool.tagType === 'CUID' ? 'CUID' : 'FUID',
+            cuidAccessMode: old.spool.accessMode === '878787' ? 'ORIGINAL_878787' : 'REUSABLE_8F0787',
+            dualTag: old.spool.tagCount === 2, spoolWeightG: pending.weightG
+          }
+        }
+        if (!await this.repository.saveSession(orphan)) throw new Error('Legacy assignment changed')
+        this.active = orphan
+        this.project(orphan, Phase.SafetyStopped)
+        return
+      }
+      return
+    }
+    this.active = a
+    const p = a.params
+    const side = row.allocations.find((t: TagAllocation) => t.side === a.sideIndex)
+    const first = row.allocations.find((t: TagAllocation) => t.side === 1 && t.state === 'WRITTEN')
+    let phase = Phase.SafetyStopped
+    const valid = a.sessionId.length > 0 && a.operationId === a.sessionId + '-' + a.sideIndex &&
+      row.spool.status === 'ACTIVE' && a.allocationRef === row.spool.spoolId && p.variantId === row.spool.variantId &&
+      p.ecosystemId === row.spool.protocolId && a.totalSides === (p.dualTag ? 2 : 1) &&
+      this.variants.has(p.variantId) && a.catalogVersion === this.document.upstreamCommit &&
+      (a.sideIndex === 1 || (a.sideIndex === 2 && !!first && first.uidHex === a.firstUid && a.totalSides === 2))
+    // Current-side evidence always takes precedence over a verified first side.
+    if (valid && side && (side.state === 'TEAR_PENDING' || side.state === 'IN_FLIGHT')) {
+      if (p.ecosystemId === Eco.AMS_COMPATIBLE && a.targetIdentity === side.uidHex && a.resumeUids?.length &&
+        a.resumeUids.every((uid: string) => uid === a.originalUid || uid === a.targetIdentity)) {
+        phase = Phase.AwaitingRetapSameTag
+      }
+    } else if (valid && side?.state === 'WRITTEN' && a.sideIndex === a.totalSides &&
+      a.committedOperation === a.operationId && side.uidHex === a.targetIdentity) {
+      phase = Phase.Completed
+      await this.repository.closeSession(a.allocationRef, a.sessionId)
+      this.active = undefined
+    } else if (valid && (side?.state === 'RESERVED' || (!side && p.ecosystemId !== Eco.AMS_COMPATIBLE))) {
+      if (a.overwriteContext && a.overwriteContext.expires > Date.now()) phase = Phase.ConfirmOverwrite
+      else if (a.sideIndex === 2 && first) {
+        a.overwriteContext = undefined
+        phase = Phase.AwaitingSideTwo
+      } else if (a.sideIndex === 1) {
+        await this.repository.closeSession(a.allocationRef, a.sessionId)
+        this.active = undefined
+        return
+      }
+    }
+    a.phase = phase
+    this.project(a, phase)
+  }
+
+  present(host: WritePresentation): void { this.session.presentation = host }
+
+  resetDraft(): void {
+    if (this.active || this.permit || this.outstanding || this.isolated) return
+    const v = this.session
+    v.params = undefined
+    v.sessionId = ''
+    v.operationId = ''
+    v.firstUid = undefined
+    v.lastUid = undefined
+    v.completedSides = 0
+    v.overwriteUid = ''
+    v.statusNotice = ''
+    v.setPhase(Phase.Idle)
   }
 
   bind(): void {
@@ -218,7 +323,7 @@ export class SpoolSnapTapRuntime implements SpoolActions {
     }
   }
 
-  setReader(control: (enabled: boolean) => void): void {
+  setReader(control: (enabled: boolean, permit: TapPermit) => void): void {
     this.reader = control
   }
 
@@ -227,103 +332,180 @@ export class SpoolSnapTapRuntime implements SpoolActions {
   readerUnavailable(reason: string): void {
     this.readerFailure = reason
     if (this.pending) this.pending()
+    else if (reason === 'NFC off' && this.permit && !this.mutating) this.revoke(this.permit)
     UiServices.hardwareChanged?.()
   }
 
-  onTagDiscovered(info: tag.TagInfo): void {
-    if (!this.pending) return
-    if (info.technology.includes(tag.MIFARE_CLASSIC)) {
-      this.noClassic = false
-      UiServices.hardwareChanged?.()
-    } else if (info.technology.includes(tag.NFC_A)) {
-      try {
-        const a = tag.getNfcA(info)
-        const sak = a.getSak() & 255
-        const atqa = a.getAtqa()
-        if ((sak === 8 || sak === 136) && atqa.length === 2 && atqa[0] === 4 && atqa[1] === 0) {
-          this.noClassic = true
-          if (!this.cached.unsupportedMifareHardware) {
-            this.cached = uiSettings({
-              selectedEcosystemId: this.cached.selectedEcosystemId,
-              tagType: this.cached.tagType,
-              cuidAccessMode: this.cached.cuidAccessMode,
-              hapticsEnabled: this.cached.hapticsEnabled,
-              soundEnabled: this.cached.soundEnabled,
-              confirmFullLockCuid: this.cached.confirmFullLockCuid,
-              unsupportedMifareHardware: true
-            })
-            void this.store.saveSettings(this.cached).catch(() => {})
+  onTagDiscovered(info: tag.TagInfo, permit?: TapPermit): void {
+    if (!this.pending || !this.permit || (permit && permit !== this.permit) || !this.current(this.permit)) return
+    if (canIUse('SystemCapability.Communication.NFC.Tag')) {
+      if (info.technology.includes(tag.MIFARE_CLASSIC)) {
+        this.noClassic = false
+        UiServices.hardwareChanged?.()
+      } else if (info.technology.includes(tag.NFC_A)) {
+        try {
+          const a = tag.getNfcA(info)
+          const sak = a.getSak() & 255
+          const atqa = a.getAtqa()
+          if ((sak === 8 || sak === 136) && atqa.length === 2 && atqa[0] === 4 && atqa[1] === 0) {
+            this.noClassic = true
+            if (!this.cached.unsupportedMifareHardware) {
+              this.cached = uiSettings({
+                selectedEcosystemId: this.cached.selectedEcosystemId,
+                tagType: this.cached.tagType,
+                cuidAccessMode: this.cached.cuidAccessMode,
+                hapticsEnabled: this.cached.hapticsEnabled,
+                soundEnabled: this.cached.soundEnabled,
+                confirmFullLockCuid: this.cached.confirmFullLockCuid,
+                unsupportedMifareHardware: true
+              })
+              void this.store.saveSettings(this.cached).catch(() => {})
+            }
+            if (!this.waitingEco || ecosystemMetadata(this.waitingEco).chipFamily === TagChipFamily.MIFARE_CLASSIC_1K) {
+              this.readerUnavailable('NoClassic')
+              return
+            }
+            UiServices.hardwareChanged?.()
           }
-          if (!this.waitingEco || ecosystemMetadata(this.waitingEco).chipFamily === TagChipFamily.MIFARE_CLASSIC_1K) {
-            this.readerUnavailable('NoClassic')
-            return
-          }
-          UiServices.hardwareChanged?.()
+        } catch {
+          this.readerUnavailable('NFC-A metadata unavailable')
+          return
         }
-      } catch {
-        this.readerUnavailable('NFC-A metadata unavailable')
-        return
       }
-    }
-    this.pending(info)
+      this.pending(info)
+    } else this.readerUnavailable('NFC unavailable')
   }
 
-  private waitForTag(ecosystem?: Eco): Promise<tag.TagInfo | undefined> {
+  private acquire(owner: ReaderOwner, record?: ActiveSessionRecord): TapPermit | undefined {
+    if (this.permit || !this.foreground || this.isolated || (owner !== 'write' &&
+      (this.active || this.outstanding || this.session.isActive))) return undefined
+    const permit: TapPermit = {
+      owner: owner, sessionId: record?.sessionId ?? '', sideIndex: record?.sideIndex ?? 0,
+      operationId: record?.operationId ?? owner + '-' + (++sequence), tapEpoch: ++this.session.tapEpoch
+    }
+    this.permit = permit
+    this.drained = new Promise<void>((resolve) => { this.resolveDrain = resolve })
+    this.session.readerOwner = owner
+    if (record) this.project(record, Phase.WaitingForTag)
+    else this.session.setPhase(this.session.phase)
+    return permit
+  }
+
+  private current(token: TapPermit): boolean {
+    if (token !== this.permit) return false
+    if (this.mutating) return true
+    return this.foreground && token.tapEpoch === this.session.tapEpoch &&
+      (token.owner !== 'write' || (this.active?.sessionId === token.sessionId &&
+        this.active.operationId === token.operationId && this.active.sideIndex === token.sideIndex))
+  }
+
+  private waitForTag(token: TapPermit, ecosystem: Eco): Promise<tag.TagInfo | undefined> {
     this.readerFailure = ''
-    this.waitingEco = ecosystem
     const hardware = this.hardware()
     if (hardware !== HardwareState.Ready && hardware !== HardwareState.NoClassic) {
-      this.waitingEco = undefined
       this.readerUnavailable('NFC unavailable')
       return Promise.resolve(undefined)
     }
+    this.waitingEco = ecosystem
     return new Promise<tag.TagInfo | undefined>((resolve) => {
-      const timeout = setTimeout(() => this.readerUnavailable('Timeout'), 30000)
+      const timeout = setTimeout(() => {
+        if (this.current(token) && this.pending) this.readerUnavailable('Timeout')
+      }, 30000)
       this.pending = (info?: tag.TagInfo): void => {
+        if (this.permit !== token) return
         clearTimeout(timeout)
         this.pending = undefined
         this.waitingEco = undefined
+        if (info && token.owner === 'write') this.session.setPhase(Phase.Preparing)
         resolve(info)
       }
-      this.reader?.(true)
+      try {
+        this.registeredPermit = token
+        this.reader?.(true, token)
+      } catch {
+        this.readerUnavailable('Registration failed')
+      }
     })
   }
 
-  private finishReader(): void {
-    this.reader?.(false)
-    this.busy = false
+  private unregister(token: TapPermit): void {
+    if (this.registeredPermit !== token) return
+    this.registeredPermit = undefined
+    this.reader?.(false, token)
   }
 
-  // Dropping the sheet releases only the unwritten side. Never race a verified write with cleanup.
-  private async releaseWrite(): Promise<void> {
+  private finishReader(token: TapPermit): void {
+    if (token !== this.permit) return
+    this.unregister(token)
+    this.permit = undefined
+    this.mutating = false
+    this.flightPersisted = false
+    this.session.readerOwner = undefined
+    this.session.setPhase(this.session.phase)
+    this.resolveDrain?.()
+    this.resolveDrain = undefined
+  }
+
+  private revoke(token: TapPermit): Promise<void> {
+    if (token !== this.permit || this.mutating || token.tapEpoch !== this.session.tapEpoch) return this.drained
+    this.session.tapEpoch++
+    this.pending?.()
+    this.unregister(token)
+    return this.drained
+  }
+
+  cancelTap(operationId: string, tapEpoch: number): Promise<void> {
+    const t = this.permit
+    if (t?.owner !== 'write' || t.operationId !== operationId || t.tapEpoch !== tapEpoch ||
+      (this.session.phase !== Phase.WaitingForTag && this.session.phase !== Phase.Preparing)) return Promise.resolve()
+    return this.revoke(t)
+  }
+
+  cancelInspector(epoch: number): Promise<void> {
+    const t = this.permit
+    return t && t.owner !== 'write' && t.tapEpoch === epoch ? this.revoke(t) : Promise.resolve()
+  }
+
+  pauseForBackground(): void {
+    if (!this.foreground) return
+    this.foreground = false
+    const t = this.permit
+    if (t && !this.mutating) this.revoke(t)
+    else {
+      this.session.tapEpoch++
+      if (t) this.unregister(t)
+    }
+  }
+
+  resumeForeground(): void { this.foreground = true }
+
+  async abandonSession(sessionId: string): Promise<boolean> {
+    if (this.permit || this.outstanding || this.isolated || !this.active || this.active.sessionId !== sessionId) return false
     const active = this.active
-    this.active = undefined
-    if (!active?.plan) return
+    const token = this.acquire('write', active)
+    if (!token) return false
+    this.session.setPhase(Phase.ReconcilingLedger)
     try {
-      await this.allocator.cancelUnwrittenSpool(active.spoolId)
+      if (!await this.release(active, true)) return false
+      this.active = undefined
+      if (active.phase === Phase.SafetyStopped) await this.recover()
+      return true
     } catch {
-      // Do not turn a completed RF write into a retryable error if cleanup fails.
-      hilog.warn(0, 'SpoolRuntime', 'Unable to release unwritten reservation')
+      return false
+    } finally {
+      if (this.active) this.project(this.active, this.active.phase)
+      this.finishReader(token)
+      if (!this.active) this.resetDraft()
     }
   }
 
-  cancel(): void {
-    this.generation++
-    this.tapCancelToken++
-    const deliver = this.pending
-    this.pending = undefined
-    if (deliver) deliver()
-    if (!this.busy) {
-      this.releaseWrite()
-    }
-  }
-
-  // Cancel only the active NFC tap wait without discarding Side 2 or tear-recovery state.
-  cancelTap(): void {
-    this.tapCancelToken++
-    const deliver = this.pending
-    this.pending = undefined
-    if (deliver) deliver()
+  private async release(active: ActiveSessionRecord, explicit: boolean = false): Promise<boolean> {
+    if (!active.allocationRef) return true
+    const rows = await this.repository.listSpools()
+    const row = rows.find((r: SpoolWithAllocations) => r.session?.sessionId === active.sessionId)
+    if (!row) return true
+    if (!explicit && row.allocations.some((t: TagAllocation) => t.state !== 'RESERVED')) return false
+    return this.repository.closeSession(active.allocationRef, active.sessionId)
   }
 
   private async decode(d: Decoded): Promise<UnifiedDecodedTag> {
@@ -333,7 +515,11 @@ export class SpoolSnapTapRuntime implements SpoolActions {
       const rows = await this.repository.listSpools()
       const row = rows.find((r: SpoolWithAllocations) => r.spool.protocolId === Eco.AMS_COMPATIBLE &&
         r.allocations.some((a: TagAllocation) => a.uidHex === d.uidHex && a.state !== 'RECLAIMED' && a.state !== 'RESERVED' && a.state !== 'FAILED'))
-      knownCuid = row?.spool.tagType === 'CUID' || (await this.journal?.get('wipe-' + d.uidHex, false)) === true
+      try {
+        knownCuid = row?.spool.tagType === 'CUID' || (await this.journal?.get('wipe-' + d.uidHex, false)) === true
+      } catch (error) {
+        knownCuid = false
+      }
       cuid = (row?.spool.tagType ?? this.cached.tagType) === 'CUID'
     }
     let matchedVariantId: string | undefined = undefined
@@ -367,21 +553,26 @@ export class SpoolSnapTapRuntime implements SpoolActions {
 
   async listBackups(): Promise<string[]> {
     if (!this.backups) return []
-    const snapshots = await this.backups.getAll() as Record<string, preferences.ValueType>
-    const values: string[] = []
-    for (const key of Object.keys(snapshots)) {
-      const value = snapshots[key]
-      if (typeof value === 'string') values.push(value)
+    try {
+      const snapshots = await this.backups.getAll() as Record<string, preferences.ValueType>
+      const values: string[] = []
+      for (const key of Object.keys(snapshots)) {
+        const value = snapshots[key]
+        if (typeof value === 'string') values.push(value)
+      }
+      return values
+    } catch (error) {
+      throw new Error('Unable to read local backups')
     }
-    return values
   }
 
   async markEmpty(id: string): Promise<boolean> {
-    if (this.busy || this.active?.spoolId === id || this.outstanding?.record.spoolId === id) return false
+    if (this.permit || this.active || this.isolated || this.outstanding?.record.spoolId === id) return false
     return this.allocator.markSpoolEmptyAndReclaim(id)
   }
 
   async updateNote(id: string, note: string | null): Promise<boolean> {
+    if (this.permit || this.session.isActive) return false
     return this.repository.updateNote(id, note)
   }
 
@@ -390,30 +581,30 @@ export class SpoolSnapTapRuntime implements SpoolActions {
   }
 
   async inspect(ecosystem: Eco): Promise<UnifiedDecodedTag | undefined> {
-    if (this.busy) return undefined
-    this.busy = true
+    const token = this.acquire('inspect')
+    if (!token) return undefined
     this.inspected = undefined
-    const token = this.generation
     try {
-      const info = await this.waitForTag(ecosystem)
-      if (!info || token !== this.generation) return undefined
+      const info = await this.waitForTag(token, ecosystem)
+      if (!info || !this.current(token)) return undefined
       const d = await this.bridge.dispatch(info, ecosystem)
-      if (!(d instanceof Decoded)) return undefined
+      if (!this.current(token) || !(d instanceof Decoded)) return undefined
       const result = await this.decode(d)
-      if (token !== this.generation) return undefined
+      if (!this.current(token)) return undefined
       this.inspected = d
       return result
     } finally {
-      this.finishReader()
+      this.finishReader(token)
     }
   }
 
   async manage(action: TagAction, target: UnifiedDecodedTag, settings: AppSettings): Promise<Outcome> {
     const d = this.inspected
-    if (this.busy || !d || target.uidHex !== d.uidHex || target.ecosystem !== d.ecosystem ||
+    if (this.permit || !d || target.uidHex !== d.uidHex || target.ecosystem !== d.ecosystem ||
       settings.selectedEcosystemId !== d.ecosystem) return failed('Inspect this tag first')
-    this.busy = true
-    const token = this.generation
+    const token = this.acquire('manage')
+    if (!token) return failed('Busy')
+    settings = uiSettings(settings)
     try {
       if (action === TagAction.Backup) {
         const backup: Backup = {
@@ -429,22 +620,32 @@ export class SpoolSnapTapRuntime implements SpoolActions {
       }
       if (d.ecosystem !== Eco.AMS_COMPATIBLE || settings.tagType !== 'CUID' ||
         !(action === TagAction.Wipe ? target.canWipeCuid : target.canRestoreCuid)) return failed('CUID required')
-      const info = await this.waitForTag(d.ecosystem)
+      const info = await this.waitForTag(token, d.ecosystem)
+      if (!this.current(token)) return failed('Cancelled')
       if (!info && this.readerFailure) return { status: WriteStatus.ReaderUnavailable, detail: this.readerFailure }
-      if (!info || hex(new Uint8Array(info.uid)) !== d.uidHex ||
-        !info.technology.includes(tag.MIFARE_CLASSIC)) return failed('Retap the inspected tag')
+      if (canIUse('SystemCapability.Communication.NFC.Tag')) {
+        if (!info || hex(new Uint8Array(info.uid)) !== d.uidHex ||
+          !info.technology.includes(tag.MIFARE_CLASSIC)) return failed('Retap the inspected tag')
+      } else return failed('NFC unavailable')
       const current = await this.bridge.dispatch(info, d.ecosystem)
-      if (!(current instanceof Decoded) || !current.rawData48 || !d.rawData48 ||
+      if (!this.current(token) || !(current instanceof Decoded) || !current.rawData48 || !d.rawData48 ||
         current.factoryKeys !== d.factoryKeys || current.partialWipe !== d.partialWipe ||
         !equal(current.rawData48, d.rawData48) || current.amsAccessMode !== d.amsAccessMode) {
         return failed('Inspected tag changed')
       }
       const allowed = await this.decode(current)
-      if (token !== this.generation || !(action === TagAction.Wipe ? allowed.canWipeCuid : allowed.canRestoreCuid)) {
+      if (!this.current(token) || !(action === TagAction.Wipe ? allowed.canWipeCuid : allowed.canRestoreCuid)) {
         return failed('Action unavailable')
       }
       this.inspected = undefined
       const io = new HarmonyMifareTagIo(info)
+      io.guard = {
+        isCurrent: () => this.current(token),
+        commitRf: () => {
+          if (!this.current(token)) throw new Error('Cancelled')
+          this.mutating = true
+        }
+      }
       if (action === TagAction.Restore) {
         await CuidWipeEngine.restoreUnlockedRecoveryTag(io, accessMode(settings))
         return { status: WriteStatus.Success, uidHex: d.uidHex }
@@ -454,7 +655,7 @@ export class SpoolSnapTapRuntime implements SpoolActions {
         await this.journal.put('wipe-' + d.uidHex, true)
         await this.journal.flush()
       }
-      if (token !== this.generation) return failed('Cancelled')
+      if (!this.current(token)) return failed('Cancelled')
       const result = await CuidWipeEngine.wipeToBlank(io)
       if (result.status === WriteStatus.Success) {
         try {
@@ -478,205 +679,342 @@ export class SpoolSnapTapRuntime implements SpoolActions {
     } catch (e) {
       return failed((e as Error).message)
     } finally {
-      this.finishReader()
+      this.finishReader(token)
     }
   }
 
-  private async beginWrite(request: WriteRequest, v: FilamentVariant): Promise<ActiveSpool> {
-    const eco = request.settings.selectedEcosystemId
+  private spool(a: ActiveSessionRecord): StoredSpool {
+    const p = a.params
+    return {
+      spoolId: a.allocationRef, protocolId: p.ecosystemId, variantId: p.variantId, status: 'ACTIVE',
+      tagCount: a.sideIndex, accessMode: p.ecosystemId === Eco.AMS_COMPATIBLE ? p.cuidAccessMode : '',
+      createdAt: Date.now(), emptiedAt: null, note: null, remainingWeightG: p.remainingWeightG
+    }
+  }
+
+  private newSession(q: WriteRequest): ActiveSessionRecord {
     const now = Date.now()
-    const active: ActiveSpool = {
-      spoolId: 'tag-' + now.toString(36) + '-' + (++sequence).toString(36),
-      remaining: request.remainingWeightG, variantId: v.id, ecosystem: eco, weight: request.customWeightG, count: request.dualTagCount,
-      tagType: request.settings.tagType, accessMode: request.settings.cuidAccessMode,
-      serial: (((now + sequence) % 999999) + 1).toString()
+    const id = 'tag-' + now.toString(36) + '-' + (++sequence).toString(36)
+    const params: WriteSessionParams = {
+      sourceTab: q.sourceTab ?? 0, variantId: q.variant.id, ecosystemId: q.settings.selectedEcosystemId,
+      tagType: q.settings.tagType, cuidAccessMode: q.settings.cuidAccessMode, dualTag: q.dualTagCount === 2,
+      spoolWeightG: q.customWeightG, remainingWeightG: q.remainingWeightG, targetSpoolId: q.targetSpoolId
     }
-    if (eco === Eco.AMS_COMPATIBLE) {
-      const allocation = await this.allocator.planAndReserveSpool(v, active.count, accessMode(request.settings), {
-        preferredWeightG: active.weight, protocolId: eco, tagType: active.tagType
-      })
-      if (allocation.kind !== 'READY') throw new Error(allocation.kind)
-      active.plan = allocation
-      active.spoolId = allocation.spoolId
+    return {
+      sessionId: id, operationId: id + '-1', allocationRef: params.ecosystemId === Eco.AMS_COMPATIBLE ? '' : id,
+      params: params, sideIndex: 1, totalSides: q.dualTagCount, phase: Phase.Idle,
+      catalogVersion: this.document.upstreamCommit, serial: (((now + sequence) % 999999) + 1).toString()
     }
-    return active
   }
 
-  // Persist the receipt outside RDB so storage failures can be retried without another RF write.
-  private async commitVerified(entry: VerifiedWrite): Promise<void> {
+  private matches(a: ActiveSessionRecord, q: WriteRequest): boolean {
+    const p = a.params
+    return p.variantId === q.variant.id && p.sourceTab === (q.sourceTab ?? 0) &&
+      p.ecosystemId === q.settings.selectedEcosystemId && p.tagType === q.settings.tagType &&
+      p.cuidAccessMode === q.settings.cuidAccessMode && p.spoolWeightG === q.customWeightG &&
+      p.remainingWeightG === q.remainingWeightG && p.targetSpoolId === q.targetSpoolId &&
+      a.sideIndex === q.tagIndex && a.totalSides === q.dualTagCount && a.firstUid === q.previousUid
+  }
+
+  // The same queue owns persistence, replay and deletion. A queued stale read is a no-op.
+  private commitVerified(receipt?: VerifiedWrite): Promise<void> {
+    const entry = receipt ?? this.outstanding
+    if (!entry) return this.commits
+    const run = this.commits.then(async (): Promise<void> => {
+      if (entry !== this.outstanding) return
+      if (receipt && this.journal) {
+        const prior = await this.journal.get('verified', '') as string
+        if (prior && !sameReceipt(JSON.parse(prior) as VerifiedWrite, entry)) throw new Error('Receipt conflict')
+        await this.journal.put('verified', JSON.stringify(entry))
+        await this.journal.flush()
+      }
+      await this.applyReceipt(entry)
+    })
+    this.commits = run.catch(() => {})
+    return run
+  }
+
+  private async applyReceipt(entry: VerifiedWrite): Promise<void> {
     const s = entry.record
     const side = s.tagCount
     const rows = await this.repository.listSpools()
-    const exists = rows.some((r: SpoolWithAllocations) => r.spool.spoolId === s.spoolId &&
-      r.allocations.some((a: TagAllocation) => a.side === side && a.uidHex === entry.uid && a.writtenAt !== null))
-    if (!exists) {
+    const row = rows.find((r: SpoolWithAllocations) => r.spool.spoolId === s.spoolId)
+    const a = row?.session
+    const tagRow = row?.allocations.find((t: TagAllocation) => t.side === side)
+    if (!a || !tagRow || a.sessionId !== entry.sessionId || a.allocationRef !== s.spoolId ||
+      a.params.ecosystemId !== s.protocolId || a.params.variantId !== s.variantId ||
+      a.params.spoolWeightG !== entry.weight || tagRow.uidHex !== entry.uid ||
+      entry.operationId !== a.sessionId + '-' + side ||
+      (entry.warning && entry.warning !== 'LEAKY_WRITTEN' && entry.warning !== 'SELF_TEST_PENDING')) {
+      this.isolate()
+      throw new Error('Receipt mismatch')
+    }
+    this.active = a
+    this.project(a, Phase.ReconcilingLedger)
+    if (a.committedOperation !== entry.operationId) {
+      if (a.operationId !== entry.operationId || side !== a.sideIndex || a.targetIdentity !== entry.uid ||
+        a.previousUid !== entry.oldUid || tagRow.state !== 'IN_FLIGHT') {
+        this.isolate()
+        throw new Error('Unexpected assignment')
+      }
+      a.committedOperation = entry.operationId
+      a.resumeUids = undefined
+      a.overwriteContext = undefined
+      a.previousUid = undefined
+      if (entry.warning) a.phase = Phase.SafetyStopped
+      else if (side < a.totalSides) {
+        a.firstUid = entry.uid
+        a.sideIndex = 2
+        a.operationId = a.sessionId + '-2'
+        a.phase = Phase.AwaitingSideTwo
+      } else {
+        a.phase = Phase.Completed
+      }
       let saved: boolean
       if (s.protocolId !== Eco.AMS_COMPATIBLE) {
-        saved = await this.repository.recordProtocolTag(s, entry.uid, entry.weight)
+        saved = await this.repository.recordProtocolTag(s, entry.uid, entry.weight, a)
       } else if (entry.warning) {
-        saved = await this.allocator.markProgress(s.spoolId, side, entry.warning, entry.oldUid)
+        saved = await this.allocator.markProgress(s.spoolId, side, entry.warning, entry.oldUid, a)
       } else {
-        saved = await this.allocator.markTagWritten(s.spoolId, side, s.createdAt, entry.oldUid)
+        saved = await this.allocator.markTagWritten(s.spoolId, side, s.createdAt, entry.oldUid, a)
       }
       if (!saved) throw new Error('Ledger mismatch')
+    } else if (tagRow.state !== (entry.warning ?? 'WRITTEN') || tagRow.writtenAt === null) {
+      this.isolate()
+      throw new Error('Missing verified assignment')
     }
+    // The next side is durable before removing the only external receipt.
     if (this.journal) {
-      await this.journal.delete('verified')
-      await this.journal.flush()
+      try {
+        const raw = await this.journal.get('verified', '') as string
+        if (raw) {
+          if (!sameReceipt(JSON.parse(raw) as VerifiedWrite, entry)) {
+            this.isolate()
+            throw new Error('Journal changed')
+          }
+          await this.journal.delete('verified')
+        }
+        await this.journal.flush()
+      } catch (error) {
+        throw new Error('Journal cleanup failed')
+      }
+    }
+    if (a.phase === Phase.Completed && !await this.repository.closeSession(a.allocationRef, a.sessionId)) {
+      throw new Error('Session cleanup failed')
     }
     this.outstanding = undefined
+    this.active = a.phase === Phase.Completed ? undefined : a
+    this.project(a, a.phase)
+    this.session.statusNotice = entry.warning ?? 'Success'
+    this.session.revision++
   }
 
-  private async recordVerified(active: ActiveSpool, side: number, uid: string,
-    physicalUid: string, warning?: WriteProgress): Promise<void> {
-    if (uid !== (active.plan?.tags[side - 1].dump.uidHex ?? physicalUid)) throw new Error('UID mismatch')
-    const record: StoredSpool = {
-      spoolId: active.spoolId, protocolId: active.ecosystem, variantId: active.variantId, status: 'ACTIVE',
-      tagCount: side, accessMode: active.ecosystem === Eco.AMS_COMPATIBLE ? active.accessMode : '',
-      createdAt: Date.now(), emptiedAt: null, note: null,
-      remainingWeightG: active.remaining
+  private async persistFlight(a: ActiveSessionRecord, token: TapPermit): Promise<void> {
+    if (!this.current(token)) throw new Error('Cancelled')
+    if (this.mutating || this.flightPersisted) return
+    const pending = JSON.parse(JSON.stringify(a)) as ActiveSessionRecord
+    // The allocation is IN_FLIGHT on disk, but the execution permit remains revocable.
+    pending.phase = Phase.Preparing
+    const ok = a.params.ecosystemId === Eco.AMS_COMPATIBLE ?
+      await this.allocator.markProgress(a.allocationRef, a.sideIndex, 'IN_FLIGHT', undefined, pending) :
+      await this.repository.recordProtocolTag(this.spool(a), a.targetIdentity ?? '', a.params.spoolWeightG, pending, true)
+    if (!ok) throw new Error('Cannot persist write')
+    this.flightPersisted = true
+    if (!this.current(token)) throw new Error('Cancelled')
+  }
+
+  private async dispatchWrite(a: ActiveSessionRecord, token: TapPermit, v: FilamentVariant,
+    settings: AppSettings, confirmedUid?: string): Promise<Outcome> {
+    const p = a.params
+    const eco = p.ecosystemId
+    const side = a.sideIndex
+    const confirmation = a.overwriteContext
+    if (confirmation && confirmation.expires < Date.now()) {
+      a.overwriteContext = undefined
+      a.phase = a.firstUid ? Phase.AwaitingSideTwo : Phase.Idle
+      return failed('Confirmation expired')
+    }
+    if (confirmedUid && confirmation?.uid !== confirmedUid) return failed('Confirm this tag first')
+    const info = await this.waitForTag(token, eco)
+    if (!this.current(token)) return failed('Cancelled')
+    if (!info) return { status: WriteStatus.ReaderUnavailable, detail: this.readerFailure }
+    let uid: string
+    if (canIUse('SystemCapability.Communication.NFC.Tag')) uid = hex(new Uint8Array(info.uid))
+    else return failed('NFC unavailable')
+    if (uid === a.firstUid || (a.resumeUids && !a.resumeUids.includes(uid))) return failed('Wrong tag')
+    if (confirmation && (confirmation.uid !== uid || confirmation.expires < Date.now())) {
+      return failed('Confirmation expired or tag changed')
+    }
+    const confirmed = !!confirmedUid && confirmedUid === uid
+    const config: MultiProtocolWriteConfig = {
+      isCurrent: () => this.current(token),
+      beforeWrite: () => this.persistFlight(a, token),
+      commitRf: () => {
+        if (this.mutating) return
+        if (!this.current(token) || !this.flightPersisted ||
+          (confirmed && confirmation && confirmation.expires < Date.now())) throw new Error('Cancelled')
+        this.mutating = true
+        a.phase = Phase.CommittingRf
+        this.session.setPhase(Phase.CommittingRf)
+      },
+      allowOverwriteNonBlank: confirmed, expectedDigest: confirmed ? confirmation?.digest : undefined,
+      ecosystem: eco, variant: profile(v), customWeightG: p.spoolWeightG, dualTagCount: a.totalSides,
+      remainingWeightG: p.remainingWeightG, serialNumber: a.serial
+    }
+    if (!a.resumeUids) {
+      a.originalUid = uid
+      a.previousUid = confirmed ? uid : undefined
+    }
+    a.targetIdentity = uid
+    if (eco === Eco.AMS_COMPATIBLE) {
+      if (!a.allocationRef) {
+        const allocation = await this.allocator.planAndReserveSpool(v, a.totalSides, accessMode(settings), {
+          preferredWeightG: p.spoolWeightG, protocolId: eco, tagType: p.tagType,
+          session: a, isCurrent: config.isCurrent
+        })
+        if (!this.current(token)) return failed('Cancelled')
+        if (allocation.kind !== 'READY') throw new Error(allocation.kind)
+      }
+      const rows = await this.repository.listSpools()
+      if (!this.current(token)) return failed('Cancelled')
+      const row = rows.find((r: SpoolWithAllocations) => r.spool.spoolId === a.allocationRef)
+      const entry = row?.allocations.find((t: TagAllocation) => t.side === side)
+      if (!entry || row?.session?.operationId !== token.operationId ||
+        (entry.state !== 'RESERVED' && !a.resumeUids)) return failed('Missing assignment')
+      const dump = this.dumps.readDump(entry.dumpIndex)
+      if (dump.uidHex !== entry.uidHex) return failed('Catalog UID mismatch')
+      a.targetIdentity = entry.uidHex
+      config.amsSession = {
+        isCurrent: config.isCurrent, beforeWrite: config.beforeWrite,
+        allowOverwriteUsedCuid: confirmed, expectedDigest: config.expectedDigest,
+        resumeUidHex: a.resumeUids?.[0], resumeUidCandidates: a.resumeUids,
+        data48: dump.rawBytes768, accessMode: accessMode(settings),
+        tagType: p.tagType === 'FUID' ? TagTargetType.FUID : TagTargetType.CUID
+      }
+    }
+    if (!this.current(token)) return failed('Cancelled')
+    const result = await this.bridge.dispatch(info, eco, config)
+    if (!this.current(token) || !(result instanceof MultiProtocolWriteOutcome)) return failed('Cancelled')
+    if (result.status === WriteStatus.RequiresOverwriteConfirmation && result.digest && !this.mutating) {
+      a.overwriteContext = { uid: uid, digest: result.digest, expires: Date.now() + 60000 }
+      a.phase = Phase.ConfirmOverwrite
+      const saved = eco === Eco.AMS_COMPATIBLE ? await this.repository.saveSession(a) :
+        await this.repository.recordProtocolTag(this.spool(a), uid, p.spoolWeightG, a, true)
+      if (!this.current(token)) return failed('Cancelled')
+      if (!saved) throw new Error('Confirmation not saved')
+      return { status: result.status, uidHex: uid }
+    }
+    // A fully programmed FUID can verify on retap without another write command.
+    const verifiedRetap = this.flightPersisted && !!a.resumeUids && result.ams?.recoveredFromTear &&
+      result.ams.phase === 'Completed' && result.uidHex === a.targetIdentity && result.status === WriteStatus.Success
+    if (!this.mutating && !verifiedRetap) {
+      return { status: result.status === WriteStatus.Success ? WriteStatus.Error : result.status, detail: result.detail }
+    }
+    a.overwriteContext = undefined
+    if (result.ams?.uidUnchangedReadOnlyBlock0 && !a.resumeUids) {
+      const previous = JSON.parse(JSON.stringify(a)) as ActiveSessionRecord
+      previous.phase = a.firstUid ? Phase.AwaitingSideTwo : Phase.Idle
+      if (await this.repository.releaseUnburnedInFlight(a.allocationRef, side, previous)) a.phase = previous.phase
+    } else if (result.ams?.updatedSession) {
+      const retry = result.ams.updatedSession
+      a.resumeUids = retry.resumeUidCandidates ?? (retry.resumeUidHex ? [retry.resumeUidHex] : [])
+      if (a.resumeUids.length) {
+        a.phase = Phase.AwaitingRetapSameTag
+        if (!await this.allocator.markProgress(a.allocationRef, side, 'TEAR_PENDING', undefined, a)) {
+          a.phase = Phase.SafetyStopped
+        }
+      }
+    }
+    const warning: WriteProgress | undefined = result.status === WriteStatus.LeakyCuidStopped ? 'LEAKY_WRITTEN' :
+      result.status === WriteStatus.SelfTestInconclusive ? 'SELF_TEST_PENDING' : undefined
+    if ((!warning && result.status !== WriteStatus.Success) || !result.uidHex || result.uidHex !== a.targetIdentity) {
+      return { status: result.status === WriteStatus.Success ? WriteStatus.Error : result.status, detail: result.detail }
     }
     const receipt: VerifiedWrite = {
-      record: record, uid: uid, weight: active.weight, oldUid: active.oldUid, warning: warning
+      record: this.spool(a), uid: result.uidHex, weight: p.spoolWeightG, oldUid: a.previousUid,
+      warning: warning, sessionId: a.sessionId, operationId: a.operationId
     }
     this.outstanding = receipt
-    if (this.journal) {
-      await this.journal.put('verified', JSON.stringify(receipt))
-      await this.journal.flush()
+    this.session.setPhase(Phase.ReconcilingLedger)
+    try {
+      await this.commitVerified(receipt)
+    } catch {
+      return { status: WriteStatus.WrittenLedgerFailed, uidHex: result.uidHex }
     }
-    await this.commitVerified(receipt)
-    active.retry = undefined
-    active.oldUid = undefined
-    if (!warning && side < active.count) active.firstUid = uid
-    else await this.releaseWrite()
+    const outcome: Outcome = { status: result.status, uidHex: result.uidHex }
+    try {
+      outcome.record = (await this.ledger()).find((r: SpoolRecord) => r.spoolId === a.allocationRef)
+    } catch {
+      hilog.warn(0, 'SpoolRuntime', 'Ledger refresh failed')
+    }
+    return outcome
   }
 
   async write(request: WriteRequest): Promise<Outcome> {
-    const eco = request.settings.selectedEcosystemId
-    if (eco === Eco.SNAPMAKER_U1) return { status: WriteStatus.ReadOnly }
-    if (this.busy) return failed('Busy')
-    // Retry any pending verified receipt before rejecting; never issue a second RF write.
+    if (this.permit || !this.foreground || this.isolated || this.session.phase === Phase.SafetyStopped) return failed('Busy')
     if (this.outstanding) {
+      const replay = this.acquire('write', this.active)
+      if (!replay) return failed('Busy')
+      this.session.setPhase(Phase.ReconcilingLedger)
       try {
-        await this.commitVerified(this.outstanding)
+        await this.commitVerified()
+        return failed('Previous write reconciled')
       } catch {
         return { status: WriteStatus.WrittenLedgerFailed }
+      } finally {
+        this.finishReader(replay)
       }
     }
+    const eco = request.settings.selectedEcosystemId
+    if (eco === Eco.SNAPMAKER_U1) return { status: WriteStatus.ReadOnly }
     const v = this.variants.get(request.variant.id)
-    const side = request.tagIndex
     const count = request.dualTagCount
-    if (!v || (side !== 1 && side !== 2) || side > count ||
-      !(count === 1 || (count === 2 && ecosystemMetadata(eco).supportsDualTag))) return failed('Invalid request')
-    if (this.active?.confirmation && this.active.confirmation.expires < Date.now()) {
-      this.active.confirmation = undefined
-      if (!this.active.firstUid && !this.active.retry) {
-        await this.releaseWrite()
-      }
-    }
-    const previous = this.active
-    if (request.confirmedUid && previous?.confirmation?.uid !== request.confirmedUid) return failed('Confirm this tag first')
-    if (side === 2 && !previous?.firstUid) return failed('No first tag')
-    if (previous && (previous.ecosystem !== eco || previous.firstUid !== request.previousUid ||
-      previous.variantId !== v.id || previous.weight !== request.customWeightG || previous.count !== count ||
-      previous.remaining !== request.remainingWeightG ||
-      previous.tagType !== request.settings.tagType || previous.accessMode !== request.settings.cuidAccessMode ||
-      side !== (previous.firstUid ? 2 : 1))) return failed('Write session changed')
-    this.busy = true
-    const token = this.generation
-    const tapToken = this.tapCancelToken
+    if (!v || ![0, 1, 2, 3].includes(request.sourceTab ?? 0) || !(count === 1 || (count === 2 && ecosystemMetadata(eco).supportsDualTag)) ||
+      !Number.isInteger(request.customWeightG) || request.customWeightG <= 0) return failed('Invalid request')
+    const a = this.active ?? this.newSession(request)
+    if (!this.matches(a, request)) return failed('Write session changed')
+    if (request.settings.cuidAccessMode === 'FULL_LOCK_07878F') return failed('Unsupported access mode')
+    const settings = uiSettings(request.settings)
+    const token = this.acquire('write', a)
+    if (!token) return failed('Busy')
+    this.active = a
+    this.session.statusNotice = ''
     try {
-      const info = await this.waitForTag(eco)
-      if (!info && this.readerFailure) return { status: WriteStatus.ReaderUnavailable, detail: this.readerFailure }
-      if (!info || token !== this.generation || tapToken !== this.tapCancelToken) return failed('Cancelled')
-      const physicalUid = hex(new Uint8Array(info.uid))
-      if (physicalUid === previous?.firstUid) return failed('Use a different tag')
-      if (previous?.retry) {
-        const candidates = previous.retry.resumeUidCandidates
-        const uidMatches = candidates && candidates.length > 0
-          ? candidates.includes(physicalUid)
-          : physicalUid === previous.retry.resumeUidHex
-        if (!uidMatches) return failed('Retap the same tag')
-      }
-      const confirmation = previous?.confirmation
-      if (request.confirmedUid && (!confirmation || confirmation.uid !== physicalUid ||
-        confirmation.expires < Date.now())) {
-        if (previous && confirmation && confirmation.expires < Date.now()) {
-          previous.confirmation = undefined
-        }
-        return failed('Confirmation expired or tag changed')
-      }
-      const confirmed = request.confirmedUid === physicalUid && confirmation !== undefined
-      const active = previous ?? await this.beginWrite(request, v)
-      this.active = active
-      active.confirmation = undefined
-      const config: MultiProtocolWriteConfig = {
-        isCurrent: () => token === this.generation,
-        allowOverwriteNonBlank: confirmed, expectedDigest: confirmed ? confirmation?.digest : undefined,
-        ecosystem: eco, variant: profile(v), customWeightG: active.weight, dualTagCount: count,
-        remainingWeightG: request.remainingWeightG, serialNumber: active.serial
-      }
-      if (active.plan) {
-        const entry = active.plan.tags[side - 1].dump
-        const dump = this.dumps.readDump(entry.dumpIndex)
-        if (dump.uidHex !== entry.uidHex) return failed('Catalog UID mismatch')
-        config.amsSession = active.retry ?? {
-          allowOverwriteUsedCuid: confirmed, expectedDigest: config.expectedDigest,
-          data48: dump.rawBytes768, accessMode: accessMode(request.settings),
-          tagType: active.tagType === 'FUID' ? TagTargetType.FUID : TagTargetType.CUID
-        }
-        config.amsSession.beforeWrite = async (): Promise<void> => {
-          if (token !== this.generation || !await this.allocator.markProgress(active.spoolId, side, 'IN_FLIGHT') ||
-            token !== this.generation) throw new Error('Cannot start write')
-          if (confirmed) active.oldUid = physicalUid
-        }
-      }
-      if (token !== this.generation) return failed('Cancelled')
-      // The registered AMS adapter runs AmsWriteEngine, including its readback verification.
-      const result = await this.bridge.dispatch(info, eco, config)
-      if (!(result instanceof MultiProtocolWriteOutcome)) return failed('Reader unavailable')
-      if (result.status === WriteStatus.RequiresOverwriteConfirmation && result.digest) {
-        active.confirmation = { uid: physicalUid, digest: result.digest, expires: Date.now() + 60000 }
-        return { status: result.status, uidHex: physicalUid }
-      }
-      if (result.ams?.uidUnchangedReadOnlyBlock0 && active.plan) {
-        await this.allocator.releaseUnburnedInFlight(active.spoolId, side)
-      }
-      if (result.ams?.updatedSession) {
-        active.retry = result.ams.updatedSession
-        await this.allocator.markProgress(active.spoolId, side, 'TEAR_PENDING')
-      }
-      const warning: WriteProgress | undefined = result.status === WriteStatus.LeakyCuidStopped ? 'LEAKY_WRITTEN' :
-        result.status === WriteStatus.SelfTestInconclusive ? 'SELF_TEST_PENDING' : undefined
-      if ((!warning && result.status !== WriteStatus.Success) || !result.uidHex) {
-        return { status: result.status, detail: result.detail }
-      }
-      try {
-        await this.recordVerified(active, side, result.uidHex, physicalUid, warning)
-      } catch {
-        await this.releaseWrite()
-        return { status: warning ? result.status : WriteStatus.WrittenLedgerFailed, uidHex: result.uidHex }
-      }
-      if (warning) return { status: result.status, uidHex: result.uidHex }
-      const outcome: Outcome = { status: WriteStatus.Success, uidHex: result.uidHex }
-      try {
-        outcome.record = (await this.ledger()).find((r: SpoolRecord) => r.spoolId === active.spoolId)
-      } catch {
-        hilog.warn(0, 'SpoolRuntime', 'Verified write saved, ledger refresh failed')
-      }
+      const outcome = await this.dispatchWrite(a, token, v, settings, request.confirmedUid)
+      this.session.statusNotice = outcome.status === WriteStatus.ReaderUnavailable ?
+        outcome.detail ?? outcome.status : outcome.status
       return outcome
     } catch (e) {
+      this.session.statusNotice = WriteStatus.Error
       return failed((e as Error).message)
     } finally {
-      this.finishReader()
-      if (token !== this.generation || (!this.active?.firstUid && !this.active?.retry && !this.active?.confirmation)) await this.releaseWrite()
+      try {
+        if (!this.outstanding && this.active === a) {
+          // An interrupted persistence may have succeeded. Never infer that a missing
+          // receipt or a revoked handle means the allocation is free.
+          if (a.phase === Phase.CommittingRf || (this.flightPersisted && !this.mutating)) {
+            a.phase = Phase.SafetyStopped
+            a.overwriteContext = undefined
+          }
+          if (a.phase === Phase.Idle) {
+            if (!await this.release(a)) throw new Error('Release failed')
+            this.active = undefined
+          }
+          this.project(a, a.phase)
+        }
+      } catch {
+        a.phase = Phase.SafetyStopped
+        this.project(a, Phase.SafetyStopped)
+      } finally {
+        this.finishReader(token)
+      }
     }
   }
 
   async ledger(): Promise<SpoolRecord[]> {
-    if (this.outstanding) {
+    if (this.outstanding && !this.isolated) {
       try {
-        await this.commitVerified(this.outstanding)
+        await this.commitVerified()
       } catch {
         // Keep outstanding receipt for next retry while still returning current RDB rows.
       }
@@ -686,6 +1024,7 @@ export class SpoolSnapTapRuntime implements SpoolActions {
       const verified = row.allocations.filter((a: TagAllocation) => a.state === 'WRITTEN')
       const pending = row.allocations.filter((a: TagAllocation) => a.state === 'IN_FLIGHT' ||
         a.state === 'TEAR_PENDING' || a.state === 'LEAKY_WRITTEN' || a.state === 'SELF_TEST_PENDING')
+      if (!row.allocations.length) continue
       if (!verified.length && !pending.length && row.spool.status !== 'EMPTY') continue
       const s = row.spool
       const v = this.variants.get(s.variantId)

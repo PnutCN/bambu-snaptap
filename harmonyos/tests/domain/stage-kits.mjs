@@ -22,7 +22,11 @@ export const common = {}
 export const window = {
   AvoidAreaType: { TYPE_SYSTEM: 0, TYPE_CUTOUT: 1, TYPE_NAVIGATION_INDICATOR: 4 }
 }
+export const LengthMetrics = { vp: value => value }
+export const AppStorageV2 = { connect: (_type, _key, create) => create() }
 export const display = {
+  FoldStatus: { FOLD_STATUS_HALF_FOLDED: 3 },
+  getDisplayByIdSync() { return this.getDefaultDisplaySync() },
   isFoldable() { return false },
   getFoldStatus() { return 0 },
   getDefaultDisplaySync() { return { rotation: 0 } },

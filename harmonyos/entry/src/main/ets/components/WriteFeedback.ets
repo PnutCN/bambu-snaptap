@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { audio } from '@kit.AudioKit'
+import type { audio } from '@kit.AudioKit'
 import { deviceInfo } from '@kit.BasicServicesKit'
 
 export function sliderHapticsAvailable(): boolean {
@@ -30,7 +30,8 @@ let confirmationPlaying: boolean = false
 // (on('writeData') + AudioDataCallbackResult, zero deprecated AudioRenderer.write usage).
 // Audio errors never change the RF outcome.
 export async function playConfirmation(): Promise<void> {
-  if (confirmationPlaying || !canIUse('SystemCapability.Multimedia.Audio.Renderer')) {
+  if (confirmationPlaying || !canIUse('SystemCapability.Multimedia.Audio.Core') ||
+    !canIUse('SystemCapability.Multimedia.Audio.Renderer')) {
     return
   }
   confirmationPlaying = true
@@ -38,15 +39,16 @@ export async function playConfirmation(): Promise<void> {
   let timeoutId: number = -1
   let writeCallback: ((buffer: ArrayBuffer) => audio.AudioDataCallbackResult) | undefined
   try {
-    renderer = await audio.createAudioRenderer({
+    const sound = await import('@kit.AudioKit')
+    renderer = await sound.audio.createAudioRenderer({
       streamInfo: {
-        samplingRate: audio.AudioSamplingRate.SAMPLE_RATE_48000,
-        channels: audio.AudioChannel.CHANNEL_1,
-        sampleFormat: audio.AudioSampleFormat.SAMPLE_FORMAT_S16LE,
-        encodingType: audio.AudioEncodingType.ENCODING_TYPE_RAW
+        samplingRate: sound.audio.AudioSamplingRate.SAMPLE_RATE_48000,
+        channels: sound.audio.AudioChannel.CHANNEL_1,
+        sampleFormat: sound.audio.AudioSampleFormat.SAMPLE_FORMAT_S16LE,
+        encodingType: sound.audio.AudioEncodingType.ENCODING_TYPE_RAW
       },
       rendererInfo: {
-        usage: audio.StreamUsage.STREAM_USAGE_NOTIFICATION,
+        usage: sound.audio.StreamUsage.STREAM_USAGE_NOTIFICATION,
         rendererFlags: 0
       }
     })
@@ -68,7 +70,7 @@ export async function playConfirmation(): Promise<void> {
         completed = true
         resolveDone?.()
         resolveDone = undefined
-        return audio.AudioDataCallbackResult.INVALID
+        return sound.audio.AudioDataCallbackResult.INVALID
       }
       const target = new Uint8Array(buffer)
       const remaining = pcmBytes.byteLength - offset
@@ -83,7 +85,7 @@ export async function playConfirmation(): Promise<void> {
         resolveDone?.()
         resolveDone = undefined
       }
-      return audio.AudioDataCallbackResult.VALID
+      return sound.audio.AudioDataCallbackResult.VALID
     }
 
     renderer.on('writeData', writeCallback)
@@ -92,14 +94,14 @@ export async function playConfirmation(): Promise<void> {
       timeoutId = setTimeout(() => resolve(), 600)
     })
     await Promise.race([donePromise, timeoutPromise])
-    if (completed && renderer.state === audio.AudioState.STATE_RUNNING) {
+    if (completed && renderer.state === sound.audio.AudioState.STATE_RUNNING) {
       try {
         await renderer.drain()
       } catch {
         // Ignore drain failures if audio focus was interrupted.
       }
     }
-    if (renderer.state === audio.AudioState.STATE_RUNNING || renderer.state === audio.AudioState.STATE_PAUSED) {
+    if (renderer.state === sound.audio.AudioState.STATE_RUNNING || renderer.state === sound.audio.AudioState.STATE_PAUSED) {
       try {
         await renderer.stop()
       } catch {

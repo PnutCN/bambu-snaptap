@@ -2,7 +2,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { tag, nfcController } from './stage-kits.mjs'
+import { UiServices } from '../../entry/src/main/ets/components/UiModels.ets'
+import { WindowLayoutState } from '../../entry/src/main/ets/theme/WindowLayoutStore.ets'
+import { resolveHoverLayout, resolveModalHost } from '../../entry/src/main/ets/theme/BreakpointSystem.ets'
+import { tag, nfcController, display, deviceInfo } from './stage-kits.mjs'
 import EntryAbility from '../../entry/src/main/ets/entryability/EntryAbility.ets'
 
 const config = name => JSON.parse(readFileSync(new URL('../../' + name, import.meta.url)))
@@ -61,17 +64,18 @@ test('Reader registers only on demand, drops stale events and detaches on destru
   t.mock.method(nfcController, 'on', (type, cb) => { assert.equal(type, 'nfcStateChange'); stateChange = cb })
   t.mock.method(nfcController, 'off', (type, cb) => { assert.equal(cb, stateChange) })
   ability.runtime = { onTagDiscovered: info => received.push(info), readerUnavailable: reason => errors.push(reason),
-    cancel() {}, unbind() {} }
+    resumeForeground() {}, pauseForBackground() {}, unbind() {} }
   ability.onForeground()
   assert.equal(registrations.length, 0)
   ability.onForeground()
   ability.onForeground()
   assert.equal(registrations.length, 0)
-  ability.startReader()
+  const token = { owner: 'inspect', tapEpoch: 1 }
+  ability.startReader(token)
   assert.equal(errors.at(-1), 'NFC unavailable')
   stateChange(nfcController.NfcState.STATE_ON)
-  ability.startReader()
-  ability.startReader()
+  ability.startReader(token)
+  ability.startReader(token)
   const element = { bundleName: 'com.spoolsnaptap.harmony', moduleName: 'entry', abilityName: 'EntryAbility' }
   assert.equal(registrations.length, 1)
   assert.deepEqual(registrations[0].slice(0, 3), ['readerMode', element, [tag.NFC_A, tag.NFC_V]])
@@ -88,7 +92,7 @@ test('Reader registers only on demand, drops stale events and detaches on destru
   assert.equal(errors.at(-1), 'NFC off')
   ability.onBackground()
   ability.onForeground()
-  ability.startReader()
+  ability.startReader(token)
   dispatch(null, { uid: [9] })
   assert.deepEqual(received, [info])
   assert.equal(storage.size, 0)
@@ -98,4 +102,156 @@ test('Reader registers only on demand, drops stale events and detaches on destru
   registrations[1][3](null, info)
   assert.deepEqual(received, [info, info])
   assert.deepEqual(removals, [['readerMode', element], ['readerMode', element]])
+})
+
+function stage(t, sdk, density = 2) {
+  const ability = new EntryAbility()
+  const prior = deviceInfo.sdkApiVersion
+  deviceInfo.sdkApiVersion = sdk
+  const listeners = new Map()
+  const frames = []
+  const rect = {left:40,top:80,width:440*density,height:707*density}
+  const screen = {id:7,rotation:0,width:1000,height:1600}
+  const physical = {displayId:7,creaseRects:[]}
+  const live = {displayId:7,creaseRects:[]}
+  const posture = { status:3 }
+  const add = (event, cb) => {
+    assert.equal(listeners.has(event),false)
+    listeners.set(event,cb)
+  }
+  const remove = (event, cb) => {
+    assert.equal(listeners.get(event),cb)
+    listeners.delete(event)
+  }
+  const ui = {px2vp: px => px/density, getWindowWidthBreakpoint: () => 2, getWindowHeightBreakpoint: () => 0}
+  const win = {
+    getUIContext: () => ui,
+    getWindowProperties: () => ({displayId:7,windowRect:{...rect}}),
+    getWindowAvoidArea: type => ({topRect:{height:0},bottomRect:{height:type===4?36*density:0},
+      leftRect:{width:0},rightRect:{width:0}}),
+    async setWindowLayoutFullScreen() {}, async setWindowSystemBarProperties() {}, on:add,off:remove
+  }
+  screen.getLiveCreaseRegion = () => live
+  t.mock.method(display,'getDisplayByIdSync', () => screen)
+  t.mock.method(display,'getCurrentFoldCreaseRegion', () => physical)
+  t.mock.method(display,'isFoldable', () => true)
+  t.mock.method(display,'getFoldStatus', () => posture.status)
+  t.mock.method(display,'on',add)
+  t.mock.method(display,'off',remove)
+  UiServices.onWindowLayoutChanged = frame => frames.push(frame)
+  ability.attachWindowMetrics({getMainWindowSync: () => win})
+  t.after(() => {
+    ability.onWindowStageDestroy()
+    assert.equal(listeners.size,0)
+    deviceInfo.sdkApiVersion = prior
+    UiServices.onWindowLayoutChanged = undefined
+  })
+  return {ability,ui,screen,physical,live,rect,listeners,frames,posture}
+}
+
+for (const density of [1.5,3,3.5]) test('floating vp at density ' + density + ', unavailable frames and stale snapshots', t => {
+  const {ability,ui,rect,frames} = stage(t,12,density)
+  rect.width = 599.9*density
+  ability.refreshMainWindowMetrics()
+  const stable = frames.at(-1)
+  assert.ok(Math.abs(stable.winWidthVp-599.9)<1e-6)
+  assert.equal(stable.widthBp,'sm')
+  assert.equal(stable.heightBp,'md')
+  assert.equal(stable.safeBottomVp,36)
+  rect.width = 0
+  ability.refreshMainWindowMetrics()
+  rect.width = 610*density
+  ui.px2vp = () => { throw Error('unattached') }
+  ability.refreshMainWindowMetrics()
+  assert.equal(frames.at(-1),stable)
+  const store = new WindowLayoutState()
+  store.apply(stable)
+  store.apply(frames[0])
+  assert.equal(store.metrics,stable)
+})
+
+test('API 13 system breakpoints, moved window, coalesced events, listener cleanup and foreground', async t => {
+  const {ability,frames,listeners,rect,physical} = stage(t,13)
+  const initial = frames[0]
+  assert.deepEqual([initial.widthBp,initial.heightBp],['md','sm'])
+  assert.equal(listeners.size,5)
+  physical.creaseRects = [{left:0,top:680,width:1000,height:40}]
+  for (const event of ['windowSizeChange','windowRectChange','avoidAreaChange','foldStatusChange','foldDisplayModeChange']) {
+    listeners.get(event)()
+  }
+  await new Promise(resolve => setTimeout(resolve,5))
+  assert.equal(frames.length,2)
+  assert.equal(frames[1].foldCreaseBottomVp,350)
+  assert.equal(initial.foldCreaseBottomVp,0)
+  rect.top += 40
+  ability.onConfigurationUpdate({})
+  assert.equal(frames.at(-1).foldCreaseBottomVp,330)
+  ability.onForeground()
+  assert.equal(frames.length,4)
+  const stale = listeners.get('windowRectChange')
+  ability.onWindowStageDestroy()
+  stale()
+  await new Promise(resolve => setTimeout(resolve,5))
+  assert.equal(frames.length,4)
+  assert.equal(listeners.size,0)
+})
+
+for (const sdk of [12,14,20,26]) test('API ' + sdk + ' four rotations, live vs physical, XT2 and open modal handoff', t => {
+  const {ability,frames,screen,physical,live,posture} = stage(t,sdk)
+  const raw = {left:0,top:680,width:1000,height:40}
+  assert.equal(resolveModalHost(frames[0]),'bottom')
+  for (const [rotation,rect] of [[0,raw],[1,{left:680,top:0,width:40,height:1000}],
+    [2,{...raw,top:880}],[3,{left:880,top:0,width:40,height:1000}]]) {
+    screen.rotation = rotation
+    physical.creaseRects = [rect]
+    live.creaseRects = [raw]
+    ability.refreshMainWindowMetrics()
+    const m = frames.at(-1)
+    assert.equal(m.displayRotationDeg,rotation*90)
+    assert.equal(m.geometry.live,sdk>=20)
+    assert.equal(resolveModalHost(m),'hoverLower')
+    assert.equal(resolveHoverLayout(m,{left:6,top:22,width:420,height:500}).lowerStart,328)
+  }
+  for (const status of [13,21,22,23,1]) {
+    posture.status = status
+    ability.refreshMainWindowMetrics()
+    assert.equal(resolveModalHost(frames.at(-1)),'bottom')
+  }
+})
+
+test('tag.off invalidates its epoch immediately and retries before a new registration', t => {
+  const ability = new EntryAbility()
+  const seen = [], callbacks = [], failures = []
+  let stuck = true
+  t.mock.method(tag,'on',(_mode,_el,_tech,cb) => callbacks.push(cb))
+  t.mock.method(tag,'off',() => { if (stuck) throw Error('off') })
+  ability.runtime = {onTagDiscovered: info => seen.push(info), readerUnavailable: reason => failures.push(reason),
+    resumeForeground() {}, pauseForBackground() {}, unbind() {}}
+  ability.onCreate({})
+  ability.onForeground()
+  const old = {owner:'inspect',tapEpoch:1}
+  const current = {owner:'write',tapEpoch:2}
+  ability.startReader(old)
+  ability.stopReader(old)
+  callbacks[0](null,1)
+  ability.startReader(current)
+  assert.equal(callbacks.length,1)
+  assert.equal(failures.at(-1),'Reader cleanup pending')
+  stuck = false
+  ability.startReader(current)
+  ability.stopReader(old)
+  callbacks[0](null,2)
+  callbacks[1](null,3)
+  assert.deepEqual(seen,[3])
+  assert.equal(ability.readerCleanupPending,false)
+  ability.onWindowStageDestroy()
+})
+
+test('a single visible live hinge on a multi-axis panel does not imply tabletop mode', t => {
+  const {ability,frames,physical,live} = stage(t,26)
+  const rect = {left:0,top:680,width:1000,height:40}
+  physical.creaseRects = [rect,{...rect,top:900}]
+  live.creaseRects = [rect]
+  ability.refreshMainWindowMetrics()
+  assert.equal(resolveModalHost(frames.at(-1)),'bottom')
 })

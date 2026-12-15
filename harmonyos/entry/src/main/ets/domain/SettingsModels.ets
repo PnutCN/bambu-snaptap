@@ -69,31 +69,43 @@ export class HarmonyPreferencesSettingsStore implements SettingsStore {
   // Copy legacy manual rows once, using the existing settings handle. Never remove the
   // source until the separate ledger preferences have been flushed successfully.
   async migrateManualRecords(context: common.Context): Promise<void> {
-    const old = await this.prefs
-    const rows = await old.get('manual', []) as string[]
-    if (!rows.length) return
-    const target = await preferences.getPreferences(context, { name: 'spool_manual_records' })
-    const current = await target.get('manual', []) as string[]
-    const merged = current.concat(rows.filter((row: string) => !current.includes(row)))
-    await target.put('manual', merged)
-    await target.flush()
-    await old.delete('manual')
-    await old.flush()
+    try {
+      const old = await this.prefs
+      const rows = await old.get('manual', []) as string[]
+      if (!rows.length) return
+      const target = await preferences.getPreferences(context, { name: 'spool_manual_records' })
+      const current = await target.get('manual', []) as string[]
+      const merged = current.concat(rows.filter((row: string) => !current.includes(row)))
+      await target.put('manual', merged)
+      await target.flush()
+      await old.delete('manual')
+      await old.flush()
+    } catch (error) {
+      throw new Error('Manual migration failed: ' + (error as Error).message)
+    }
   }
 
   async getSettings(): Promise<AppSettings> {
-    const raw = await (await this.prefs).get('settings', '')
-    if (typeof raw !== 'string' || !raw) return defaultSettings()
     try {
-      return normalized(JSON.parse(raw) as AppSettings)
-    } catch {
-      return defaultSettings()
+      const raw = await (await this.prefs).get('settings', '')
+      if (typeof raw !== 'string' || !raw) return defaultSettings()
+      try {
+        return normalized(JSON.parse(raw) as AppSettings)
+      } catch {
+        return defaultSettings()
+      }
+    } catch (error) {
+      throw new Error('Unable to read settings')
     }
   }
 
   async saveSettings(value: AppSettings): Promise<void> {
-    const store = await this.prefs
-    await store.put('settings', JSON.stringify(normalized(value)))
-    await store.flush()
+    try {
+      const store = await this.prefs
+      await store.put('settings', JSON.stringify(normalized(value)))
+      await store.flush()
+    } catch (error) {
+      throw new Error('Unable to save settings')
+    }
   }
 }

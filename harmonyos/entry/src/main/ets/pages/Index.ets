@@ -2,12 +2,15 @@
 import { preferences } from '@kit.ArkData'
 import { HarmonyDesignTokens as D, sheetOptions } from '../theme/HarmonyDesignTokens'
 import { catalogPresentation, WritePhase as Phase, WriteSessionView } from '../app/WriteSession'
-import { barHeight, pageHorizontalMargin, resolveModalHost, resolveNavigationMode, useSideRailTabs } from '../theme/BreakpointSystem'
+import { pageHorizontalMargin, resolveModalHost, resolveNavigationMode, useSideRailTabs } from '../theme/BreakpointSystem'
 import type { WindowLayoutMetrics } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
 import { LedgerNotes, WriteIntents, writeDraftFor, writeSettingsFor, canAllocate, WriteStatus, WriteDraft, AppSettings, cloneSettings, defaults, FilamentVariant, HardwareState, PrinterEcosystem as Eco,
   SpoolRecord, UiServices, VariantCapacity } from '../components/UiModels'
-import { protocol } from '../components/Ecosystems'
+import { StudioHeader } from '../components/StudioHeader'
+import { Glyph, StudioGlyph } from '../components/StudioGlyph'
+import { hardwareStatus, statusOwner, StatusOwner } from '../components/StudioPresentation'
+import { resolveStudioLayout, StudioLayout } from '../theme/StudioLayout'
 import { OcrStatus } from '../vision/CoreVisionOcrService'
 import { SnapFrozenPayload, SnapTab } from '../components/SnapTab'
 import { CatalogTab } from '../components/CatalogTab'
@@ -17,11 +20,11 @@ import { EcosystemPickerSheet } from '../components/EcosystemPickerSheet'
 import { CandidateSheet } from '../components/CandidateSheet'
 import { playConfirmation } from '../components/WriteFeedback'
 import { TapWriteSheet } from '../components/TapWriteSheet'
-import { NfcHardwareGuardBanner } from '../components/NfcHardwareGuardBanner'
-import { CircularIconBtn, HoverSheetHost, SheetPanel } from '../components/Shared'
+import { DevicePanel } from '../components/NfcHardwareGuardBanner'
+import { HoverSheetHost, SheetPanel } from '../components/Shared'
 import { SettingsPage } from './SettingsPage'
 
-enum SpoolPanelKind { Ecosystems, Matches, Spool, Confirmation }
+enum SpoolPanelKind { Ecosystems, Matches, Spool, Confirmation, Device }
 
 @Entry
 @ComponentV2
@@ -55,6 +58,10 @@ struct Index {
   private returnToMatches: boolean = false
   private choosingForWrite: boolean = false
   private candidateMaterial: string = ''
+  private candidateScroll: number = 0
+  private deviceForWrite: boolean = false
+  private deviceCombined: boolean = false
+  private deviceColorOnly: boolean = false
   @Local private selection: FilamentVariant | undefined = undefined
   @Local private frozenPayload: SnapFrozenPayload = {
     candidates: [], status: OcrStatus.Empty, primaryHex: '', secondaryHex: '', ocrText: '', ocrOnly: false, pills: []
@@ -176,6 +183,12 @@ struct Index {
 
   private dismiss(): boolean {
     if (!this.canRoute(() => this.dismiss()) || !this.session.canDismissHost) return false
+    if (this.deviceForWrite && this.panel === SpoolPanelKind.Device) {
+      this.deviceForWrite = false
+      this.panel = SpoolPanelKind.Spool
+      this.setPanel(true)
+      return false
+    }
     if (this.choosingForWrite && this.panel === SpoolPanelKind.Ecosystems) {
       this.choosingForWrite = false
       this.panel = SpoolPanelKind.Spool
@@ -195,6 +208,7 @@ struct Index {
 
   private openSettings(): void {
     if (!this.canRoute(() => this.openSettings()) || !this.session.canEdit) return
+    this.returnToMatches = false
     this.setPanel(false)
     this.configuring = true
     this.syncStatusBar()
@@ -386,6 +400,7 @@ struct Index {
 
   private switchTab(index: number): void {
     if (!this.canRoute(() => this.switchTab(index))) return
+    this.returnToMatches = false
     this.setPanel(false)
     this.tab = index
     this.tabs.changeIndex(index)
@@ -408,10 +423,17 @@ struct Index {
 
   private resumeSession(): void {
     const p = this.session.params
-    if (!p || !this.session.isActive) return
+    if (!this.session.isActive || !this.canRoute(() => this.resumeSession())) return
+    if (!p) {
+      this.selection = undefined
+      this.panel = SpoolPanelKind.Spool
+      this.setPanel(true)
+      return
+    }
     this.selection = this.catalog.find((v: FilamentVariant) => v.id === p.variantId)
     this.selectionTab = p.sourceTab
     this.tab = p.sourceTab
+    this.tabs.changeIndex(p.sourceTab)
     this.writeSettings = cloneSettings(this.settings, {
       selectedEcosystemId: p.ecosystemId, tagType: p.tagType, cuidAccessMode: p.cuidAccessMode
     })
@@ -436,7 +458,7 @@ struct Index {
 
   private pick(variant: FilamentVariant, record?: SpoolRecord): void {
     if (!this.session.canSwitchSelection || this.draft.saving || record?.pendingUids) return
-    this.returnToMatches = this.showPanel && this.panel === SpoolPanelKind.Matches
+    if (this.panel !== SpoolPanelKind.Spool) this.returnToMatches = this.showPanel && this.panel === SpoolPanelKind.Matches
     this.browse(variant, record)
     this.panel = SpoolPanelKind.Spool
     this.setPanel(true)
@@ -485,7 +507,7 @@ struct Index {
       this.draft.count = count
     },
     chooseEcosystem: () => {
-      this.choosingForWrite = this.showPanel && this.panel === SpoolPanelKind.Spool
+      this.choosingForWrite = this.inlineCatalog() || (this.showPanel && this.panel === SpoolPanelKind.Spool)
       this.choose()
     },
     openSettings: () => this.openSettings(),
@@ -513,7 +535,17 @@ struct Index {
 
   @Builder
   sheet() {
-    if (this.panel === SpoolPanelKind.Confirmation) {
+    if (this.panel === SpoolPanelKind.Device) {
+      DevicePanel({ state: hardwareStatus(this.hardware, this.deviceForWrite ?
+        this.writeSettings.selectedEcosystemId : this.settings.selectedEcosystemId), workbench: this.deviceForWrite,
+        colorOnly: this.deviceColorOnly, combined: this.deviceCombined, close: () => this.dismiss(),
+        settings: () => this.openSettings(), choose: () => {
+          this.choosingForWrite = this.deviceForWrite
+          this.deviceForWrite = false
+          this.choose()
+        }, manual: () => this.switchTab(1),
+        retry: () => { this.checkHardware(); this.dismiss() } })
+    } else if (this.panel === SpoolPanelKind.Confirmation) {
       SheetPanel({ title: $r('app.string.confirm'), close: () => this.dismiss() }) {
         Text(this.confirmation).fontColor(D.ink)
         Button($r('app.string.confirm')).onClick(() => {
@@ -524,7 +556,7 @@ struct Index {
       }
     } else if (this.panel === SpoolPanelKind.Ecosystems) {
       EcosystemPickerSheet({
-        active: this.settings.selectedEcosystemId,
+        active: this.choosingForWrite ? this.writeSettings.selectedEcosystemId : this.settings.selectedEcosystemId,
         close: () => this.dismiss(),
         select: (eco: Eco) => {
           if (!this.session.canSwitchSelection || this.draft.saving) return
@@ -535,6 +567,7 @@ struct Index {
             return
           }
           this.settings = cloneSettings(this.settings, { selectedEcosystemId: eco })
+          if (this.tab === 1) this.writeSettings = writeSettingsFor(this.settings)
           this.saveSettings()
           this.setPanel(false)
         }
@@ -544,15 +577,13 @@ struct Index {
         payload: this.frozenPayload,
         initialMaterial: this.candidateMaterial,
         rememberMaterial: (material: string) => { this.candidateMaterial = material },
-        ecosystem: this.settings.selectedEcosystemId,
-        catalogCount: this.catalog.length,
-        capacities: this.capacities,
-        variantsById: this.variantMap(),
+        initialOffset: this.candidateScroll,
+        rememberOffset: (y: number) => { this.candidateScroll = y },
         pick: (v: FilamentVariant) => this.pick(v),
         manual: () => this.switchTab(1),
         close: () => this.dismiss()
       })
-    } else if (!this.selection && this.session.phase === Phase.SafetyStopped) {
+    } else if (!this.selection && this.session.isActive) {
       SheetPanel({ title: $r('app.string.write_safety_stop'), close: () => this.dismiss() }) {
         Text($r('app.string.unknown_write')).fontColor(D.dangerText)
         Button($r('app.string.confirm')).onClick(async () => {
@@ -561,6 +592,7 @@ struct Index {
       }
     } else if (this.selection) {
       TapWriteSheet({
+        device: () => this.device(false, false, true),
         variant: this.selection,
         settings: this.writeSettings,
         intents: this.intents, session: this.session, draft: this.draft, hardware: this.hardware,
@@ -570,78 +602,80 @@ struct Index {
     }
   }
 
-  @Builder
-  structuredHeaderBar() {
-    Row({ space: 10 }) {
-      Text(this.currentPageTitle())
-        .fontSize(this.layout.widthBp === 'xs' ? 18 : D.pageTitle)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(D.ink)
-        .layoutWeight(1)
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
+  @Computed
+  get studio(): StudioLayout {
+    return resolveStudioLayout(this.layout.metrics, undefined, UiServices.appearance.fontScale)
+  }
 
-      Row({ space: 4 }) {
-        Text(protocol(this.settings.selectedEcosystemId).badge)
-          .fontSize(12)
-          .fontWeight(600)
-          .fontColor(D.brandText)
-          .maxLines(1)
-          .maxFontScale(1.2)
-        Image($r('app.media.chevron_down')).width(14).height(14).fillColor(D.brandText)
-      }
-      .constraintSize({ minHeight: 36 })
-      .padding({ left: 12, right: 10, top: 6, bottom: 6 })
-      .backgroundColor(D.brandTint)
-      .borderRadius(D.pill)
-      .responseRegion({ x: 0, y: -6, width: '100%', height: 48 })
-      .onClick(() => this.choose())
+  private owner(): StatusOwner {
+    return statusOwner({ tab: this.tab, hardware: this.hardware, ecosystem: this.settings.selectedEcosystemId,
+      activeSession: this.session.isActive, modal: this.showPanel,
+      workbench: this.inlineCatalog() && this.selectionTab === 1 && !!this.selection })
+  }
 
-      CircularIconBtn({
-        icon: $r('app.media.settings'),
-        iconColor: D.ink,
-        bgColor: D.card,
-        ringColor: D.divider,
-        label: $r('app.string.settings'),
-        btnSize: 40,
-        iconSize: 20,
-        action: () => this.openSettings()
-      })
-    }
-    .width('100%')
-    .padding({
-      left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
-      right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
-      top: this.session.isActive && !this.showPanel && !this.inlineCatalog() ? 12 : Math.max(12, this.layout.safeTopVp + 6),
-      bottom: 8
-    })
+  private resumeLabel(): ResourceStr {
+    if (this.owner() !== 'resume') return ''
+    if (this.session.phase === Phase.AwaitingSideTwo) return $r('app.string.resume_second')
+    if (this.session.phase === Phase.AwaitingRetapSameTag) return $r('app.string.resume_retap')
+    return $r('app.string.resume_session')
+  }
+
+  private device(combined: boolean, colorOnly: boolean, workbench: boolean = false): void {
+    if (this.session.isActive || !this.canRoute(() => this.device(combined, colorOnly, workbench))) return
+    this.snapMore = false
+    this.deviceForWrite = workbench
+    this.deviceCombined = combined
+    this.deviceColorOnly = colorOnly
+    this.panel = SpoolPanelKind.Device
+    this.setPanel(true)
+  }
+
+  private customHost(): boolean {
+    return !!this.studio.hover || this.studio.mode === 'SmallSquare' || this.studio.mode === 'ShortLandscape'
   }
 
   @Builder
-  tabLabel(index: number, icon: Resource, label: Resource) {
-    Flex({
-      direction: resolveNavigationMode(this.layout.metrics) === 'horizontal' ? FlexDirection.Row : FlexDirection.Column,
-      alignItems: ItemAlign.Center, justifyContent: FlexAlign.Center
-    }) {
-      Image(icon)
-        .width(22)
-        .height(22)
-        .fillColor(index === this.tab
-          ? (this.isImmersiveTab() ? D.cameraBrand : D.brandText)
-          : (this.isImmersiveTab() ? '#99FFFFFF' : D.muted))
-      Text(label)
-        .margin({ left: resolveNavigationMode(this.layout.metrics) === 'horizontal' ? 8 : 0 })
-        .fontSize(resolveNavigationMode(this.layout.metrics) === 'horizontal' ? 14 : 11)
-        .fontWeight(index === this.tab ? 600 : FontWeight.Regular)
-        .fontColor(index === this.tab
-          ? (this.isImmersiveTab() ? D.cameraBrand : D.brandText)
-          : (this.isImmersiveTab() ? '#99FFFFFF' : D.muted))
-        .maxLines(1)
-        .maxFontScale(1.15)
-    }
-    .width('100%')
-    .height(useSideRailTabs(this.layout.metrics) ? 68 : barHeight(this.layout.metrics))
-    .padding({ bottom: useSideRailTabs(this.layout.metrics) ? 0 : this.layout.safeBottomVp })
+  structuredHeaderBar() {
+    StudioHeader({ title: this.currentPageTitle(), ecosystem: this.settings.selectedEcosystemId,
+      available: this.studio.content.width - this.studio.margin * 2, headerHeight: this.studio.header,
+      workbenchLocked: this.session.isActive && this.owner() === 'workbench',
+      state: hardwareStatus(this.hardware, this.settings.selectedEcosystemId), showStatus: this.owner() === 'header',
+      resumeLabel: this.resumeLabel(), resume: () => this.resumeSession(), device: (combined: boolean) => this.device(combined, false),
+      choose: () => this.choose(), settings: () => this.openSettings() })
+      .padding({ top: this.layout.safeTopVp + (this.studio.hover?.interactionTop ?? 0),
+        left: this.studio.margin + this.layout.safeLeftVp, right: this.studio.margin + this.layout.safeRightVp })
+  }
+
+  private tabTint(index: number): ResourceColor {
+    if (this.isImmersiveTab()) return index === this.tab ? D.cameraBrand : D.cameraMuted
+    return index === this.tab ? D.brandText : D.muted
+  }
+
+  private indicator(index: number): ResourceColor {
+    return index === this.tab ? (this.isImmersiveTab() ? '#103B2F' : D.brandTint) : Color.Transparent
+  }
+
+  @Builder
+  tabLabel(index: number, icon: Glyph, label: Resource) {
+    Column() {
+      if (resolveNavigationMode(this.layout.metrics) === 'horizontal') {
+        Row({ space: 8 }) {
+          StudioGlyph({ icon: icon, diameter: this.studio.bar < 56 ? 20 : 24, selected: index === this.tab, tint: this.tabTint(index) })
+          Text(label).fontSize(D.micro).fontWeight(FontWeight.Medium).fontColor(this.tabTint(index))
+        }.padding({ left: 12, right: 12, top: 6, bottom: 6 }).borderRadius(D.pill).backgroundColor(this.indicator(index))
+      } else {
+        Column({ space: this.studio.rail ? 4 : 2 }) {
+          Stack() {
+            StudioGlyph({ icon: icon, diameter: this.studio.mode === 'SmallSquare' ? 20 : 24,
+              selected: index === this.tab, tint: this.tabTint(index) })
+          }.width(this.studio.rail ? 56 : 48).height(this.studio.rail ? 32 : this.studio.bar < 56 ? 24 : 28)
+            .borderRadius(D.pill).backgroundColor(this.indicator(index))
+          Text(label).fontSize(D.micro).fontWeight(FontWeight.Medium).fontColor(this.tabTint(index))
+        }
+      }
+    }.width('100%').height(this.studio.rail ? 72 : this.studio.bar + this.layout.safeBottomVp)
+      .justifyContent(FlexAlign.Center).padding({ bottom: this.studio.rail ? 0 : this.layout.safeBottomVp })
+      .accessibilityGroup(true).accessibilityText(label)
   }
 
   @Builder
@@ -654,7 +688,8 @@ struct Index {
       TabContent() {
         SnapTab({
           active: this.foreground && this.tab === 0 && !this.configuring,
-          paused: this.showPanel, capacities: this.capacities,
+          paused: this.showPanel, resumeLabel: this.resumeLabel(), resume: () => this.resumeSession(),
+          device: (colorOnly: boolean) => this.device(false, colorOnly),
           more: this.snapMore, setMore: (open: boolean) => { this.snapMore = open },
           ecosystem: this.settings.selectedEcosystemId,
           hardware: this.hardware,
@@ -665,17 +700,17 @@ struct Index {
           matches: (payload: SnapFrozenPayload) => {
             if (!this.session.canSwitchSelection || this.draft.saving) return
             this.candidateMaterial = ''
+            this.candidateScroll = 0
             this.frozenPayload = payload
             this.panel = SpoolPanelKind.Matches
             this.setPanel(true)
           }
         })
-      }.tabBar(this.tabLabel(0, $r('app.media.snap'), $r('app.string.tab_snap')))
+      }.tabBar(this.tabLabel(0, Glyph.Snap, $r('app.string.tab_snap')))
 
       TabContent() {
         Column() {
           this.structuredHeaderBar()
-          NfcHardwareGuardBanner({ hardware: this.hardware, active: this.settings.selectedEcosystemId, choose: () => this.choose() })
           if (this.loadFailed) {
             Text($r('app.string.catalog_missing'))
               .fontColor(D.dangerText)
@@ -689,6 +724,7 @@ struct Index {
               .onClick(() => this.retryCatalogLoad())
           }
           CatalogTab({
+            device: () => this.device(false, false, true),
             active: this.tab === 1, settings: this.writeSettings, draft: this.draft, session: this.session,
             hardware: this.hardware, intents: this.intents,
             selected: this.selectionTab === 1 ? this.selection : undefined,
@@ -704,14 +740,13 @@ struct Index {
             pick: (v: FilamentVariant) => this.pick(v)
           }).layoutWeight(1)
         }.width('100%').height('100%').backgroundColor(D.canvas)
-      }.tabBar(this.tabLabel(1, $r('app.media.catalog'), $r('app.string.tab_catalog')))
+      }.tabBar(this.tabLabel(1, Glyph.Colors, $r('app.string.tab_catalog')))
 
       TabContent() {
         Column() {
           this.structuredHeaderBar()
-          NfcHardwareGuardBanner({ hardware: this.hardware, active: this.settings.selectedEcosystemId, choose: () => this.choose() })
           InspectorTab({
-            locked: this.session.isActive,
+            locked: this.session.isActive, device: () => this.device(false, false),
             confirmRecovery: (message: Resource, accept: () => void) => this.confirmAction(message, accept),
             settings: this.settings,
             ecosystem: this.settings.selectedEcosystemId,
@@ -722,7 +757,7 @@ struct Index {
             cloneVariant: (v: FilamentVariant) => this.pick(v)
           }).layoutWeight(1)
         }.width('100%').height('100%').backgroundColor(D.canvas)
-      }.tabBar(this.tabLabel(2, $r('app.media.inspect'), $r('app.string.tab_inspector')))
+      }.tabBar(this.tabLabel(2, Glyph.Nfc, $r('app.string.tab_inspector')))
 
       TabContent() {
         Column() {
@@ -742,19 +777,20 @@ struct Index {
             writeAgain: (v: FilamentVariant, r: SpoolRecord) => this.pick(v, r)
           }).layoutWeight(1)
         }.width('100%').height('100%').backgroundColor(D.canvas)
-      }.tabBar(this.tabLabel(3, $r('app.media.ledger'), $r('app.string.tab_ledger')))
+      }.tabBar(this.tabLabel(3, Glyph.Archive, $r('app.string.tab_ledger')))
     }
     .vertical(useSideRailTabs(this.layout.metrics))
-    .barWidth(useSideRailTabs(this.layout.metrics) ? 84 : '100%')
-    .barHeight(useSideRailTabs(this.layout.metrics) ? '100%' : barHeight(this.layout.metrics))
+    .barWidth(this.studio.rail ? this.studio.rail : '100%')
+    .barHeight(useSideRailTabs(this.layout.metrics) ? '100%' : this.studio.bar + this.layout.safeBottomVp)
     .barBackgroundColor(this.isImmersiveTab() ? D.cameraTabBarBg : D.card)
-    .barBackgroundBlurStyle(this.isImmersiveTab() ? BlurStyle.NONE : BlurStyle.Thin)
+    .barBackgroundBlurStyle(BlurStyle.NONE)
     .scrollable(false)
     .layoutWeight(1)
     .width('100%')
     .height('100%')
     .onContentWillChange((_from: number, to: number) => this.canRoute(() => this.switchTab(to)))
     .onChange((index: number) => {
+      this.snapMore = false
       this.tab = index
       this.syncHost()
       this.syncStatusBar()
@@ -784,30 +820,23 @@ struct Index {
           })
         } else {
           Column() {
-            if (this.session.isActive && !this.session.params) {
-              Text($r('app.string.unknown_write')).fontColor(D.dangerText)
-                .padding({ top: this.layout.safeTopVp, bottom: 8, left: 16, right: 16 })
-            } else if (this.session.isActive && !this.showPanel && !this.inlineCatalog()) {
-              Button(this.session.phase === Phase.AwaitingSideTwo ?
-                $r('app.string.resume_second') : $r('app.string.resume_session'))
-                .width('100%').height(D.touch).borderRadius(0).backgroundColor(D.brand)
-                .fontColor(D.brandOn).margin({ top: this.layout.safeTopVp }).onClick(() => this.resumeSession())
-            }
             this.tabBody()
           }.width('100%').height('100%')
         }
       }
+      .enabled(!this.showPanel || !this.customHost())
+      .accessibilityLevel(this.showPanel && this.customHost() ? 'no-hide-descendants' : 'auto')
       .mode(NavigationMode.Stack)
       .hideTitleBar(true)
       .backgroundColor(this.isImmersiveTab() && !this.configuring ? '#000000' : D.canvas)
-      if (this.showPanel && resolveModalHost(this.layout.metrics) === 'hoverLower') {
+      if (this.showPanel && this.customHost()) {
         HoverSheetHost() { this.sheet() }
       }
     }
     .width('100%')
     .height('100%')
-    .bindSheet(this.showPanel && resolveModalHost(this.layout.metrics) !== 'hoverLower', this.sheet(),
-      sheetOptions(this.layout.metrics, () => this.showPanel && resolveModalHost(this.layout.metrics) !== 'hoverLower' && this.dismiss(),
-        !this.session.canDismissHost || this.draft.saving))
+    .bindSheet(this.showPanel && !this.customHost(), this.sheet(),
+      sheetOptions(this.layout.metrics, () => this.showPanel && !this.customHost() && this.dismiss(),
+        !this.session.canDismissHost || this.draft.saving, this.panel === SpoolPanelKind.Matches))
   }
 }

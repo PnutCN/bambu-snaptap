@@ -4,11 +4,13 @@ import { LengthMetrics } from '@kit.ArkUI'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
 import { resolveHoverLayout, pageHorizontalMargin } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
-import { FilamentVariant, PrinterEcosystem as Eco, VariantCapacity } from './UiModels'
+import { FilamentVariant, PrinterEcosystem as Eco, UiServices, VariantCapacity } from './UiModels'
 import { MatchReasonKind } from '../domain/FilamentMatcher'
 import { protocol } from './Ecosystems'
-import { rgbHex } from './CatalogData'
-import { FilamentSwatch } from './SwatchView'
+import { filamentNames, capacityPresentation } from './StudioPresentation'
+import { Glyph, StudioGlyph } from './StudioGlyph'
+import { resolveStudioLayout, StudioLayout } from '../theme/StudioLayout'
+import { FilamentSwatch, SwatchDot } from './SwatchView'
 
 export enum StatusTone {
   Brand,
@@ -28,14 +30,11 @@ export function isZhLocale(): boolean {
 }
 
 export function localizedName(variant: FilamentVariant): string {
-  return isZhLocale() && variant.nameZh ? variant.nameZh : variant.nameEn
+  return filamentNames(variant, isZhLocale()).primary
 }
 
 export function secondaryName(variant: FilamentVariant): string {
-  if (!isZhLocale() || !variant.nameZh || variant.nameZh === variant.nameEn) {
-    return ''
-  }
-  return variant.nameEn
+  return filamentNames(variant, isZhLocale()).secondary
 }
 
 export function bilingualTitle(variant: FilamentVariant): string {
@@ -71,7 +70,7 @@ export function formatSpoolTime(ts: number): string {
   const dd = d.getDate().toString().padStart(2, '0')
   const hh = d.getHours().toString().padStart(2, '0')
   const mi = d.getMinutes().toString().padStart(2, '0')
-  return mm + '-' + dd + ' ' + hh + ':' + mi
+  return d.getFullYear() + '-' + mm + '-' + dd + ' ' + hh + ':' + mi
 }
 
 function toneBg(tone: StatusTone): Resource {
@@ -104,17 +103,17 @@ export struct StatusPill {
 
   build() {
     Text(this.text)
-      .fontSize(11)
+      .fontSize(D.micro)
       .fontWeight(600)
       .fontColor(toneFg(this.tone))
       .fontFamily(this.mono ? 'monospace' : '')
       .fontFeature(D.tabularFeature)
       .maxLines(1)
-      .maxFontScale(1.25)
+
       .textOverflow({ overflow: TextOverflow.Ellipsis })
       .padding({ left: 8, right: 8, top: 3, bottom: 3 })
       .backgroundColor(toneBg(this.tone))
-      .borderRadius(D.badgeRadius)
+      .borderRadius(D.pill)
   }
 }
 
@@ -133,7 +132,7 @@ export struct DetailText {
   @Param text: ResourceStr = ''
 
   build() {
-    Text(this.text).fontSize(D.caption).fontColor(D.muted).width('100%').lineHeight(19)
+    Text(this.text).fontSize(D.caption).fontColor(D.muted).width('100%').lineHeight(D.bodyLine)
   }
 }
 
@@ -156,12 +155,7 @@ export function sectionHeader(text: ResourceStr) {
 export function dots(colors: string[]) {
   Row({ space: 4 }) {
     ForEach(colors.slice(0, 4), (color: string) => {
-      Column()
-        .width(24)
-        .height(24)
-        .borderRadius(12)
-        .backgroundColor(rgbHex(color))
-        .border({ width: 0.5, color: D.divider })
+      SwatchDot({ hex: color, diameter: 24 })
     }, (color: string, index: number) => color + index)
   }
 }
@@ -172,16 +166,16 @@ export struct CapacityPill {
   @Param capacity: VariantCapacity | undefined = undefined
 
   build() {
-    if ((this.capacity?.totalDumps ?? this.variant.dumps.length) === 0) {
+    if (capacityPresentation(this.variant, this.capacity, Eco.AMS_COMPATIBLE).kind === 'catalog') {
       StatusPill({ text: $r('app.string.capacity_catalog_only'), tone: StatusTone.Neutral })
     } else if (this.capacity && this.capacity.maxNewDualTagSpools > 0) {
       StatusPill({ text: $r('app.string.capacity_dual', this.capacity.maxNewDualTagSpools), tone: StatusTone.Safe })
     } else if (this.capacity && this.capacity.maxNewSingleTagSpools > 0) {
       StatusPill({ text: $r('app.string.capacity_single', this.capacity.maxNewSingleTagSpools), tone: StatusTone.Warning })
-    } else if (this.capacity && this.capacity.totalDumps > 0) {
+    } else if (this.capacity) {
       StatusPill({ text: $r('app.string.capacity_full'), tone: StatusTone.Danger })
     } else {
-      StatusPill({ text: $r('app.string.capacity_dumps', this.variant.dumps.length), tone: StatusTone.Safe })
+      StatusPill({ text: $r('app.string.capacity_unknown'), tone: StatusTone.Neutral })
     }
   }
 }
@@ -226,40 +220,27 @@ export struct SegmentedToggle {
   @Param enabledControl: boolean = true
   @Event onSelect: (index: number) => void = () => {}
 
+  @Builder
+  segment(index: number, label: ResourceStr) {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: 4 }) {
+        if (index === this.selectedIndex) {
+          StudioGlyph({ icon: Glyph.Check, diameter: 16, tint: D.brandText })
+        }
+        Text(label).fontSize(D.body).fontWeight(FontWeight.Medium)
+          .fontColor(!this.enabledControl ? D.disabledInk : index === this.selectedIndex ? D.brandText : D.muted)
+      }.padding(4)
+    }.layoutWeight(1).constraintSize({ minHeight: D.touch }).borderRadius(12)
+      .backgroundColor(!this.enabledControl ? D.disabledFill : index === this.selectedIndex ? D.card : Color.Transparent)
+      .border({ width: index === this.selectedIndex ? 2 : 0, color: D.brand })
+      .enabled(this.enabledControl).onClick(() => this.onSelect(index))
+  }
+
   build() {
     Row({ space: 4 }) {
-      Button(this.leftLabel)
-        .layoutWeight(1)
-        .height(36)
-        .fontSize(13)
-        .fontWeight(this.selectedIndex === 0 ? 600 : FontWeight.Medium)
-        .fontColor(this.selectedIndex === 0 ? D.ink : D.muted)
-        .labelStyle({ maxLines: 1, overflow: TextOverflow.Ellipsis, maxFontSize: 15, minFontSize: 11 })
-        .backgroundColor(this.selectedIndex === 0 ? D.card : Color.Transparent)
-        .borderRadius(D.pill)
-        .shadow(this.selectedIndex === 0 ? { radius: 4, color: '#14000000', offsetY: 1 } : undefined)
-        .enabled(this.enabledControl)
-        .onClick(() => this.onSelect(0))
-
-      Button(this.rightLabel)
-        .layoutWeight(1)
-        .height(36)
-        .fontSize(13)
-        .fontWeight(this.selectedIndex === 1 ? 600 : FontWeight.Medium)
-        .fontColor(this.selectedIndex === 1 ? D.ink : D.muted)
-        .labelStyle({ maxLines: 1, overflow: TextOverflow.Ellipsis, maxFontSize: 15, minFontSize: 11 })
-        .backgroundColor(this.selectedIndex === 1 ? D.card : Color.Transparent)
-        .borderRadius(D.pill)
-        .shadow(this.selectedIndex === 1 ? { radius: 4, color: '#14000000', offsetY: 1 } : undefined)
-        .enabled(this.enabledControl)
-        .onClick(() => this.onSelect(1))
-    }
-    .width('100%')
-    .height(44)
-    .padding(4)
-    .backgroundColor(D.cardElevated)
-    .borderRadius(D.pill)
-    .border({ width: 0.5, color: D.divider })
+      this.segment(0, this.leftLabel)
+      this.segment(1, this.rightLabel)
+    }.width('100%').backgroundColor(D.neutralTint).borderRadius(D.cardRadius)
   }
 }
 
@@ -272,37 +253,20 @@ export struct HoverSheetHost {
   @BuilderParam content: () => void = defaultContent
   @Local layout: WindowLayoutState = connectWindowLayout()
 
-  private safeTop(): number {
-    return Math.max(this.layout.safeTopVp, resolveHoverLayout(this.layout.metrics)?.interactionTop ?? 0)
-  }
-
-  private safeHeight(): number {
-    const hover = resolveHoverLayout(this.layout.metrics)
-    if (!hover) return 0
-    const end = Math.min(hover.interactionTop + hover.interactionHeight,
-      this.layout.winHeightVp - this.layout.safeBottomVp)
-    return Math.max(0, end - this.safeTop())
-  }
-
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       Column().width('100%').height('100%').backgroundColor('#66000000').hitTestBehavior(HitTestMode.Block)
-      Scroll() {
-        Column() {
-          this.content()
-        }
-        .width('100%')
-        .height(Math.max(220, this.safeHeight()))
-      }
-      .width('100%')
-      .height(Math.max(0, this.safeHeight()))
-      .position({ x: 0, y: this.safeTop() })
-      .padding({ left: this.layout.safeLeftVp, right: this.layout.safeRightVp })
-      .backgroundColor(D.canvas)
-      .clip(true)
-    }
-    .width('100%')
-    .height('100%')
+      Column() {
+        this.content()
+      }.width(this.studio.content.width).height(this.studio.hover?.interactionHeight ?? this.studio.content.height)
+        .position({ x: this.studio.content.left, y: this.studio.content.top + (this.studio.hover?.interactionTop ?? 0) })
+        .backgroundColor(D.canvas).clip(true)
+    }.width('100%').height('100%')
+  }
+
+  @Computed
+  get studio(): StudioLayout {
+    return resolveStudioLayout(this.layout.metrics, undefined, UiServices.appearance.fontScale)
   }
 }
 
@@ -310,103 +274,59 @@ export struct HoverSheetHost {
 export struct SheetPanel {
   @Param title: ResourceStr = $r('app.string.entry_ability_label')
   @Param subtitle: ResourceStr = ''
-  @Param swatchHexes: string[] = []
-  @Param swatchColorType: string = 'solid'
-  @Param swatchFinish: string = 'basic'
-  @Param swatchAlpha: number = 255
-  @Param samplePrimaryHex: string = ''
-  @Param sampleSecondaryHex: string = ''
   @Param ownsScroll: boolean = true
   @Param closeEnabled: boolean = true
+  @Param initialOffset: number = 0
+  @Event rememberOffset: (y: number) => void = () => {}
   @Event close: () => void = () => {}
   @BuilderParam content: () => void = defaultContent
   @Local layout: WindowLayoutState = connectWindowLayout()
+  @Local private availableHeight: number = 0
+  private scroll: Scroller = new Scroller()
+
+  @Computed
+  get scrollHeader(): boolean {
+    return this.ownsScroll && this.availableHeight > 0 && this.availableHeight < 216
+  }
+
+  @Builder
+  panelHeader() {
+    Row({ space: 12 }) {
+      Column({ space: 2 }) {
+        Text(this.title).fontSize(D.title).fontWeight(FontWeight.Bold).fontColor(D.ink)
+        if (this.subtitle !== '') {
+          Text(this.subtitle).fontSize(D.caption).fontColor(D.muted)
+        }
+      }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+      Button({ type: ButtonType.Circle }) {
+        StudioGlyph({ icon: Glyph.Close, diameter: 20, tint: this.closeEnabled ? D.ink : D.disabledInk })
+      }.width(48).height(48).backgroundColor(this.closeEnabled ? D.cardElevated : D.disabledFill)
+        .accessibilityText($r('app.string.close')).enabled(this.closeEnabled).onClick(() => this.close())
+    }.width('100%').constraintSize({ minHeight: 48 })
+  }
 
   build() {
-    Column({ space: D.gap }) {
-      Row({ space: 12 }) {
-        if (this.swatchHexes.length > 0) {
-          FilamentSwatch({
-            colorsHex: this.swatchHexes,
-            colorType: this.swatchColorType,
-            finish: this.swatchFinish,
-            alphaValue: this.swatchAlpha,
-            boxSize: 48,
-            cornerRadius: D.swatchRadius
-          })
-        } else if (this.samplePrimaryHex.length > 0) {
-          Row({ space: 4 }) {
-            Column()
-              .width(36)
-              .height(36)
-              .backgroundColor(this.samplePrimaryHex)
-              .borderRadius(8)
-              .border({ width: 0.5, color: D.divider })
-            if (this.sampleSecondaryHex.length > 0) {
-              Column()
-                .width(36)
-                .height(36)
-                .backgroundColor(this.sampleSecondaryHex)
-                .borderRadius(8)
-                .border({ width: 0.5, color: D.divider })
-            }
-          }
-        }
-        Column({ space: 2 }) {
-          Text(this.title)
-            .fontSize(D.title)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(D.ink)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          if (this.subtitle !== '') {
-            Text(this.subtitle)
-              .fontSize(D.caption)
-              .fontColor(D.muted)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-
-        CircularIconBtn({
-          icon: $r('app.media.close'),
-          iconColor: this.closeEnabled ? D.ink : D.tertiary,
-          bgColor: D.cardElevated,
-          label: $r('app.string.close'),
-          btnSize: 36,
-          iconSize: 18,
-          action: () => {
-            if (this.closeEnabled) {
-              this.close()
-            }
-          }
-        })
-      }
-      .width('100%')
-      .padding({ top: 4 })
-
+    Column({ space: 8 }) {
+      if (!this.scrollHeader) this.panelHeader()
       if (this.ownsScroll) {
-        Scroll() {
+        Scroll(this.scroll) {
           Column({ space: D.gap }) {
+            if (this.scrollHeader) this.panelHeader()
             this.content()
-          }.width('100%').alignItems(HorizontalAlign.Start).padding({ bottom: 32 })
-        }
-        .layoutWeight(1)
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
+          }.width('100%').alignItems(HorizontalAlign.Start).padding({ bottom: 24 })
+        }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
+          .initialOffset({ xOffset: 0, yOffset: this.initialOffset })
+          .onDidScroll(() => this.rememberOffset(Math.max(0, this.scroll.currentOffset().yOffset)))
       } else {
         Column() { this.content() }.layoutWeight(1).width('100%')
       }
-    }
-    .width('100%')
-    .height('100%')
-    .padding({
-      left: Math.min(20, pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp)),
-      right: Math.min(20, pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp)),
-      top: resolveHoverLayout(this.layout.metrics) ? 8 : 16,
-      bottom: 8
-    })
-    .backgroundColor(D.canvas)
+    }.width('100%').height('100%').constraintSize({ maxWidth: 600 })
+      .padding({
+        left: Math.min(20, pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp, this.layout.winHeightVp)),
+        right: Math.min(20, pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp, this.layout.winHeightVp)),
+        top: resolveHoverLayout(this.layout.metrics) ? 4 : 12, bottom: 8
+      }).backgroundColor(D.canvas)
+      .onAreaChange((_old: Area, area: Area) => { this.availableHeight = Number(area.height) })
   }
 }
 
@@ -422,16 +342,15 @@ export struct Filters {
         ForEach(this.options, (option: string) => {
           Button(option === '' ? $r('app.string.all') :
             (option === 'Support Material' ? $r('app.string.finish_support') : option))
-            .height(36)
+            .height(48)
             .constraintSize({ minWidth: 52 })
             .padding({ left: 14, right: 14 })
-            .fontSize(13)
+            .fontSize(D.body)
             .fontWeight(option === this.selected ? 600 : FontWeight.Medium)
             .borderRadius(D.pill)
             .fontColor(option === this.selected ? D.brandOn : D.ink)
             .backgroundColor(option === this.selected ? D.brand : D.card)
             .border({ width: option === this.selected ? 0 : 0.5, color: D.divider })
-            .responseRegion({ x: 0, y: -6, width: '100%', height: 48 })
             .onClick(() => this.choose(option))
         }, (option: string) => option)
       }.padding({ top: 2, bottom: 2 })
@@ -487,7 +406,7 @@ export struct CatalogVariantCard {
     Column({ space: 10 }) {
       Row({ space: 12 }) {
         FilamentSwatch({
-          colorsHex: this.variant.colorHexes,
+          variantId: this.variant.id, colorsHex: this.variant.colorHexes,
           colorType: this.variant.colorType,
           finish: this.variant.finish,
           alphaValue: this.variant.alpha,
@@ -530,21 +449,21 @@ export struct CatalogVariantCard {
             if (this.matchScorePercent >= 0 && this.matchReasonKind !== undefined) {
               Row({ space: 4 }) {
                 Text(this.matchScorePercent + '%')
-                  .fontSize(11)
+                  .fontSize(D.micro)
                   .fontWeight(700)
                   .fontColor(this.matchStrong ? D.safeText : D.infoText)
                   .fontFeature(D.tabularFeature)
                 Text('·')
-                  .fontSize(11)
+                  .fontSize(D.micro)
                   .fontColor(this.matchStrong ? D.safeText : D.infoText)
                 Text(matchReasonResource(this.matchReasonKind))
-                  .fontSize(11)
+                  .fontSize(D.micro)
                   .fontWeight(600)
                   .fontColor(this.matchStrong ? D.safeText : D.infoText)
                   .maxLines(1)
                 if (this.matchDeltaE !== null) {
                   Text('· ΔE ' + this.matchDeltaE.toFixed(1))
-                    .fontSize(11)
+                    .fontSize(D.micro)
                     .fontWeight(600)
                     .fontColor(this.matchStrong ? D.safeText : D.infoText)
                     .fontFeature(D.tabularFeature)
@@ -552,7 +471,7 @@ export struct CatalogVariantCard {
               }
               .padding({ left: 8, right: 8, top: 3, bottom: 3 })
               .backgroundColor(this.matchStrong ? D.safeTint : D.infoTint)
-              .borderRadius(D.badgeRadius)
+              .borderRadius(D.pill)
             } else if (this.matchBadge) {
               StatusPill({ text: this.matchBadge, tone: this.matchStrong ? StatusTone.Safe : StatusTone.Info })
             }
@@ -580,7 +499,7 @@ export struct CatalogVariantCard {
           Button($r('app.string.use_closest_writable', localizedName(this.closestWritable)))
             .width('100%')
             .height(40)
-            .fontSize(13)
+            .fontSize(D.body)
             .fontWeight(600)
             .fontColor(D.brandText)
             .backgroundColor(D.brandTint)

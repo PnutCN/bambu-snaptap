@@ -5,7 +5,7 @@ import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutSto
 import { TapWriteWorkbench } from './TapWriteWorkbench'
 import { WriteSessionView } from '../app/WriteSession'
 import { FilamentSwatch } from './SwatchView'
-import { AppSettings, WriteDraft, WriteIntents, HardwareState, FilamentVariant, PrinterEcosystem as Eco, VariantCapacity } from './UiModels'
+import { AppSettings, WriteDraft, WriteIntents, HardwareState, FilamentVariant, PrinterEcosystem as Eco, VariantCapacity, UiServices } from './UiModels'
 import { searchText } from './CatalogData'
 import { materials } from './Ecosystems'
 import { CapacityPill, localizedName, CatalogVariantCard, DetailText, Filters, SegmentedToggle } from './Shared'
@@ -21,6 +21,7 @@ export struct CatalogTab {
   @Require @Param draft: WriteDraft
   @Require @Param settings: AppSettings
   @Require @Param intents: WriteIntents
+  @Event device: () => void = () => {}
   @Param hardware: HardwareState = HardwareState.Unknown
   @Param active: boolean = false
   @Param selected: FilamentVariant | undefined = undefined
@@ -30,7 +31,7 @@ export struct CatalogTab {
   @Local private netHeight: number = 0
 
   @Computed
-  get budget(): PaneBudget { return resolvePaneBudget('Catalog', this.layout.metrics, this.netHeight) }
+  get budget(): PaneBudget { return resolvePaneBudget('Catalog', this.layout.metrics, this.netHeight, UiServices.appearance.fontScale) }
 
   @Computed
   get split(): boolean { return this.budget.split }
@@ -245,9 +246,9 @@ export struct CatalogTab {
       if (this.split) {
         Column({ space: 8 }) {
           if (this.session.isActive && this.session.ownerTab !== 1) {
-            Button($r('app.string.resume_session')).onClick(() => this.resume())
+            DetailText({ text: $r('app.string.studio_selection_locked') })
           } else if (this.selected && (this.session.isActive || this.results.length)) {
-            TapWriteWorkbench({ variant: this.selected, settings: this.settings, draft: this.draft,
+            TapWriteWorkbench({ device: () => this.device(), variant: this.selected, settings: this.settings, draft: this.draft,
               session: this.session, hardware: this.hardware, intents: this.intents, inline: true,
               capacity: this.capacities.get(this.selected.id),
               closest: this.variantMap.get(this.selected.closestWritableVariantId ?? '') })
@@ -264,8 +265,8 @@ export struct CatalogTab {
       this.syncPreview()
     })
     .padding({
-      left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
-      right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
+      left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp, this.layout.winHeightVp) + this.layout.safeLeftVp,
+      right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp, this.layout.winHeightVp) + this.layout.safeRightVp,
       top: 6, bottom: useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0
     })
   }

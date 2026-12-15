@@ -2,11 +2,11 @@
   "string": [
     {
       "name": "resume_second",
-      "value": "第 2 面待写入 · 返回继续"
+      "value": "继续 · 第 2 面"
     },
     {
       "name": "resume_session",
-      "value": "写入已暂停 · 返回继续"
+      "value": "处理写入"
     },
     {
       "name": "abandon_write",
@@ -158,7 +158,7 @@
     },
     {
       "name": "snap_hint",
-      "value": "将圆环对准线材，让标签文字入镜"
+      "value": "对准线材"
     },
     {
       "name": "camera_denied",
@@ -574,7 +574,7 @@
     },
     {
       "name": "capacity_dual",
-      "value": "可写 %d 卷(双标)"
+      "value": "双标 %d 卷"
     },
     {
       "name": "capacity_dumps",
@@ -582,11 +582,11 @@
     },
     {
       "name": "capacity_full",
-      "value": "当前暂满"
+      "value": "暂无可分配"
     },
     {
       "name": "capacity_single",
-      "value": "可写 %d 卷(单标)"
+      "value": "仅单标 %d 卷"
     },
     {
       "name": "catalog_filter_all",
@@ -722,7 +722,7 @@
     },
     {
       "name": "snap_browse_catalog",
-      "value": "色卡库"
+      "value": "浏览色卡"
     },
     {
       "name": "snap_color_locked",
@@ -946,7 +946,7 @@
     },
     {
       "name": "snap_locked",
-      "value": "已锁定候选"
+      "value": "已拍取的候选"
     },
     {
       "name": "snap_more",
@@ -983,6 +983,598 @@
     {
       "name": "ledger_no_active",
       "value": "暂无在用料盘。"
+    },
+    {
+      "name": "resume_retap",
+      "value": "核对同一标签"
+    },
+    {
+      "name": "snap_intro_title",
+      "value": "对准线材，找到色号"
+    },
+    {
+      "name": "snap_intro_body",
+      "value": "照片和文字只在本机处理"
+    },
+    {
+      "name": "snap_capture_a11y",
+      "value": "拍摄并查看候选"
+    },
+    {
+      "name": "snap_color_only_short",
+      "value": "仅取色"
+    },
+    {
+      "name": "snap_combined",
+      "value": "仅取色 · NFC !"
+    },
+    {
+      "name": "snap_sampling",
+      "value": "取色中"
+    },
+    {
+      "name": "snap_text",
+      "value": "仅文字"
+    },
+    {
+      "name": "snap_tools",
+      "value": "拍摄工具"
+    },
+    {
+      "name": "snap_dual",
+      "value": "双色"
+    },
+    {
+      "name": "snap_dual_remove",
+      "value": "清除第二色"
+    },
+    {
+      "name": "snap_sample_first",
+      "value": "当前"
+    },
+    {
+      "name": "snap_sample_second",
+      "value": "锁存"
+    },
+    {
+      "name": "snap_tokens",
+      "value": "已识别词"
+    },
+    {
+      "name": "snap_remove_token",
+      "value": "移除 %s"
+    },
+    {
+      "name": "snap_empty_hint",
+      "value": "换个角度，让标签入镜"
+    },
+    {
+      "name": "snap_aim_retry",
+      "value": "重试"
+    },
+    {
+      "name": "snap_flash_disable",
+      "value": "关闭补光"
+    },
+    {
+      "name": "snap_text_disable",
+      "value": "恢复颜色匹配"
+    },
+    {
+      "name": "snap_match_color",
+      "value": "按颜色匹配"
+    },
+    {
+      "name": "snap_match_combined",
+      "value": "标签文字与颜色"
+    },
+    {
+      "name": "snap_closest",
+      "value": "最接近"
+    },
+    {
+      "name": "snap_all_colors",
+      "value": "浏览全部色卡"
+    },
+    {
+      "name": "snap_prev",
+      "value": "上一页"
+    },
+    {
+      "name": "snap_next",
+      "value": "下一页"
+    },
+    {
+      "name": "snap_score",
+      "value": "匹配 %d%%"
+    },
+    {
+      "name": "snap_status",
+      "value": "设备状态"
+    },
+    {
+      "name": "studio_settings",
+      "value": "设备与设置"
+    },
+    {
+      "name": "studio_no_hardware",
+      "value": "无 NFC"
+    },
+    {
+      "name": "studio_disabled",
+      "value": "NFC 未开启"
+    },
+    {
+      "name": "studio_unknown",
+      "value": "正在检查"
+    },
+    {
+      "name": "studio_classic",
+      "value": "此机不支持 MIFARE"
+    },
+    {
+      "name": "studio_retry",
+      "value": "重新检测"
+    },
+    {
+      "name": "studio_other",
+      "value": "选择其他生态"
+    },
+    {
+      "name": "studio_local",
+      "value": "从色卡登记"
+    },
+    {
+      "name": "studio_unknown_color",
+      "value": "颜色未知"
+    },
+    {
+      "name": "studio_nozzle",
+      "value": "喷嘴"
+    },
+    {
+      "name": "studio_bed",
+      "value": "热床"
+    },
+    {
+      "name": "studio_dry",
+      "value": "干燥"
+    },
+    {
+      "name": "studio_diameter",
+      "value": "线径"
+    },
+    {
+      "name": "studio_min_nozzle",
+      "value": "最小喷嘴"
+    },
+    {
+      "name": "studio_weight",
+      "value": "净重"
+    },
+    {
+      "name": "studio_code",
+      "value": "编号"
+    },
+    {
+      "name": "studio_selected",
+      "value": "已选中"
+    },
+    {
+      "name": "capacity_dual_available",
+      "value": "双标可分配 %d 卷"
+    },
+    {
+      "name": "capacity_single_available",
+      "value": "单标可分配 %d 卷"
+    },
+    {
+      "name": "capacity_unknown",
+      "value": "容量待更新"
+    },
+    {
+      "name": "capacity_static",
+      "value": "有资料"
+    },
+    {
+      "name": "capacity_allocatable",
+      "value": "可分配"
+    },
+    {
+      "name": "capacity_pool",
+      "value": "单双标签共用可分配资料"
+    },
+    {
+      "name": "capacity_read_only",
+      "value": "原厂只读"
+    },
+    {
+      "name": "catalog_filters",
+      "value": "筛选"
+    },
+    {
+      "name": "catalog_filter_count",
+      "value": "已选 %d 项"
+    },
+    {
+      "name": "catalog_more",
+      "value": "更多材料"
+    },
+    {
+      "name": "catalog_reload",
+      "value": "重新加载"
+    },
+    {
+      "name": "catalog_results",
+      "value": "共 %d 项"
+    },
+    {
+      "name": "media_fuid_default",
+      "value": "FUID 默认推荐"
+    },
+    {
+      "name": "media_cuid_caution",
+      "value": "CUID 实验性 · 先单卡实测 AMS"
+    },
+    {
+      "name": "media_fuid_warning",
+      "value": "可能只能写入一次，请先核对介质"
+    },
+    {
+      "name": "media_legacy",
+      "value": "历史模式，请重新选择受支持的介质"
+    },
+    {
+      "name": "media_label",
+      "value": "标签介质"
+    },
+    {
+      "name": "media_details",
+      "value": "技术详情"
+    },
+    {
+      "name": "write_side_action",
+      "value": "写入第 %d 面"
+    },
+    {
+      "name": "write_manual",
+      "value": "仅登记"
+    },
+    {
+      "name": "write_dual",
+      "value": "双标签"
+    },
+    {
+      "name": "write_single",
+      "value": "单标签"
+    },
+    {
+      "name": "write_two_sides",
+      "value": "两侧各贴一枚"
+    },
+    {
+      "name": "write_one_side",
+      "value": "只贴一面"
+    },
+    {
+      "name": "write_weight_edit",
+      "value": "调整重量"
+    },
+    {
+      "name": "write_current_ecosystem",
+      "value": "本次生态"
+    },
+    {
+      "name": "write_ledger_retry",
+      "value": "仅重试记账"
+    },
+    {
+      "name": "write_second_ready",
+      "value": "第一面已核验，请贴第二枚标签"
+    },
+    {
+      "name": "write_wait_cancel",
+      "value": "取消等待"
+    },
+    {
+      "name": "write_rename",
+      "value": "查看同款"
+    },
+    {
+      "name": "write_confirm_same",
+      "value": "请再次贴近同一枚标签"
+    },
+    {
+      "name": "ledger_known_coverage",
+      "value": "%1$d/%2$d 卷有余量记录"
+    },
+    {
+      "name": "ledger_weight_unknown",
+      "value": "余量未记录"
+    },
+    {
+      "name": "ledger_known_weight",
+      "value": "已知余量"
+    },
+    {
+      "name": "ledger_weight_invalid",
+      "value": "重量超出范围，请核对记录"
+    },
+    {
+      "name": "ledger_weight_missing",
+      "value": "未记录"
+    },
+    {
+      "name": "ledger_weight_total",
+      "value": "在用标称净重"
+    },
+    {
+      "name": "ledger_in_use",
+      "value": "在用 %d 卷"
+    },
+    {
+      "name": "ledger_tag_total",
+      "value": "在用标签 %d 枚"
+    },
+    {
+      "name": "ledger_pending_count",
+      "value": "其中 %d 卷待核验"
+    },
+    {
+      "name": "ledger_first",
+      "value": "第一卷从这里开始"
+    },
+    {
+      "name": "ledger_partial",
+      "value": "部分记录未载入"
+    },
+    {
+      "name": "ledger_loaded",
+      "value": "已载入"
+    },
+    {
+      "name": "ledger_created",
+      "value": "创建时间"
+    },
+    {
+      "name": "ledger_emptied",
+      "value": "用完时间"
+    },
+    {
+      "name": "ledger_source",
+      "value": "记录来源"
+    },
+    {
+      "name": "ledger_tags",
+      "value": "标签记录与访问模式"
+    },
+    {
+      "name": "ledger_add_note",
+      "value": "添加备注"
+    },
+    {
+      "name": "ledger_edit_note",
+      "value": "编辑备注"
+    },
+    {
+      "name": "ledger_mark_manual",
+      "value": "将这卷移入已用完？"
+    },
+    {
+      "name": "ledger_reclaim",
+      "value": "请先移除并停用全部标签。标记用完将释放所占资料。"
+    },
+    {
+      "name": "ledger_interrupted",
+      "value": "写入中断"
+    },
+    {
+      "name": "ledger_pending",
+      "value": "待确认"
+    },
+    {
+      "name": "ledger_history",
+      "value": "查看历史"
+    },
+    {
+      "name": "ledger_unknown",
+      "value": "未知状态"
+    },
+    {
+      "name": "inspector_sector_a11y",
+      "value": "扇区 %1$d，%2$s"
+    },
+    {
+      "name": "inspector_stage",
+      "value": "读取线轴上的标签"
+    },
+    {
+      "name": "inspector_stage_hint",
+      "value": "点按后贴近手机背面"
+    },
+    {
+      "name": "inspector_capability",
+      "value": "协议能力"
+    },
+    {
+      "name": "inspector_chip",
+      "value": "芯片"
+    },
+    {
+      "name": "inspector_supported",
+      "value": "支持的介质"
+    },
+    {
+      "name": "inspector_read_write",
+      "value": "读写"
+    },
+    {
+      "name": "inspector_backups",
+      "value": "本机备份"
+    },
+    {
+      "name": "inspector_all_backups",
+      "value": "查看全部"
+    },
+    {
+      "name": "inspector_full_backup",
+      "value": "查看完整备份"
+    },
+    {
+      "name": "inspector_backup_privacy",
+      "value": "完整备份含标签标识，请谨慎复制。"
+    },
+    {
+      "name": "inspector_backup_error",
+      "value": "未能加载备份"
+    },
+    {
+      "name": "inspector_again",
+      "value": "再次检查"
+    },
+    {
+      "name": "inspector_change",
+      "value": "已开启，重新检测"
+    },
+    {
+      "name": "inspector_catalog",
+      "value": "浏览耗材色卡"
+    },
+    {
+      "name": "inspector_match",
+      "value": "目录匹配"
+    },
+    {
+      "name": "inspector_physical",
+      "value": "温度与物理量"
+    },
+    {
+      "name": "inspector_identity",
+      "value": "识别信息"
+    },
+    {
+      "name": "inspector_sector_original",
+      "value": "原始模式"
+    },
+    {
+      "name": "inspector_sector_reuse",
+      "value": "可复用模式"
+    },
+    {
+      "name": "inspector_sector_factory",
+      "value": "出厂模式"
+    },
+    {
+      "name": "inspector_sector_full",
+      "value": "全锁"
+    },
+    {
+      "name": "inspector_sector_locked",
+      "value": "锁定或未识别"
+    },
+    {
+      "name": "inspector_unknown",
+      "value": "未知"
+    },
+    {
+      "name": "inspector_signature_unsigned",
+      "value": "未签名"
+    },
+    {
+      "name": "inspector_signature_invalid",
+      "value": "签名无效"
+    },
+    {
+      "name": "inspector_signature_valid",
+      "value": "签名已通过"
+    },
+    {
+      "name": "inspector_restore",
+      "value": "恢复访问设置"
+    },
+    {
+      "name": "inspector_length",
+      "value": "线材长度"
+    },
+    {
+      "name": "inspector_date",
+      "value": "生产日期"
+    },
+    {
+      "name": "inspector_serial",
+      "value": "序列号或料盘编号"
+    },
+    {
+      "name": "settings_default_eco",
+      "value": "默认生态"
+    },
+    {
+      "name": "settings_current_eco",
+      "value": "选择本次生态"
+    },
+    {
+      "name": "settings_privacy",
+      "value": "隐私与数据"
+    },
+    {
+      "name": "settings_licenses",
+      "value": "开源许可"
+    },
+    {
+      "name": "settings_on_device",
+      "value": "本机处理"
+    },
+    {
+      "name": "settings_vision",
+      "value": "相机与文字识别"
+    },
+    {
+      "name": "settings_nfc",
+      "value": "NFC 与振动"
+    },
+    {
+      "name": "settings_retention",
+      "value": "保存与删除"
+    },
+    {
+      "name": "settings_permissions",
+      "value": "权限管理"
+    },
+    {
+      "name": "settings_contact",
+      "value": "联系与源码"
+    },
+    {
+      "name": "settings_readonly",
+      "value": "只读"
+    },
+    {
+      "name": "settings_dual",
+      "value": "支持双标"
+    },
+    {
+      "name": "settings_remaining",
+      "value": "支持余量"
+    },
+    {
+      "name": "settings_feedback",
+      "value": "操作反馈"
+    },
+    {
+      "name": "studio_selection_locked",
+      "value": "处理当前写入后可更换色卡"
+    },
+    {
+      "name": "studio_workbench",
+      "value": "线轴详情"
+    },
+    {
+      "name": "snap_text_status",
+      "value": "仅文字 · NFC !"
+    },
+    {
+      "name": "studio_status_manual",
+      "value": "可在这卷耗材的详情中选择仅登记。"
     }
   ]
 }

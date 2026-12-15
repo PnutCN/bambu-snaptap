@@ -3,7 +3,7 @@ import { LengthMetrics } from '@kit.ArkUI'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
 import { resolvePaneBudget, PaneBudget, pageHorizontalMargin, useSideRailTabs } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
-import { LedgerNotes, NoteDraft, FilamentVariant, PrinterEcosystem as Eco, SpoolRecord } from './UiModels'
+import { LedgerNotes, NoteDraft, FilamentVariant, PrinterEcosystem as Eco, SpoolRecord, UiServices } from './UiModels'
 import { protocol } from './Ecosystems'
 import { bilingualTitle, CircularIconBtn, DetailText, Filters, formatSpoolTime, SegmentedToggle, StatusPill, StatusTone } from './Shared'
 import { FilamentSwatch } from './SwatchView'
@@ -50,7 +50,7 @@ export struct LedgerTab {
   @Local private selectedId: string = ''
 
   @Computed
-  get budget(): PaneBudget { return resolvePaneBudget('Ledger', this.layout.metrics, this.netHeight) }
+  get budget(): PaneBudget { return resolvePaneBudget('Ledger', this.layout.metrics, this.netHeight, UiServices.appearance.fontScale) }
 
   @Computed
   get selected(): SpoolRecord | undefined {
@@ -460,8 +460,8 @@ export struct LedgerTab {
       this.netHeight = Number(area.height) - (useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0)
     })
     .padding({
-      left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
-      right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
+      left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp, this.layout.winHeightVp) + this.layout.safeLeftVp,
+      right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp, this.layout.winHeightVp) + this.layout.safeRightVp,
       top: 6, bottom: useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0
     })
   }

@@ -3,11 +3,12 @@ import { bundleManager } from '@kit.AbilityKit'
 import { LengthMetrics } from '@kit.ArkUI'
 import { util } from '@kit.ArkTS'
 import { HoverSheetHost } from '../components/Shared'
+import { resolveStudioLayout, StudioLayout } from '../theme/StudioLayout'
 import { resolveModalHost } from '../theme/BreakpointSystem'
 import { HarmonyDesignTokens as D, sheetOptions } from '../theme/HarmonyDesignTokens'
 import { contentMaxWidth, pageHorizontalMargin } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
-import { AppSettings, cloneSettings, defaults, MODES, PrinterEcosystem as Eco } from '../components/UiModels'
+import { AppSettings, UiServices, cloneSettings, defaults, MODES, PrinterEcosystem as Eco } from '../components/UiModels'
 import { sliderHapticsAvailable } from '../components/WriteFeedback'
 import { chipLabel, protocol } from '../components/Ecosystems'
 import { CircularIconBtn, detail, sectionHeader, SheetPanel, StatusPill, statusPill, StatusTone } from '../components/Shared'
@@ -126,6 +127,11 @@ export struct SettingsPage {
   @Event choose: () => void = () => {}
 
   @Local layout: WindowLayoutState = connectWindowLayout()
+  @Computed
+  get studio(): StudioLayout {
+    return resolveStudioLayout(this.layout.metrics, undefined, UiServices.appearance.fontScale)
+  }
+
   @Local private showNotice: boolean = false
   @Local private license: boolean = false
   @Local private appVersion: string = '1.0.0'
@@ -169,7 +175,7 @@ export struct SettingsPage {
       }
       .width('100%')
       .padding({
-        top: Math.max(12, this.layout.safeTopVp + 6),
+        top: this.studio.hover ? 4 : Math.max(12, this.layout.safeTopVp + 6),
         bottom: 10
       })
 
@@ -451,7 +457,9 @@ export struct SettingsPage {
     Stack() {
       Row() {
         this.settingsContent()
-      }.width('100%').height('100%').justifyContent(FlexAlign.Center).backgroundColor(D.canvas)
+      }.width('100%').height(this.studio.hover?.interactionHeight ?? '100%')
+        .position({ x: 0, y: this.studio.hover ? this.studio.content.top + this.studio.hover.interactionTop : 0 })
+        .clip(true).justifyContent(FlexAlign.Center).backgroundColor(D.canvas)
         .padding({
           left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
           right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp

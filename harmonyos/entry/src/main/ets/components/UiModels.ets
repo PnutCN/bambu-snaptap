@@ -151,7 +151,14 @@ export interface SpoolActions {
   ledger(): Promise<SpoolRecord[]>
 }
 
+@ObservedV2
+export class StudioAppearance {
+  @Trace dark: boolean = false
+  @Trace fontScale: number = 1
+}
+
 export class UiServices {
+  static readonly appearance: StudioAppearance = new StudioAppearance()
   static hardwareChanged?: () => void
   static setStatusBarDarkContent?: (darkContent: boolean) => void
   static windowLayout?: WindowLayoutMetrics

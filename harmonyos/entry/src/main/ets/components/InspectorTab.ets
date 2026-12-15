@@ -2,6 +2,8 @@
 import { common } from '@kit.AbilityKit'
 import { LengthMetrics } from '@kit.ArkUI'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
+import { hardwareStatus } from './StudioPresentation'
+import { HardwarePill } from './NfcHardwareGuardBanner'
 import { pageHorizontalMargin, useSideRailTabs, resolvePaneBudget } from '../theme/BreakpointSystem'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
 import { HardwareState, TagChipFamily, BackupSummary, recentBackups, AppSettings, defaults, FilamentVariant, PrinterEcosystem as Eco, TagAction, UiServices, UnifiedDecodedTag, WriteStatus } from './UiModels'
@@ -13,6 +15,7 @@ import { FilamentSwatch } from './SwatchView'
 export struct InspectorTab {
   @Param settings: AppSettings = defaults()
   @Param locked: boolean = false
+  @Event device: () => void = () => {}
   @Event confirmRecovery: (message: Resource, accept: () => void) => void = () => {}
   @Local private netHeight: number = 0
   private readerEpoch: number = -1
@@ -530,15 +533,6 @@ export struct InspectorTab {
     }.width('100%').padding(14).backgroundColor(D.card).borderRadius(D.cardRadius)
   }
 
-  private readiness(): Resource {
-    if (this.hardware === HardwareState.Disabled) return $r('app.string.nfc_off')
-    if (this.hardware === HardwareState.NoHardware) return $r('app.string.no_hardware')
-    if (this.hardware === HardwareState.NoClassic && protocol(this.ecosystem).chip === TagChipFamily.MIFARE_CLASSIC_1K) {
-      return $r('app.string.no_classic')
-    }
-    return this.hardware === HardwareState.Unknown ? $r('app.string.nfc_unavailable') : $r('app.string.nfc_ready')
-  }
-
   @Builder
   dashboard() {
     if (this.decoded) {
@@ -558,24 +552,29 @@ export struct InspectorTab {
             $r('app.string.inspect_dual') : $r('app.string.inspect_single')).fontColor(D.ink).fontSize(15)
         DetailText({ text: protocol(this.ecosystem).note })
         Divider().color(D.divider)
-        Text(this.readiness()).fontColor(D.ink).fontWeight(600).fontSize(15)
-        DetailText({ text: $r('app.string.inspect_steps') })
+
       }.width('100%').alignItems(HorizontalAlign.Start).padding(20).backgroundColor(D.card).borderRadius(D.cardRadius)
     }
   }
 
   @Computed
-  get split(): boolean { return resolvePaneBudget('Inspector', this.layout.metrics, this.netHeight).split }
+  get split(): boolean { return resolvePaneBudget('Inspector', this.layout.metrics, this.netHeight, UiServices.appearance.fontScale).split }
 
   build() {
     Row({ space: 16 }) {
       Scroll() {
         Column({ space: 14 }) {
-          this.scanHeaderCard()
+          if (!this.busy && hardwareStatus(this.hardware, this.ecosystem) !== HardwareState.Ready) {
+            if (!this.locked) {
+              HardwarePill({ state: this.hardware, brief: false, open: () => this.device() })
+            }
+          } else {
+            this.scanHeaderCard()
+          }
           if (!this.split) this.dashboard()
           this.backupsSection()
         }.width('100%').padding({ bottom: 16 })
-      }.align(Alignment.Top).height('100%').width(resolvePaneBudget('Inspector', this.layout.metrics, this.netHeight).left)
+      }.align(Alignment.Top).height('100%').width(resolvePaneBudget('Inspector', this.layout.metrics, this.netHeight, UiServices.appearance.fontScale).left)
       if (this.split) {
         Scroll() {
           Column({ space: 14 }) { this.dashboard() }.width('100%').padding({ bottom: 16 })
@@ -583,8 +582,8 @@ export struct InspectorTab {
       }
     }.width('100%').height('100%')
       .padding({
-        left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
-        right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
+        left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp, this.layout.winHeightVp) + this.layout.safeLeftVp,
+        right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp, this.layout.winHeightVp) + this.layout.safeRightVp,
         top: 8, bottom: useSideRailTabs(this.layout.metrics) ? this.layout.safeBottomVp : 0
       })
       .onAreaChange((_old: Area, area: Area) => {

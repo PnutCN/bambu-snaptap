@@ -2,11 +2,11 @@
   "string": [
     {
       "name": "resume_second",
-      "value": "Side 2 pending · Resume"
+      "value": "Resume side 2"
     },
     {
       "name": "resume_session",
-      "value": "Write paused · Resume"
+      "value": "Resume write"
     },
     {
       "name": "abandon_write",
@@ -106,15 +106,15 @@
     },
     {
       "name": "tab_catalog",
-      "value": "Catalog"
+      "value": "Colors"
     },
     {
       "name": "tab_inspector",
-      "value": "Inspector"
+      "value": "Inspect"
     },
     {
       "name": "tab_ledger",
-      "value": "Ledger"
+      "value": "Spools"
     },
     {
       "name": "settings",
@@ -158,7 +158,7 @@
     },
     {
       "name": "snap_hint",
-      "value": "Center the filament and keep the label in view"
+      "value": "Aim at filament"
     },
     {
       "name": "camera_denied",
@@ -570,11 +570,11 @@
     },
     {
       "name": "capacity_catalog_only",
-      "value": "Catalog only"
+      "value": "Color only"
     },
     {
       "name": "capacity_dual",
-      "value": "%d dual-tag spools"
+      "value": "Dual tags · %d"
     },
     {
       "name": "capacity_dumps",
@@ -582,11 +582,11 @@
     },
     {
       "name": "capacity_full",
-      "value": "Pool full"
+      "value": "None available"
     },
     {
       "name": "capacity_single",
-      "value": "%d single-tag spools"
+      "value": "Single tag only · %d"
     },
     {
       "name": "catalog_filter_all",
@@ -722,7 +722,7 @@
     },
     {
       "name": "snap_browse_catalog",
-      "value": "Catalog"
+      "value": "Browse colors"
     },
     {
       "name": "snap_color_locked",
@@ -946,7 +946,7 @@
     },
     {
       "name": "snap_locked",
-      "value": "Locked Matches"
+      "value": "Captured matches"
     },
     {
       "name": "snap_more",
@@ -983,6 +983,598 @@
     {
       "name": "ledger_no_active",
       "value": "No active spools."
+    },
+    {
+      "name": "resume_retap",
+      "value": "Verify same tag"
+    },
+    {
+      "name": "snap_intro_title",
+      "value": "Find a color by scanning filament"
+    },
+    {
+      "name": "snap_intro_body",
+      "value": "Images and text stay on this device."
+    },
+    {
+      "name": "snap_capture_a11y",
+      "value": "Capture and review matches"
+    },
+    {
+      "name": "snap_color_only_short",
+      "value": "Color only"
+    },
+    {
+      "name": "snap_combined",
+      "value": "Color only · NFC !"
+    },
+    {
+      "name": "snap_sampling",
+      "value": "Sampling"
+    },
+    {
+      "name": "snap_text",
+      "value": "Text only"
+    },
+    {
+      "name": "snap_tools",
+      "value": "Camera tools"
+    },
+    {
+      "name": "snap_dual",
+      "value": "Dual color"
+    },
+    {
+      "name": "snap_dual_remove",
+      "value": "Clear second color"
+    },
+    {
+      "name": "snap_sample_first",
+      "value": "Live"
+    },
+    {
+      "name": "snap_sample_second",
+      "value": "Saved"
+    },
+    {
+      "name": "snap_tokens",
+      "value": "Recognized text"
+    },
+    {
+      "name": "snap_remove_token",
+      "value": "Remove %s"
+    },
+    {
+      "name": "snap_empty_hint",
+      "value": "Try another angle with the label in view."
+    },
+    {
+      "name": "snap_aim_retry",
+      "value": "Try again"
+    },
+    {
+      "name": "snap_flash_disable",
+      "value": "Turn off light"
+    },
+    {
+      "name": "snap_text_disable",
+      "value": "Use color again"
+    },
+    {
+      "name": "snap_match_color",
+      "value": "Matched by color"
+    },
+    {
+      "name": "snap_match_combined",
+      "value": "Label and color"
+    },
+    {
+      "name": "snap_closest",
+      "value": "Closest"
+    },
+    {
+      "name": "snap_all_colors",
+      "value": "Browse all colors"
+    },
+    {
+      "name": "snap_prev",
+      "value": "Previous page"
+    },
+    {
+      "name": "snap_next",
+      "value": "Next page"
+    },
+    {
+      "name": "snap_score",
+      "value": "Match %d%%"
+    },
+    {
+      "name": "snap_status",
+      "value": "Device status"
+    },
+    {
+      "name": "studio_settings",
+      "value": "Device and settings"
+    },
+    {
+      "name": "studio_no_hardware",
+      "value": "No NFC"
+    },
+    {
+      "name": "studio_disabled",
+      "value": "NFC off"
+    },
+    {
+      "name": "studio_unknown",
+      "value": "Checking NFC"
+    },
+    {
+      "name": "studio_classic",
+      "value": "MIFARE unavailable"
+    },
+    {
+      "name": "studio_retry",
+      "value": "Check again"
+    },
+    {
+      "name": "studio_other",
+      "value": "Choose another ecosystem"
+    },
+    {
+      "name": "studio_local",
+      "value": "Log from colors"
+    },
+    {
+      "name": "studio_unknown_color",
+      "value": "Unknown color"
+    },
+    {
+      "name": "studio_nozzle",
+      "value": "Nozzle"
+    },
+    {
+      "name": "studio_bed",
+      "value": "Bed"
+    },
+    {
+      "name": "studio_dry",
+      "value": "Drying"
+    },
+    {
+      "name": "studio_diameter",
+      "value": "Diameter"
+    },
+    {
+      "name": "studio_min_nozzle",
+      "value": "Min. nozzle"
+    },
+    {
+      "name": "studio_weight",
+      "value": "Net weight"
+    },
+    {
+      "name": "studio_code",
+      "value": "Code"
+    },
+    {
+      "name": "studio_selected",
+      "value": "Selected"
+    },
+    {
+      "name": "capacity_dual_available",
+      "value": "Dual-tag capacity · %d"
+    },
+    {
+      "name": "capacity_single_available",
+      "value": "Single-tag capacity · %d"
+    },
+    {
+      "name": "capacity_unknown",
+      "value": "Capacity pending"
+    },
+    {
+      "name": "capacity_static",
+      "value": "With profiles"
+    },
+    {
+      "name": "capacity_allocatable",
+      "value": "Available"
+    },
+    {
+      "name": "capacity_pool",
+      "value": "Single and dual tags share the same pool."
+    },
+    {
+      "name": "capacity_read_only",
+      "value": "Read-only on stock firmware"
+    },
+    {
+      "name": "catalog_filters",
+      "value": "Filters"
+    },
+    {
+      "name": "catalog_filter_count",
+      "value": "Filters applied · %d"
+    },
+    {
+      "name": "catalog_more",
+      "value": "More materials"
+    },
+    {
+      "name": "catalog_reload",
+      "value": "Reload"
+    },
+    {
+      "name": "catalog_results",
+      "value": "Results · %d"
+    },
+    {
+      "name": "media_fuid_default",
+      "value": "FUID · Recommended default"
+    },
+    {
+      "name": "media_cuid_caution",
+      "value": "CUID · Experimental. Test one tag in AMS first."
+    },
+    {
+      "name": "media_fuid_warning",
+      "value": "May be writable only once. Check the tag first."
+    },
+    {
+      "name": "media_legacy",
+      "value": "Legacy mode. Choose a supported tag before writing."
+    },
+    {
+      "name": "media_label",
+      "value": "Tag type"
+    },
+    {
+      "name": "media_details",
+      "value": "Technical details"
+    },
+    {
+      "name": "write_side_action",
+      "value": "Write side %d"
+    },
+    {
+      "name": "write_manual",
+      "value": "Log locally"
+    },
+    {
+      "name": "write_dual",
+      "value": "Two tags"
+    },
+    {
+      "name": "write_single",
+      "value": "One tag"
+    },
+    {
+      "name": "write_two_sides",
+      "value": "Place one tag on each side."
+    },
+    {
+      "name": "write_one_side",
+      "value": "Place a tag on one side."
+    },
+    {
+      "name": "write_weight_edit",
+      "value": "Adjust weight"
+    },
+    {
+      "name": "write_current_ecosystem",
+      "value": "Ecosystem for this write"
+    },
+    {
+      "name": "write_ledger_retry",
+      "value": "Retry logging only"
+    },
+    {
+      "name": "write_second_ready",
+      "value": "Side 1 verified. Present the second tag."
+    },
+    {
+      "name": "write_wait_cancel",
+      "value": "Stop waiting"
+    },
+    {
+      "name": "write_rename",
+      "value": "View same filament"
+    },
+    {
+      "name": "write_confirm_same",
+      "value": "Present the same tag again."
+    },
+    {
+      "name": "ledger_known_coverage",
+      "value": "Remaining weight recorded for %1$d of %2$d spools"
+    },
+    {
+      "name": "ledger_weight_unknown",
+      "value": "Remaining weight not recorded"
+    },
+    {
+      "name": "ledger_known_weight",
+      "value": "Recorded remaining weight"
+    },
+    {
+      "name": "ledger_weight_invalid",
+      "value": "Weight out of range. Check this record."
+    },
+    {
+      "name": "ledger_weight_missing",
+      "value": "Not recorded"
+    },
+    {
+      "name": "ledger_weight_total",
+      "value": "Nominal weight in use"
+    },
+    {
+      "name": "ledger_in_use",
+      "value": "In use · %d"
+    },
+    {
+      "name": "ledger_tag_total",
+      "value": "Tags in use · %d"
+    },
+    {
+      "name": "ledger_pending_count",
+      "value": "Awaiting verification · %d"
+    },
+    {
+      "name": "ledger_first",
+      "value": "Start your first spool"
+    },
+    {
+      "name": "ledger_partial",
+      "value": "Some records could not be loaded."
+    },
+    {
+      "name": "ledger_loaded",
+      "value": "Loaded"
+    },
+    {
+      "name": "ledger_created",
+      "value": "Created"
+    },
+    {
+      "name": "ledger_emptied",
+      "value": "Finished"
+    },
+    {
+      "name": "ledger_source",
+      "value": "Source"
+    },
+    {
+      "name": "ledger_tags",
+      "value": "Tags and access modes"
+    },
+    {
+      "name": "ledger_add_note",
+      "value": "Add note"
+    },
+    {
+      "name": "ledger_edit_note",
+      "value": "Edit note"
+    },
+    {
+      "name": "ledger_mark_manual",
+      "value": "Move this spool to finished spools?"
+    },
+    {
+      "name": "ledger_reclaim",
+      "value": "Remove and retire all tags first. Finishing this spool releases its allocated profiles."
+    },
+    {
+      "name": "ledger_interrupted",
+      "value": "Write interrupted"
+    },
+    {
+      "name": "ledger_pending",
+      "value": "Pending confirmation"
+    },
+    {
+      "name": "ledger_history",
+      "value": "View history"
+    },
+    {
+      "name": "ledger_unknown",
+      "value": "Unknown status"
+    },
+    {
+      "name": "inspector_sector_a11y",
+      "value": "Sector %1$d, %2$s"
+    },
+    {
+      "name": "inspector_stage",
+      "value": "Read a spool tag"
+    },
+    {
+      "name": "inspector_stage_hint",
+      "value": "Tap to start, then hold the tag near the back of the phone."
+    },
+    {
+      "name": "inspector_capability",
+      "value": "Protocol capabilities"
+    },
+    {
+      "name": "inspector_chip",
+      "value": "Chip"
+    },
+    {
+      "name": "inspector_supported",
+      "value": "Supported tags"
+    },
+    {
+      "name": "inspector_read_write",
+      "value": "Read and write"
+    },
+    {
+      "name": "inspector_backups",
+      "value": "Local backups"
+    },
+    {
+      "name": "inspector_all_backups",
+      "value": "View all"
+    },
+    {
+      "name": "inspector_full_backup",
+      "value": "View full backup"
+    },
+    {
+      "name": "inspector_backup_privacy",
+      "value": "Full backups include tag identifiers. Copy with care."
+    },
+    {
+      "name": "inspector_backup_error",
+      "value": "Could not load backups."
+    },
+    {
+      "name": "inspector_again",
+      "value": "Inspect again"
+    },
+    {
+      "name": "inspector_change",
+      "value": "NFC enabled, check again"
+    },
+    {
+      "name": "inspector_catalog",
+      "value": "Browse filament colors"
+    },
+    {
+      "name": "inspector_match",
+      "value": "Catalog match"
+    },
+    {
+      "name": "inspector_physical",
+      "value": "Temperatures and measurements"
+    },
+    {
+      "name": "inspector_identity",
+      "value": "Tag identity"
+    },
+    {
+      "name": "inspector_sector_original",
+      "value": "Original"
+    },
+    {
+      "name": "inspector_sector_reuse",
+      "value": "Reusable"
+    },
+    {
+      "name": "inspector_sector_factory",
+      "value": "Factory"
+    },
+    {
+      "name": "inspector_sector_full",
+      "value": "Fully locked"
+    },
+    {
+      "name": "inspector_sector_locked",
+      "value": "Locked or unrecognized"
+    },
+    {
+      "name": "inspector_unknown",
+      "value": "Unknown"
+    },
+    {
+      "name": "inspector_signature_unsigned",
+      "value": "Unsigned"
+    },
+    {
+      "name": "inspector_signature_invalid",
+      "value": "Invalid signature"
+    },
+    {
+      "name": "inspector_signature_valid",
+      "value": "Verified signature"
+    },
+    {
+      "name": "inspector_restore",
+      "value": "Restore access settings"
+    },
+    {
+      "name": "inspector_length",
+      "value": "Filament length"
+    },
+    {
+      "name": "inspector_date",
+      "value": "Production date"
+    },
+    {
+      "name": "inspector_serial",
+      "value": "Serial or tray ID"
+    },
+    {
+      "name": "settings_default_eco",
+      "value": "Default ecosystem"
+    },
+    {
+      "name": "settings_current_eco",
+      "value": "Choose an ecosystem for this write"
+    },
+    {
+      "name": "settings_privacy",
+      "value": "Privacy and data"
+    },
+    {
+      "name": "settings_licenses",
+      "value": "Open-source licenses"
+    },
+    {
+      "name": "settings_on_device",
+      "value": "On-device processing"
+    },
+    {
+      "name": "settings_vision",
+      "value": "Camera and text recognition"
+    },
+    {
+      "name": "settings_nfc",
+      "value": "NFC and vibration"
+    },
+    {
+      "name": "settings_retention",
+      "value": "Storage and deletion"
+    },
+    {
+      "name": "settings_permissions",
+      "value": "Permissions"
+    },
+    {
+      "name": "settings_contact",
+      "value": "Contact and source code"
+    },
+    {
+      "name": "settings_readonly",
+      "value": "Read only"
+    },
+    {
+      "name": "settings_dual",
+      "value": "Dual tags supported"
+    },
+    {
+      "name": "settings_remaining",
+      "value": "Remaining weight supported"
+    },
+    {
+      "name": "settings_feedback",
+      "value": "Feedback"
+    },
+    {
+      "name": "studio_selection_locked",
+      "value": "Finish the current write before changing colors."
+    },
+    {
+      "name": "studio_workbench",
+      "value": "Spool details"
+    },
+    {
+      "name": "snap_text_status",
+      "value": "Text only · NFC !"
+    },
+    {
+      "name": "studio_status_manual",
+      "value": "Choose Log locally in spool details to save without a tag."
     }
   ]
 }

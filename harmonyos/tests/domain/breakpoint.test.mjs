@@ -60,7 +60,7 @@ test('navigation is independent of lane, studio and master-detail budgets', () =
   assert.equal(resolveNavigationMode(metrics(900,360,{safeBottomVp:41})), 'compact')
   assert.equal(resolveNavigationMode(metrics(900,360,{safeBottomVp:40})), 'rail')
   assert.equal(barHeight(metrics(326,326,{safeBottomVp:32})),80)
-  assert.equal(barHeight(metrics(319,710)),48)
+  assert.equal(barHeight(metrics(319,710)),60)
   assert.equal(resolvePaneBudget('Snap',metrics(326,326),270).isSmallSquare,true)
   assert.equal(resolvePaneBudget('Snap',metrics(707,440),384).isShortLandscape,true)
 })
@@ -78,11 +78,11 @@ for (const [page, width, height] of [['Catalog',624,400], ['Inspector',640,360],
 }
 
 test('lane and toolbar decisions use the actual left slot, without a phantom gap on single panes', () => {
-  for (const [w,l,r] of [[710,302,344],[747,339,344],[840,332,344],[1000,468,368],[1061,502,395]]) {
+  for (const [w,l,r] of [[710,302,344],[747,339,344],[840,332,344],[1000,451,385],[1061,484,413]]) {
     const b = resolvePaneBudget('Catalog',metrics(w,780),600)
-    assert.deepEqual([b.left,b.right,b.lanes,b.inlineToolbar],[l,r,l >= 468 ? 2 : 1,l >= 424])
+    assert.deepEqual([b.left,b.right,b.lanes,b.inlineToolbar],[l,r,l >= 432 ? 2 : 1,l >= 424])
   }
-  for (const [page, min] of [['Catalog',468],['Ledger',460]]) {
+  for (const [page, min] of [['Catalog',432],['Ledger',480]]) {
     for (const d of [-1,0,1]) {
       const b = resolvePaneBudget(page,metrics(min+40+d,900),500)
       assert.equal(b.left,min+d)
@@ -266,10 +266,10 @@ import { catalogPresentation } from '../../entry/src/main/ets/app/WriteSession.e
 test('studio requires both slot and height, hover overrides all immersive modes', () => {
   for (const [w,h,net,mode] of [[326,326,266,'SmallSquare'],[707,440,352,'ShortLandscape'],
     [440,707,610,'Compact'],[716,780,682,'SquareFold'],[747,813,700,'SquareFold'],
-    [840,744,690,'SquareFold'],[884,744,690,'SquareFold'],[885,744,480,'ExpandedWide'],
-    [1061,744,479,'ShortLandscape'],[1061,744,480,'ExpandedWide'],[853,1888,1700,'Compact']]) {
+    [840,744,690,'SquareFold'],[884,744,690,'SquareFold'],[885,744,480,'WideStudio'],
+    [1061,744,479,'ShortLandscape'],[1061,744,480,'WideStudio'],[853,1888,1700,'Compact']]) {
     assert.equal(resolveSnapStudioLayout(metrics(w,h),net,false),mode)
-    assert.equal(resolveSnapStudioLayout(metrics(w,h),net,true),'HoverTabletop')
+    assert.equal(resolveSnapStudioLayout(metrics(w,h),net,true),'Hover')
   }
 })
 

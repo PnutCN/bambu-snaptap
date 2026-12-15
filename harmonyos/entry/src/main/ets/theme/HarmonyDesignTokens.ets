@@ -12,7 +12,7 @@ export class HarmonyDesignTokens {
   static readonly divider: Resource = $r('app.color.divider')
   static readonly neutralTint: Resource = $r('app.color.neutral_tint')
 
-  // Brand Filament Jade Green (matches Android HarmonyTheme 1:1)
+  // Filament Jade
   static readonly brand: Resource = $r('app.color.brand')
   static readonly brandText: Resource = $r('app.color.brand_text')
   static readonly brandTint: Resource = $r('app.color.brand_tint')
@@ -38,19 +38,37 @@ export class HarmonyDesignTokens {
   static readonly dangerTint: Resource = $r('app.color.danger_tint')
   static readonly dangerOn: Resource = $r('app.color.danger_on')
 
+  static readonly outline: Resource = $r('app.color.outline')
+  static readonly disabledInk: Resource = $r('app.color.disabled_ink')
+  static readonly disabledFill: Resource = $r('app.color.disabled_fill')
+  static readonly gauge: Resource = $r('app.color.gauge')
+  static readonly track: Resource = $r('app.color.track')
+  static readonly cameraMuted: string = '#D2E2DD'
+  static readonly cameraWarning: string = '#FFD493'
+  static readonly sectionGap: number = 24
+  static readonly wideGap: number = 32
+  static readonly value: number = 30
+  static readonly subtitle: number = 18
+  static readonly valueLine: number = 38
+  static readonly pageLine: number = 32
+  static readonly titleLine: number = 28
+  static readonly labelLine: number = 24
+  static readonly bodyLine: number = 20
+  static readonly microLine: number = 16
+
   // Typography colors
   static readonly ink: Resource = $r('app.color.ink')
   static readonly muted: Resource = $r('app.color.muted')
   static readonly tertiary: Resource = $r('app.color.tertiary')
 
   // Camera immersive dark glass overlay constants (always dark regardless of system theme)
-  static readonly cameraGlass: string = '#8C121417'
-  static readonly cameraGlassStrong: string = '#CC121417'
+  static readonly cameraGlass: string = '#CC101817'
+  static readonly cameraGlassStrong: string = '#101817'
   static readonly cameraGlassBorder: string = '#3DFFFFFF'
-  static readonly cameraCardBg: string = '#D9141619'
-  static readonly cameraBrand: string = '#2BD468'
-  static readonly cameraBrandOn: string = '#032612'
-  static readonly cameraTabBarBg: string = '#EE0E1012'
+  static readonly cameraCardBg: string = '#101817'
+  static readonly cameraBrand: string = '#83F2CA'
+  static readonly cameraBrandOn: string = '#05251B'
+  static readonly cameraTabBarBg: string = '#090E0D'
 
   // HarmonyOS spacing & geometry tokens (4/8vp grid)
   static readonly touch: number = 48
@@ -60,8 +78,8 @@ export class HarmonyDesignTokens {
   static readonly gap: number = 12
   static readonly smallGap: number = 8
   static readonly microGap: number = 4
-  static readonly badgeRadius: number = 6
-  static readonly swatchRadius: number = 10
+  static readonly badgeRadius: number = 4
+  static readonly swatchRadius: number = 8
   static readonly cardRadius: number = 16
   static readonly groupRadius: number = 20
   static readonly sheetRadius: number = 32
@@ -71,9 +89,9 @@ export class HarmonyDesignTokens {
   static readonly pageTitle: number = 24
   static readonly title: number = 20
   static readonly cardTitle: number = 16
-  static readonly body: number = 15
-  static readonly caption: number = 13
-  static readonly micro: number = 11
+  static readonly body: number = 14
+  static readonly caption: number = 14
+  static readonly micro: number = 12
   static readonly tabularFeature: string = '"tnum" 1'
 }
 
@@ -83,7 +101,7 @@ export class HarmonyDesignTokens {
  * - md / lg / xl (Pura X, Mate X, Mate XT, MatePad): centered sheet with API 14+ foldable hover-mode
  *   and API 15+ explicit LengthMetrics corner radius.
  */
-export function sheetOptions(metrics: WindowLayoutMetrics, dismiss: () => boolean, locked: boolean = false): SheetOptions {
+export function sheetOptions(metrics: WindowLayoutMetrics, dismiss: () => boolean, locked: boolean = false, compactDetent: boolean = false): SheetOptions {
   const host = resolveModalHost(metrics)
   // A hover sheet is rendered in the clipped app host, never bound to a native sheet.
   if (host === 'hoverLower') return { showClose: false, dragBar: false }
@@ -97,7 +115,7 @@ export function sheetOptions(metrics: WindowLayoutMetrics, dismiss: () => boolea
     : {
         preferType: SheetType.BOTTOM,
         height: SheetSize.LARGE,
-        detents: [SheetSize.LARGE, SheetSize.MEDIUM],
+        detents: compactDetent && !locked ? [SheetSize.LARGE, SheetSize.MEDIUM] : [SheetSize.LARGE],
         dragBar: !locked,
         showClose: false,
         backgroundColor: HarmonyDesignTokens.canvas

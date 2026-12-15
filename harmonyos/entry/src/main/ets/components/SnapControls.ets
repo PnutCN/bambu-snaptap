@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
+import { FilamentVisual, SwatchDot } from './SwatchView'
+import { Glyph, StudioGlyph } from './StudioGlyph'
+import { HeaderTail } from './StudioHeader'
+import { PrinterEcosystem as Eco, UiServices } from './UiModels'
+
+@ComponentV2
+export struct OpticalReticle {
+  @Param diameter: number = 100
+  @Param primary: string = ''
+  @Param secondary: string = ''
+  @Param textOnly: boolean = false
+  @Param readout: boolean = true
+  private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true))
+  private ready: boolean = false
+
+  @Monitor('diameter', 'primary', 'textOnly')
+  draw(): void {
+    if (!this.ready) return
+    const c = this.ctx
+    const mid = this.diameter / 2 + 8
+    const radius = mid - 9
+    c.clearRect(0, 0, c.width, c.height)
+    c.save()
+    c.translate(mid, mid)
+    for (let pass = 0; pass < 2; pass++) {
+      c.lineWidth = pass ? 1.5 : 3.5
+      c.strokeStyle = pass ? '#FFFFFF' : 'rgba(0,0,0,.68)'
+      c.beginPath()
+      if (this.textOnly) {
+        for (const x of [-1, 1]) {
+          for (const y of [-1, 1]) {
+            c.moveTo(x * (radius - 14), y * radius * 0.68)
+            c.lineTo(x * radius, y * radius * 0.68)
+            c.lineTo(x * radius, y * (radius * 0.68 - 14))
+          }
+        }
+      } else {
+        c.arc(0, 0, radius, 0, Math.PI * 2)
+        for (let i = 0; i < 4; i++) {
+          const angle = i * Math.PI / 2
+          c.moveTo(Math.cos(angle) * (radius + 2), Math.sin(angle) * (radius + 2))
+          c.lineTo(Math.cos(angle) * (radius + 7), Math.sin(angle) * (radius + 7))
+        }
+        c.moveTo(2, 0)
+        c.arc(0, 0, 2, 0, Math.PI * 2)
+      }
+      c.stroke()
+    }
+    if (this.primary && !this.textOnly) {
+      c.beginPath()
+      c.arc(0, 0, radius - 5, -125 * Math.PI / 180, -55 * Math.PI / 180)
+      c.lineWidth = 4
+      c.strokeStyle = this.primary
+      c.stroke()
+    }
+    c.restore()
+  }
+
+  @Builder
+  chip(hex: string, label: Resource) {
+    Row({ space: 5 }) {
+      SwatchDot({ hex: hex, diameter: 16 })
+      if (this.secondary) {
+        Text(label).fontSize(D.micro).fontColor(D.cameraMuted)
+      }
+      Text(hex).fontSize(D.micro).fontFeature(D.tabularFeature).fontColor(Color.White)
+    }
+  }
+
+  build() {
+    Stack() {
+      Canvas(this.ctx).width(this.diameter + 16).height(this.diameter + 16)
+        .onReady(() => { this.ready = true; this.draw() })
+      if (this.textOnly) {
+        Text($r('app.string.snap_text')).fontSize(D.micro).fontColor(Color.White).backgroundColor(D.cameraGlass)
+          .padding(4).borderRadius(8)
+      } else if (this.readout && this.primary) {
+        Flex({ justifyContent: FlexAlign.Center, wrap: FlexWrap.Wrap }) {
+          this.chip(this.primary, $r('app.string.snap_sample_first'))
+          if (this.secondary) {
+            this.chip(this.secondary, $r('app.string.snap_sample_second'))
+          }
+        }.width(this.secondary ? (UiServices.appearance.fontScale > 1.15 ? 184 : 268) : 112)
+          .padding(6).backgroundColor(D.cameraGlass).borderRadius(16)
+          .offset({ y: this.diameter / 2 + (this.secondary && UiServices.appearance.fontScale > 1.15 ? 42 : 28) })
+      }
+    }.hitTestBehavior(HitTestMode.None)
+  }
+}
+
+@ComponentV2
+export struct SnapHud {
+  @Param ecosystem: Eco = Eco.AMS_COMPATIBLE
+  @Param small: boolean = false
+  @Param warning: boolean = false
+  @Param solid: boolean = false
+  @Param aiming: boolean = false
+  @Param colorOnly: boolean = false
+  @Param textOnly: boolean = false
+  @Param summary: string = ''
+  @Param resumeLabel: ResourceStr = ''
+  @Param idle: boolean = false
+  @Event choose: () => void = () => {}
+  @Event settings: () => void = () => {}
+  @Event resume: () => void = () => {}
+  @Event device: () => void = () => {}
+  @Event tools: () => void = () => {}
+
+  @Local private showHint: boolean = false
+
+  aboutToAppear(): void { this.showHint = this.aiming }
+
+  @Monitor('aiming')
+  onHintChange(): void {
+    this.getUIContext().animateTo({ duration: 160 }, () => { this.showHint = this.aiming })
+  }
+
+  private label(): ResourceStr {
+    if (this.warning && this.textOnly) return $r('app.string.snap_text_status')
+    if (this.warning) return this.colorOnly ? $r('app.string.snap_combined') : 'NFC !'
+    if (this.textOnly) return $r('app.string.snap_text')
+    if (this.colorOnly) return $r('app.string.snap_color_only_short')
+    return this.summary || $r('app.string.snap_sampling')
+  }
+
+  build() {
+    Row({ space: 6 }) {
+      if (this.resumeLabel === '' && (!this.idle || this.warning)) {
+        Row({ space: 4 }) {
+          if (this.small && this.warning && !this.showHint) {
+            StudioGlyph({ icon: Glyph.Warning, diameter: 18, tint: D.cameraWarning })
+          }
+          if (this.showHint && !this.textOnly) {
+            Text($r('app.string.snap_hint')).fontSize(D.micro).fontColor(Color.White)
+              .transition(TransitionEffect.OPACITY)
+          } else {
+            Text(this.small && this.warning ? 'NFC' : this.label())
+              .fontSize(D.micro).fontColor(this.warning ? D.cameraWarning : Color.White)
+              .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+              .transition(TransitionEffect.OPACITY)
+          }
+        }
+          .height(32).padding({ left: 10, right: 10 }).borderRadius(D.pill)
+          .constraintSize({ maxWidth: this.small ? '52%' : '56%' })
+          .backgroundBlurStyle(this.small || this.solid ? BlurStyle.NONE : BlurStyle.COMPONENT_THICK)
+          .backgroundColor(this.small || this.solid ? D.cameraGlassStrong : D.cameraGlass)
+          .responseRegion({ x: 0, y: this.small ? -4 : -8, width: '100%', height: this.small ? 40 : 48 })
+          .accessibilityGroup(true)
+          .accessibilityText(this.warning || this.colorOnly ? $r('app.string.snap_status') : $r('app.string.snap_tools')).onClick(() => {
+            if (this.warning || this.colorOnly) this.device()
+            else this.tools()
+          })
+      }
+      Blank()
+      HeaderTail({ camera: true, small: this.small, ecosystem: this.ecosystem, resumeLabel: this.resumeLabel,
+        resume: () => this.resume(), choose: () => this.choose(), settings: () => this.settings() })
+    }.height(this.small ? 40 : 48).width('100%')
+  }
+}
+
+@ComponentV2
+export struct CameraIntro {
+  @Require @Param message: Resource
+  @Param starting: boolean = false
+  @Param retry: boolean = false
+  @Param small: boolean = false
+  @Event enable: () => void = () => {}
+  @Event manual: () => void = () => {}
+  private thread: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true))
+
+  build() {
+    Column({ space: this.small ? 4 : 12 }) {
+      Stack() {
+        FilamentVisual({ variantId: 'jade', mode: 'hero', colorsHex: ['00B883FF'], finish: 'silk',
+          visualWidth: this.small ? 64 : 156, visualHeight: this.small ? 52 : 124 })
+        if (!this.small) {
+          Canvas(this.thread).width(260).height(132).onReady(() => {
+            const c = this.thread
+            c.lineWidth = 2
+            c.strokeStyle = D.cameraBrand
+            c.beginPath()
+            c.moveTo(96, 96)
+            c.bezierCurveTo(136, 143, 180, 133, 220, 70)
+            c.stroke()
+            c.lineWidth = 1.5
+            c.strokeStyle = '#FFFFFF'
+            c.beginPath()
+            c.arc(220, 70, 23, 0, Math.PI * 2)
+            c.stroke()
+          })
+        }
+      }
+      Text($r('app.string.snap_intro_title')).fontWeight(FontWeight.Bold).fontColor(Color.White)
+        .fontSize(this.small ? D.cardTitle : D.pageTitle).textAlign(TextAlign.Center)
+      if (!this.small || this.retry) {
+        Text(this.message).fontSize(D.body).fontColor(D.cameraMuted).textAlign(TextAlign.Center)
+      }
+      if (this.starting) {
+        LoadingProgress().width(48).height(48).color(D.cameraBrand)
+      } else {
+        Button(this.retry ? $r('app.string.snap_aim_retry') : $r('app.string.enable_camera'))
+          .height(48).width('85%').fontSize(D.cardTitle).fontColor(D.cameraBrandOn).backgroundColor(D.cameraBrand)
+          .onClick(() => this.enable())
+      }
+      Button($r('app.string.snap_browse_catalog')).height(this.small ? 40 : 48)
+        .fontColor(D.cameraMuted).backgroundColor(Color.Transparent).onClick(() => this.manual())
+    }.width('100%').constraintSize({ maxWidth: 420 }).padding({ left: 16, right: 16 })
+  }
+}
+
+@Builder
+function emptySlot() {}
+
+@ComponentV2
+export struct CaptureDock {
+  @Param shutterSize: number = 68
+  @Param vertical: boolean = false
+  @Param busy: boolean = false
+  @Param dual: boolean = false
+  @Param customLeft: boolean = false
+  @BuilderParam left: () => void = emptySlot
+  @Event toggle: () => void = () => {}
+  @Event tools: () => void = () => {}
+  @Event capture: () => void = () => {}
+
+  @Builder
+  side(icon: Glyph, label: Resource, active: boolean, action: () => void) {
+    Button({ type: ButtonType.Circle }) {
+      StudioGlyph({ icon: icon, diameter: 24, selected: active, tint: active ? D.cameraBrandOn : Color.White })
+    }.width(48).height(48).backgroundColor(active ? D.cameraBrand : D.cameraGlass)
+      .accessibilityText(label).onClick(() => action())
+  }
+
+  build() {
+    Flex({ direction: this.vertical ? FlexDirection.Column : FlexDirection.Row,
+      alignItems: ItemAlign.Center, justifyContent: FlexAlign.Center }) {
+      Stack() {
+        if (this.customLeft) {
+          this.left()
+        } else {
+          this.side(Glyph.Dual, this.dual ? $r('app.string.snap_dual_remove') : $r('app.string.snap_dual'),
+            this.dual, () => this.toggle())
+        }
+      }.layoutWeight(1)
+      Button({ type: ButtonType.Circle }) {
+        Stack() {
+          if (this.busy) {
+            LoadingProgress().width(26).height(26).color(D.cameraBrand)
+          } else {
+            Column().width(this.shutterSize - 12).height(this.shutterSize - 12).borderRadius(D.pill)
+              .backgroundColor(D.cameraBrand)
+          }
+        }
+      }.width(this.shutterSize).height(this.shutterSize).border({ width: 2, color: Color.White })
+        .backgroundColor(D.cameraGlassStrong).enabled(!this.busy)
+        .scale({ x: this.busy ? 0.94 : 1, y: this.busy ? 0.94 : 1 }).animation({ duration: 120 })
+        .accessibilityText($r('app.string.snap_capture_a11y')).onClick(() => this.capture())
+      Stack() {
+        this.side(Glyph.Tools, $r('app.string.snap_tools'), false, () => this.tools())
+      }.layoutWeight(1)
+    }.width('100%').height(this.vertical ? '100%' : this.shutterSize + (this.shutterSize === 68 ? 16 : 12))
+  }
+}

@@ -156,8 +156,8 @@ export function mapSystemHeightBreakpoint(enumValue: number, fallbackWidthVp: nu
  * - md (wide-fold / dual-fold unfolded): 24vp
  * - lg / xl (tri-fold / tablet / 2-in-1): 32vp
  */
-export function pageHorizontalMargin(bp: string, widthVp: number): number {
-  if (bp === 'xs') {
+export function pageHorizontalMargin(bp: string, widthVp: number, heightVp: number = 0): number {
+  if (bp === 'xs' || (widthVp < 400 && heightVp < 400 && classifyHeightBreakpoint(widthVp, heightVp) === 'md')) {
     return 12
   }
   if (bp === 'md') {
@@ -188,6 +188,7 @@ export function isSmallSquare(m: WindowLayoutMetrics): boolean {
 
 export function resolveNavigationMode(m: WindowLayoutMetrics): NavigationChrome {
   const ratio = m.winHeightVp / m.winWidthVp
+  if (resolveHoverLayout(m)) return m.widthBp === 'sm' || m.widthBp === 'xs' ? 'compact' : 'horizontal'
   if ((m.widthBp === 'lg' || m.widthBp === 'xl') && ratio < 1.8 &&
     m.winHeightVp - m.safeTopVp - m.safeBottomVp >= 320) return 'rail'
   return m.widthBp === 'md' && ratio < 1.2 ? 'horizontal' : 'compact'
@@ -197,40 +198,48 @@ export function useSideRailTabs(m: WindowLayoutMetrics): boolean {
   return resolveNavigationMode(m) === 'rail'
 }
 
-export function barHeight(m: WindowLayoutMetrics): number {
-  return (m.widthBp === 'xs' || isSmallSquare(m) ? 48 : 56) + m.safeBottomVp
+export function barHeight(m: WindowLayoutMetrics, fontScale: number = 1): number {
+  const short = isSmallSquare(m) || (m.winWidthVp > m.winHeightVp && m.winHeightVp < 528)
+  const base = short ? 48 : resolveNavigationMode(m) === 'horizontal' ? 56 : 60
+  return base + Math.ceil(16 * Math.max(0, fontScale - 1)) + m.safeBottomVp
 }
 
 function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n))
 }
 
-export function listLanes(page: PageKind, slot: number, split: boolean): number {
-  return clamp(Math.floor((slot + 12) / (page === 'Catalog' ? 240 : 236)), 1, split ? 2 : 4)
+export function listLanes(page: PageKind, slot: number, split: boolean, scale: number = 1): number {
+  if (page === 'Ledger' && slot < 480) return 1
+  const min = scale > 1.15 ? 264 : page === 'Catalog' ? 210 : 232
+  return clamp(Math.floor((slot + 12) / (min + 12)), 1, 4)
 }
 
-export function resolvePaneBudget(page: PageKind, m: WindowLayoutMetrics, netHeightVp: number): PaneBudget {
+export function resolvePaneBudget(page: PageKind, m: WindowLayoutMetrics, netHeightVp: number,
+  fontScale: number = 1, measuredWidth?: number): PaneBudget {
   const snap = page === 'Snap'
   const catalog = page === 'Catalog'
   const inspector = page === 'Inspector'
-  const margin = snap ? 0 : pageHorizontalMargin(m.widthBp, m.winWidthVp)
-  const slot = Math.max(0, m.winWidthVp - m.safeLeftVp - m.safeRightVp - (useSideRailTabs(m) ? 84 : 0) - 2 * margin)
+  const extra = fontScale > 1.15 ? 32 : 0
+  const margin = snap ? 0 : isSmallSquare(m) ? 12 : pageHorizontalMargin(m.widthBp, m.winWidthVp)
+  const rail = useSideRailTabs(m) ? (extra ? 96 : 84) : 0
+  const width = measuredWidth ?? m.winWidthVp - m.safeLeftVp - m.safeRightVp - rail
+  const slot = Math.max(0, snap ? width : Math.min(1440, width - 2 * margin))
   const budget = slot - (snap ? 1 : 16)
-  const minWidth = snap ? 800 : catalog ? 624 : inspector ? 640 : 600
+  const minWidth = snap ? 800 : (catalog ? 624 : inspector ? 640 : 600) + extra * 2
   const minHeight = snap ? 480 : inspector ? 360 : 400
-  const split = m.heightBp !== 'lg' && m.winHeightVp / m.winWidthVp < 1.2 &&
-    budget >= minWidth && netHeightVp >= minHeight && !resolveHoverLayout(m)
+  const split = m.winHeightVp / m.winWidthVp < 1.2 && budget >= minWidth &&
+    netHeightVp >= minHeight && !resolveHoverLayout(m)
   let left = slot
   if (split) {
-    if (snap) left = budget - clamp(budget * 0.4, 360, 440)
-    else if (catalog) left = clamp(Math.round(budget * (m.widthBp === 'md' ? 0.52 : 0.56)), 280, budget - 344)
-    else if (inspector) left = clamp(Math.round(budget * 0.4), 280, Math.min(400, budget - 360))
-    else left = clamp(Math.round(budget * 0.55), 280, budget - 320)
+    if (snap) left = budget - clamp(Math.round(budget * 0.4), 360, 440)
+    else if (catalog) left = clamp(Math.round(budget * (m.widthBp === 'md' ? 0.5 : 0.54)), 280 + extra, budget - 344 - extra)
+    else if (inspector) left = clamp(Math.round(budget * 0.44), 280 + extra, Math.min(440, budget - 360 - extra))
+    else left = clamp(Math.round(budget * 0.51), 280 + extra, budget - 320 - extra)
   }
-  const lanes = listLanes(page, left, split)
   return {
-    split: split, left: left, right: split ? budget - left : 0, lanes: lanes, inlineToolbar: left >= 424,
-    isSmallSquare: isSmallSquare(m), isShortLandscape: m.winWidthVp > m.winHeightVp && netHeightVp < 500
+    split: split, left: left, right: split ? budget - left : 0, lanes: listLanes(page, left, split, fontScale),
+    inlineToolbar: left >= 424 + extra, isSmallSquare: isSmallSquare(m),
+    isShortLandscape: m.winWidthVp > m.winHeightVp && netHeightVp < 480
   }
 }
 
@@ -329,13 +338,13 @@ export function computeCameraSurfaceRect(
   }
 }
 
-export type SnapLayout = 'SmallSquare' | 'ShortLandscape' | 'Compact' | 'SquareFold' | 'ExpandedWide' | 'HoverTabletop'
+export type SnapLayout = 'SmallSquare' | 'ShortLandscape' | 'Compact' | 'SquareFold' | 'WideStudio' | 'Hover'
 
-export function resolveSnapStudioLayout(m: WindowLayoutMetrics, net: number, hover: boolean): SnapLayout {
-  const b = resolvePaneBudget('Snap', m, net)
-  if (hover) return 'HoverTabletop'
+export function resolveSnapStudioLayout(m: WindowLayoutMetrics, net: number, hover: boolean, measured?: PaneBudget): SnapLayout {
+  const b = measured ?? resolvePaneBudget('Snap', m, net)
+  if (hover) return 'Hover'
   if (b.isSmallSquare) return 'SmallSquare'
-  if (b.split) return 'ExpandedWide'
   if (b.isShortLandscape) return 'ShortLandscape'
-  return m.winWidthVp >= 600 && m.winHeightVp / m.winWidthVp < 1.2 && net >= 500 ? 'SquareFold' : 'Compact'
+  if (b.split) return 'WideStudio'
+  return m.winWidthVp >= 600 && m.winHeightVp / m.winWidthVp < 1.2 && net >= 480 ? 'SquareFold' : 'Compact'
 }

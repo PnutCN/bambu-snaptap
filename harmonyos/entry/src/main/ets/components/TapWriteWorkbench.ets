@@ -6,7 +6,9 @@ import { WriteDraft, AppSettings, cloneSettings, mediaLabel, MODES, FilamentVari
   WriteIntents, HardwareState, VariantCapacity, canAllocate, TagChipFamily, WriteStatus } from './UiModels'
 import { SliderFeedback } from './WriteFeedback'
 import { protocol } from './Ecosystems'
-import { bilingualTitle, detail, localizedName, SegmentedToggle, CapacityPill, StatusPill, statusPill, StatusTone } from './Shared'
+import { SpoolHero, ThermalStrip } from './SpoolHero'
+import { HardwarePill } from './NfcHardwareGuardBanner'
+import { detail, localizedName, SegmentedToggle, CapacityPill, StatusPill, statusPill, StatusTone } from './Shared'
 
 @ComponentV2
 export struct TapWriteWorkbench {
@@ -19,13 +21,12 @@ export struct TapWriteWorkbench {
   @Param capacity: VariantCapacity | undefined = undefined
   @Param closest: FilamentVariant | undefined = undefined
   @Param inline: boolean = false
-  @Local private expanded: boolean = false
+  @Event device: () => void = () => {}
   @Local private slotWidth: number = 0
   @Local private shortHost: boolean = false
 
   @Monitor('variant', 'settings')
   resetLocal(): void {
-    this.expanded = false
     this.ending = false
     this.confirming = false
     this.showQuickMode = false
@@ -73,6 +74,7 @@ export struct TapWriteWorkbench {
   }
 
   private hardwareIssue(): Resource | undefined {
+    if (this.hardware === HardwareState.Unknown) return $r('app.string.studio_unknown')
     if (this.hardware === HardwareState.Disabled) return $r('app.string.nfc_off')
     if (this.hardware === HardwareState.NoHardware) return $r('app.string.no_hardware')
     if (this.hardware === HardwareState.NoClassic &&
@@ -210,11 +212,8 @@ export struct TapWriteWorkbench {
 
   @Builder
   fields() {
-    if (this.inline) {
-      Text(bilingualTitle(this.variant)).fontColor(D.ink).fontSize(19).fontWeight(700)
-      Text(this.variant.material + (this.variant.filamentCode ? ' · #' + this.variant.filamentCode : ''))
-        .fontColor(D.muted).fontSize(13)
-    }
+    SpoolHero({ variant: this.variant, compact: this.shortHost })
+    ThermalStrip({ variant: this.variant })
     if (this.settings.selectedEcosystemId === Eco.AMS_COMPATIBLE && !this.session.isActive) {
       CapacityPill({ variant: this.variant, capacity: this.capacity })
       if (this.closest && !this.writable() && this.editable()) {
@@ -372,47 +371,9 @@ export struct TapWriteWorkbench {
       this.weightsCard()
     }
 
-    Row({ space: 8 }) {
-      if ((this.variant.nozzleTempMinC > 0 && this.variant.nozzleTempMaxC > 0) || this.variant.bedTempC > 0 ||
-        (this.variant.dryingTempC && this.variant.dryingHours)) {
-        Button($r('app.string.thermal_details'))
-          .height(34)
-          .padding({ left: 14, right: 14 })
-          .fontSize(13)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(D.brandText)
-          .backgroundColor(D.brandTint)
-          .borderRadius(D.pill)
-          .onClick(() => { this.expanded = !this.expanded })
-      }
-      if (this.editable()) {
-        Button($r('app.string.settings'))
-          .height(34)
-          .padding({ left: 14, right: 14 })
-          .fontSize(13)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(D.ink)
-          .backgroundColor(D.cardElevated)
-          .borderRadius(D.pill)
-          .border({ width: 0.5, color: D.divider })
-          .onClick(() => this.intents.openSettings())
-      }
-    }.width('100%')
-    if (this.expanded) {
-      Column({ space: 4 }) {
-        if (this.variant.nozzleTempMinC > 0 && this.variant.nozzleTempMaxC > 0) {
-          detail($r('app.string.hotend', this.variant.nozzleTempMinC, this.variant.nozzleTempMaxC))
-        }
-        if (this.variant.bedTempC > 0) detail($r('app.string.bed', this.variant.bedTempC))
-        if (this.variant.dryingTempC && this.variant.dryingHours) {
-          detail($r('app.string.drying', this.variant.dryingTempC, this.variant.dryingHours))
-        }
-      }
-      .width('100%')
-      .padding(12)
-      .backgroundColor(D.cardElevated)
-      .borderRadius(12)
-      .alignItems(HorizontalAlign.Start)
+    if (!this.inline && this.editable()) {
+      Button($r('app.string.settings')).height(D.touch).fontSize(D.body).fontColor(D.ink)
+        .backgroundColor(D.cardElevated).onClick(() => this.intents.openSettings())
     }
 
     if (this.settings.selectedEcosystemId !== Eco.SNAPMAKER_U1 &&
@@ -488,9 +449,9 @@ export struct TapWriteWorkbench {
         .height(D.touch)
         .fontSize(14)
         .fontWeight(600)
-        .fontColor(this.settings.selectedEcosystemId === Eco.SNAPMAKER_U1 ||
+        .fontColor(this.hardwareIssue() || this.settings.selectedEcosystemId === Eco.SNAPMAKER_U1 ||
           (this.settings.selectedEcosystemId === Eco.AMS_COMPATIBLE && !this.variant.isWritable) ? D.brandOn : D.brandText)
-        .backgroundColor(this.settings.selectedEcosystemId === Eco.SNAPMAKER_U1 ||
+        .backgroundColor(this.hardwareIssue() || this.settings.selectedEcosystemId === Eco.SNAPMAKER_U1 ||
           (this.settings.selectedEcosystemId === Eco.AMS_COMPATIBLE && !this.variant.isWritable) ? D.brand : D.brandTint)
         .borderRadius(D.pill)
         .enabled(this.editable())
@@ -504,6 +465,8 @@ export struct TapWriteWorkbench {
   primary() {
     if (this.completed === this.draft.count) {
       Button($r('app.string.done_close')).width('100%').height(48).onClick(() => this.intents.close())
+    } else if (!this.busy && this.hardwareIssue() && !this.session.isActive) {
+      HardwarePill({ state: this.hardware, brief: false, open: () => this.device() })
     } else if (!this.stopped && !this.overwriteUid && this.settings.selectedEcosystemId !== Eco.SNAPMAKER_U1 &&
       (this.settings.selectedEcosystemId !== Eco.AMS_COMPATIBLE || this.variant.isWritable)) {
       Text(this.busy ? this.notice : this.hardwareIssue() ?? this.notice)

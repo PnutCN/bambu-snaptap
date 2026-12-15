@@ -1,66 +1,77 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { HardwareState, PrinterEcosystem, TagChipFamily } from './UiModels'
-import { protocol } from './Ecosystems'
+import { HardwareState as State } from './UiModels'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { pageHorizontalMargin } from '../theme/BreakpointSystem'
-import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
+import { Glyph, StudioGlyph } from './StudioGlyph'
+import { SheetPanel } from './Shared'
+
+export function hardwareLabel(state: State): Resource {
+  switch (state) {
+    case State.Disabled: return $r('app.string.studio_disabled')
+    case State.NoHardware: return $r('app.string.studio_no_hardware')
+    case State.NoClassic: return $r('app.string.studio_classic')
+    case State.Ready: return $r('app.string.nfc_ready')
+    default: return $r('app.string.studio_unknown')
+  }
+}
 
 @ComponentV2
-export struct NfcHardwareGuardBanner {
-  @Param hardware: HardwareState = HardwareState.Unknown
-  @Param active: PrinterEcosystem = PrinterEcosystem.AMS_COMPATIBLE
-  @Event choose: () => void = () => {}
-
-  @Local layout: WindowLayoutState = connectWindowLayout()
+export struct HardwarePill {
+  @Require @Param state: State
+  @Param brief: boolean = true
+  @Event open: () => void = () => {}
 
   build() {
-    if (this.hardware === HardwareState.NoClassic &&
-      protocol(this.active).chip === TagChipFamily.MIFARE_CLASSIC_1K) {
-      Column() {
-        Row({ space: 10 }) {
-          Image($r('app.media.warning')).width(18).height(18).fillColor(D.warning)
-          Text($r('app.string.no_classic'))
-            .fontSize(13)
-            .fontColor(D.warningText)
-            .layoutWeight(1)
-            .lineHeight(18)
-          Image($r('app.media.chevron_right')).width(16).height(16).fillColor(D.warningText)
+    Button({ type: ButtonType.Capsule }) {
+      Row({ space: 4 }) {
+        StudioGlyph({ icon: this.state === State.Unknown ? Glyph.Info : Glyph.Warning, diameter: 16, tint: D.warningText })
+        Text(this.brief ? 'NFC' : hardwareLabel(this.state)).fontSize(D.micro).fontColor(D.warningText)
+      }.padding({ left: 10, right: 10 })
+    }.height(36).backgroundColor(D.warningTint).accessibilityText(hardwareLabel(this.state))
+      .responseRegion({ x: 0, y: -6, width: '100%', height: 48 }).onClick(() => this.open())
+  }
+}
+
+@ComponentV2
+export struct DevicePanel {
+  @Require @Param state: State
+  @Param colorOnly: boolean = false
+  @Param combined: boolean = false
+  @Param workbench: boolean = false
+  @Event choose: () => void = () => {}
+  @Event settings: () => void = () => {}
+  @Event manual: () => void = () => {}
+  @Event retry: () => void = () => {}
+  @Event close: () => void = () => {}
+
+  build() {
+    SheetPanel({ title: this.combined ? $r('app.string.studio_settings') : $r('app.string.snap_status'),
+      close: () => this.close() }) {
+      Column({ space: D.gap }) {
+        Text(hardwareLabel(this.state)).fontSize(D.subtitle).fontColor(D.ink).fontWeight(FontWeight.Medium)
+        if (this.state === State.Disabled || this.state === State.NoHardware) {
+          Text(this.state === State.Disabled ? $r('app.string.nfc_off') :
+            this.workbench ? $r('app.string.studio_status_manual') : $r('app.string.no_hardware'))
+            .fontSize(D.body).fontColor(D.muted)
         }
-        .width('100%')
-        .padding({ left: 14, right: 12, top: 10, bottom: 10 })
-        .backgroundColor(D.warningTint)
-        .borderRadius(12)
-        .border({ width: 0.5, color: D.warning })
-        .onClick(() => this.choose())
-      }
-      .width('100%')
-      .padding({
-        left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
-        right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
-        bottom: 6
-      })
-    } else if (this.hardware === HardwareState.Disabled || this.hardware === HardwareState.NoHardware) {
-      Column() {
-        Row({ space: 10 }) {
-          Image($r('app.media.warning')).width(18).height(18).fillColor(D.warning)
-          Text(this.hardware === HardwareState.Disabled ? $r('app.string.nfc_off') : $r('app.string.no_hardware'))
-            .fontSize(13)
-            .fontColor(D.ink)
-            .layoutWeight(1)
-            .lineHeight(18)
+        if (this.state === State.Disabled || this.state === State.Unknown) {
+          Button($r('app.string.studio_retry')).height(48).backgroundColor(D.brand).fontColor(D.brandOn)
+            .onClick(() => this.retry())
+        } else if (this.state === State.NoHardware && !this.workbench) {
+          Button($r('app.string.studio_local')).height(48).backgroundColor(D.brand).fontColor(D.brandOn)
+            .onClick(() => this.manual())
         }
-        .width('100%')
-        .padding({ left: 14, right: 14, top: 10, bottom: 10 })
-        .backgroundColor(D.warningTint)
-        .borderRadius(12)
-        .border({ width: 0.5, color: D.warning })
+        if (this.colorOnly) {
+          Text($r('app.string.ocr_unsupported')).fontSize(D.body).fontColor(D.muted)
+        }
+      }.width('100%').alignItems(HorizontalAlign.Start).padding(16).backgroundColor(D.card).borderRadius(D.groupRadius)
+      if (this.combined || this.state === State.NoClassic) {
+        Button(this.state === State.NoClassic ? $r('app.string.studio_other') : $r('app.string.ecosystem'))
+          .width('100%').height(48).backgroundColor(D.brandTint).fontColor(D.brandText).onClick(() => this.choose())
       }
-      .width('100%')
-      .padding({
-        left: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeLeftVp,
-        right: pageHorizontalMargin(this.layout.widthBp, this.layout.winWidthVp) + this.layout.safeRightVp,
-        bottom: 6
-      })
+      if (this.combined) {
+        Button($r('app.string.settings')).width('100%').height(48).backgroundColor(D.card)
+          .fontColor(D.ink).onClick(() => this.settings())
+      }
     }
   }
 }

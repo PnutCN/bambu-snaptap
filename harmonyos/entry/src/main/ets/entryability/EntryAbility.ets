@@ -277,9 +277,11 @@ export default class EntryAbility extends UIAbility {
     }
     const mode = colorModeOverride !== undefined ? colorModeOverride : this.context.config?.colorMode
     const isDarkTheme = mode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK
-    const contentColor = darkContent && !isDarkTheme ? '#182431' : '#FFFFFF'
+    UiServices.appearance.dark = isDarkTheme
+    UiServices.appearance.fontScale = this.context.config?.fontSizeScale ?? 1
+    const contentColor = darkContent && !isDarkTheme ? '#142421' : '#FFFFFF'
     try {
-      win.setWindowBackgroundColor(isDarkTheme || !darkContent ? '#000000' : '#F1F3F5')
+      win.setWindowBackgroundColor(isDarkTheme || !darkContent ? '#000000' : '#F3F6F5')
     } catch {
       // Optional on mock/headless windows.
     }
@@ -295,6 +297,7 @@ export default class EntryAbility extends UIAbility {
 
   onConfigurationUpdate(newConfig: Configuration): void {
     this.applyStatusBarContentColor(this.statusBarDarkContent, newConfig?.colorMode)
+    UiServices.appearance.fontScale = newConfig.fontSizeScale ?? UiServices.appearance.fontScale
     this.refreshMainWindowMetrics()
   }
 

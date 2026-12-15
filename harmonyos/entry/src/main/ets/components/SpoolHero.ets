@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { FilamentVariant, UiServices } from './UiModels'
+import { localizedName, secondaryName } from './Shared'
+import { finishLabel } from './Ecosystems'
+import { FilamentVisual, SwatchDot } from './SwatchView'
+import { Glyph, StudioGlyph } from './StudioGlyph'
+import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
+
+@ComponentV2
+export struct SpoolHero {
+  @Require @Param variant: FilamentVariant
+  @Param compact: boolean = false
+  @Param actualColors: string[] = []
+  @Local private available: number = 320
+
+  private colors(): string[] { return this.actualColors.length ? this.actualColors : this.variant.colorHexes }
+
+  private diameter(): number { return this.compact ? 100 : Math.max(104, Math.min(this.available * 0.36, 160)) }
+
+  @Builder
+  spool() {
+    FilamentVisual({ mode: 'hero', variantId: this.variant.id, colorsHex: this.colors(),
+      colorType: this.variant.colorType, finish: this.variant.finish, alphaValue: this.actualColors.length ? 255 : this.variant.alpha,
+      visualWidth: this.diameter(), visualHeight: this.diameter() * 0.8 })
+  }
+
+  @Builder
+  identity() {
+    Column({ space: 4 }) {
+      Text(localizedName(this.variant)).fontSize(D.title).fontWeight(FontWeight.Bold).fontColor(D.ink)
+      if (secondaryName(this.variant)) {
+        Text(secondaryName(this.variant)).fontSize(D.body).fontColor(D.muted)
+      }
+      Text(this.variant.material + (this.variant.filamentCode ? ' · #' + this.variant.filamentCode : ''))
+        .fontSize(D.body).fontColor(D.muted).fontFeature(D.tabularFeature)
+      Row({ space: 4 }) {
+        ForEach(this.colors().slice(0, 4), (hex: string) => {
+          SwatchDot({ hex: hex, diameter: 16, alphaValue: this.actualColors.length ? 255 : this.variant.alpha })
+        })
+        Text(finishLabel(this.variant.finish)).fontSize(D.micro).fontColor(D.muted)
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  build() {
+    Column() {
+      if (this.available < 280 || UiServices.appearance.fontScale > 1.15) {
+        this.spool()
+        this.identity()
+      } else {
+        Row({ space: 12 }) {
+          this.spool()
+          Column() { this.identity() }.layoutWeight(1)
+        }.width('100%')
+      }
+    }.width('100%').onAreaChange((_old: Area, area: Area) => { this.available = Number(area.width) })
+  }
+}
+
+interface Metric {
+  label: Resource
+  value: string
+}
+
+@ComponentV2
+export struct ThermalStrip {
+  @Require @Param variant: FilamentVariant
+  @Local private expanded: boolean = false
+  @Local private widthVp: number = 320
+
+  @Monitor('variant')
+  onSelectionChanged(): void { this.expanded = false }
+
+  private metrics(): Metric[] {
+    const v = this.variant
+    const rows: Metric[] = []
+    if (v.nozzleTempMinC > 0 && v.nozzleTempMaxC >= v.nozzleTempMinC) {
+      rows.push({ label: $r('app.string.studio_nozzle'), value: v.nozzleTempMinC + '–' + v.nozzleTempMaxC + ' °C' })
+    }
+    if (v.bedTempC > 0) rows.push({ label: $r('app.string.studio_bed'), value: v.bedTempC + ' °C' })
+    if (v.dryingTempC && v.dryingTempC > 0 && v.dryingHours && v.dryingHours > 0) {
+      rows.push({ label: $r('app.string.studio_dry'), value: v.dryingTempC + ' °C · ' + v.dryingHours + ' h' })
+    }
+    if (v.diameterMm > 0) rows.push({ label: $r('app.string.studio_diameter'), value: v.diameterMm + ' mm' })
+    if (v.minNozzleMm > 0) rows.push({ label: $r('app.string.studio_min_nozzle'), value: v.minNozzleMm + ' mm' })
+    if (this.expanded && v.defaultWeightG > 0) rows.push({ label: $r('app.string.studio_weight'), value: v.defaultWeightG + ' g' })
+    return rows
+  }
+
+  build() {
+    Column({ space: 8 }) {
+      Row({ space: 8 }) {
+        if (!this.expanded && this.metrics().length) {
+          ForEach(this.metrics().slice(0, Math.min(3, Math.max(1, Math.floor((this.widthVp - 32) /
+            (100 * UiServices.appearance.fontScale))))), (m: Metric) => {
+            Column() {
+              Text(m.label).fontSize(D.micro).fontColor(D.muted)
+              Text(m.value).fontSize(D.body).fontFeature(D.tabularFeature).fontColor(D.ink)
+            }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+          })
+        } else {
+          Text($r('app.string.thermal_details')).fontColor(D.ink).fontSize(D.body).layoutWeight(1)
+        }
+        StudioGlyph({ icon: this.expanded ? Glyph.Down : Glyph.Next, diameter: 16, tint: D.muted })
+      }.width('100%')
+      if (this.expanded) {
+        ForEach(this.metrics(), (m: Metric) => {
+          Row() {
+            Text(m.label).fontSize(D.body).fontColor(D.muted).layoutWeight(1)
+            Text(m.value).fontSize(D.body).fontColor(D.ink).fontFeature(D.tabularFeature)
+          }.width('100%')
+        })
+        Text(this.variant.colorHexes.map((h: string) => '#' + h.replace('#', '')).join(' · '))
+          .fontSize(D.body).fontColor(D.ink).width('100%')
+        Text([this.variant.filamentCode ?? '', ...this.variant.materialIds, ...this.variant.variantIds]
+          .filter((s: string) => !!s).join(' · ')).fontSize(D.body).fontColor(D.muted).width('100%')
+      }
+    }.width('100%').constraintSize({ minHeight: 52 }).padding(8).backgroundColor(D.neutralTint).borderRadius(16)
+      .onAreaChange((_old: Area, area: Area) => { this.widthVp = Number(area.width) })
+      .onClick(() => { this.expanded = !this.expanded })
+  }
+}

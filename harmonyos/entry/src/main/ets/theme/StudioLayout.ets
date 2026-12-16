@@ -19,6 +19,7 @@ export interface StudioLayout {
   previewHeight: number
   reticle: number
   readout: boolean
+  sideDock: boolean
   trayCount: number
   hoverControls: number
   singleSafePane: boolean
@@ -41,20 +42,21 @@ export function resolveStudioLayout(m: WindowLayoutMetrics, measured?: LayoutRec
   const margin = isSmallSquare(m) ? 12 : pageHorizontalMargin(m.widthBp, m.winWidthVp)
   const header = hover || mode === 'SmallSquare' || mode === 'ShortLandscape' ? 48 : 56
   const pageH = (hover?.interactionHeight ?? h) - header
-  const previewW = mode === 'WideStudio' ? snap.left : mode === 'ShortLandscape' ? Math.max(1, w - 104) : w
   const singleSafePane = !!hover && hover.upperEnd < 144
   const previewH = hover ? (singleSafePane ? hover.interactionHeight : hover.upperEnd) : h
   const reticle = mode === 'SmallSquare' || singleSafePane ? 60 : mode === 'ShortLandscape' ? 80 :
     mode === 'SquareFold' ? 112 : mode === 'WideStudio' ? 120 : 100
-  const cols = Math.floor((w - 2 * margin + 12) / (fontScale > 1.15 ? 276 : 212))
+  const sideDock = mode === 'ShortLandscape' || mode === 'WideStudio' || (mode === 'SquareFold' && m.isLandscape)
+  const cols = Math.floor((w - 2 * margin + 12 - (sideDock ? 100 : 0)) / (fontScale > 1.15 ? 276 : 212))
   return {
     mode: mode, content: box, margin: margin, header: header, bar: bar, rail: rail, hover: hover, snap: snap,
     catalog: resolvePaneBudget('Catalog', m, pageH, fontScale, w),
     inspector: resolvePaneBudget('Inspector', m, pageH, fontScale, w),
     ledger: resolvePaneBudget('Ledger', m, pageH, fontScale, w),
-    previewWidth: previewW, previewHeight: previewH, reticle: reticle,
+    previewWidth: w, previewHeight: previewH, reticle: reticle,
     readout: mode !== 'SmallSquare' && (hover ? hover.upperEnd >= 194 : previewH >= 280),
-    trayCount: mode === 'SquareFold' ? Math.max(1, Math.min(fontScale > 1.15 ? 2 : 3, cols)) : 1,
+    sideDock: sideDock,
+    trayCount: mode === 'SquareFold' || mode === 'WideStudio' || mode === 'ShortLandscape' ? Math.max(1, Math.min(fontScale > 1.15 ? 2 : 3, cols)) : 1,
     singleSafePane: singleSafePane,
     hoverControls: Math.max(168, Math.min(292, Math.round(w * 0.41)))
   }

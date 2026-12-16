@@ -38,17 +38,18 @@ export struct HeaderTail {
               }
               StudioGlyph({ icon: Glyph.Down, diameter: 16, tint: this.camera ? Color.White : D.brandText })
             }.padding({ left: 10, right: 8 })
-          }.height(36).backgroundColor(this.camera ? D.cameraGlass : D.brandTint)
+          }.height(36).backgroundColor(Color.Transparent)
             .responseRegion({ x: 0, y: this.small ? -2 : -6, width: '100%', height: this.small ? 40 : 48 })
             .accessibilityText(protocol(this.ecosystem).name).onClick(() => this.choose())
         }
         Button({ type: ButtonType.Circle }) {
           StudioGlyph({ icon: Glyph.Settings, tint: this.camera ? Color.White : D.ink })
         }.width(this.small ? 40 : 48).height(this.small ? 40 : 48)
-          .backgroundColor(this.camera ? D.cameraGlass : D.card)
+          .backgroundColor(Color.Transparent)
           .accessibilityText($r('app.string.settings')).onClick(() => this.settings())
       }
-    }
+    }.borderRadius(D.pill).backgroundColor(this.camera ? D.cameraGlass : D.card)
+      .border({ width: 0.5, color: this.camera ? D.cameraGlassBorder : D.edge, radius: D.pill })
   }
 }
 
@@ -72,7 +73,7 @@ export struct StudioHeader {
 
   build() {
     Row({ space: 6 }) {
-      Text(this.title).fontSize(this.available < 400 ? D.title : D.pageTitle).fontColor(D.ink)
+      Text(this.title).fontSize(this.available < 320 ? D.title : this.available < 600 ? D.pageTitle : 28).fontColor(D.ink)
         .fontWeight(FontWeight.Bold).layoutWeight(1)
       if (this.workbenchLocked) {
         StudioGlyph({ icon: Glyph.Lock, tint: D.muted })

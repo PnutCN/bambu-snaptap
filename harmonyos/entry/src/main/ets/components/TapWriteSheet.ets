@@ -18,7 +18,7 @@ export struct TapWriteSheet {
 
   build() {
     SheetPanel({
-      title: '', ownsScroll: false,
+      title: $r('app.string.studio_workbench'), ownsScroll: false,
       closeEnabled: this.session.canDismissHost && !this.draft.saving, close: () => this.intents.close()
     }) {
       TapWriteWorkbench({ manualReady: this.manualReady, variant: this.variant, settings: this.settings, intents: this.intents,

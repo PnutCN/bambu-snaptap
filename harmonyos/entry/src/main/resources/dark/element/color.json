@@ -1,6 +1,8 @@
 {
   "color": [
     { "name": "canvas", "value": "#000000" },
+    { "name": "surface_edge", "value": "#26FFFFFF" },
+    { "name": "surface_mist", "value": "#172823" },
     { "name": "card", "value": "#151A19" },
     { "name": "card_elevated", "value": "#202725" },
     { "name": "neutral_tint", "value": "#202725" },

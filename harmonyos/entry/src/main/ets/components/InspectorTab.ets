@@ -223,7 +223,7 @@ export struct InspectorTab {
     } else {
       TapStage({ state: this.state, waiting: this.busy, locked: this.locked, saved: this.summaries.length > 0,
         compact: this.studio.inspector.left >= 480 && this.netHeight < 400,
-        stageHeight: Math.min(440, Math.max(320, this.netHeight * 0.6)), message: this.notice, error: this.noticeIsError,
+        stageHeight: this.studio.inspector.split ? Math.min(510, this.netHeight - 24) : Math.min(360, Math.max(260, this.netHeight * 0.5)), message: this.notice, error: this.noticeIsError,
         scan: () => this.inspect(), cancel: () => this.cancel(), choose: () => this.choose(), retry: () => this.refresh(),
         offline: () => {
           if (!this.summaries.length) this.openCatalog()
@@ -250,14 +250,14 @@ export struct InspectorTab {
           if (!this.studio.inspector.split) this.information()
           if (this.decoded || !this.studio.inspector.split) this.shelf()
         }.width('100%').padding({ bottom: 16 })
-      }.width(this.studio.inspector.left).height('100%').align(this.decoded ? Alignment.Top : Alignment.Center).scrollBar(BarState.Off)
+      }.width(this.studio.inspector.left).height('100%').align(Alignment.Top).scrollBar(BarState.Off)
       if (this.studio.inspector.split) {
         Scroll(this.rightScroller) {
           Column({ space: 12 }) {
             this.information()
             if (!this.decoded) this.shelf()
           }.width('100%').padding({ bottom: 16 })
-        }.width(this.studio.inspector.right).height('100%').align(this.decoded ? Alignment.Top : Alignment.Center).scrollBar(BarState.Off)
+        }.width(this.studio.inspector.right).height('100%').align(Alignment.Top).scrollBar(BarState.Off)
       }
     }.width('100%').height('100%').justifyContent(FlexAlign.Center)
       .padding({ left: this.studio.margin + this.layout.safeLeftVp, right: this.studio.margin + this.layout.safeRightVp,

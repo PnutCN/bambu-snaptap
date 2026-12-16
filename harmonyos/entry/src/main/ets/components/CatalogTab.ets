@@ -8,6 +8,7 @@ import { WritePhase, WriteSessionView } from '../app/WriteSession'
 import { FilamentVisual } from './SwatchView'
 import { AppSettings, WriteDraft, WriteIntents, HardwareState, FilamentVariant, PrinterEcosystem as Eco,
   VariantCapacity, UiServices, StudioDataSource, CatalogFilters } from './UiModels'
+import { finishLabel } from './Ecosystems'
 import { searchText } from './CatalogData'
 import { availableInCatalog, closestAvailable } from './StudioPresentation'
 import { CapacityPill, localizedName, Filters, SegmentedToggle, StatusPill, StatusTone } from './Shared'
@@ -26,22 +27,22 @@ struct SampleCard {
   strand() {
     FilamentVisual({ mode: 'sample', variantId: this.variant.id, colorsHex: this.variant.colorHexes,
       colorType: this.variant.colorType, finish: this.variant.finish, alphaValue: this.variant.alpha,
-      visualWidth: this.wide ? '100%' : 64, visualHeight: this.wide ? 88 : 64, radius: this.wide ? 0 : 8 })
+      visualWidth: this.wide ? '100%' : 72, visualHeight: this.wide ? 92 : 72, radius: 14 })
   }
 
   @Builder
   caption() {
     Column({ space: 4 }) {
       Row({ space: 4 }) {
-        Text(localizedName(this.variant)).fontSize(D.cardTitle).fontWeight(FontWeight.Medium)
+        Text(localizedName(this.variant)).fontSize(D.subtitle).fontWeight(FontWeight.Bold)
           .fontColor(D.ink).layoutWeight(1)
         if (this.selected) {
           StudioGlyph({ icon: Glyph.Check, diameter: 18, tint: D.brand, selected: true })
         }
       }.width('100%')
       Text(this.variant.material + (this.variant.filamentCode ? ' · #' + this.variant.filamentCode : ''))
-        .fontSize(D.body).fontColor(D.muted).fontFeature(D.tabularFeature)
-      if (this.variant.nozzleTempMinC > 0 && this.variant.nozzleTempMaxC > 0) {
+        .fontSize(this.wide ? D.micro : D.body).fontColor(D.muted).fontFeature(D.tabularFeature)
+      if (!this.wide && this.variant.nozzleTempMinC > 0 && this.variant.nozzleTempMaxC > 0) {
         Text(this.variant.nozzleTempMinC + '–' + this.variant.nozzleTempMaxC + ' °C').fontColor(D.tertiary)
           .fontSize(D.micro).fontFeature(D.tabularFeature)
       }
@@ -50,22 +51,28 @@ struct SampleCard {
       } else if (this.ecosystem === Eco.SNAPMAKER_U1) {
         StatusPill({ text: $r('app.string.capacity_read_only'), tone: StatusTone.Neutral })
       }
-    }.width('100%').padding(12).alignItems(HorizontalAlign.Start).backgroundColor(this.selected ? D.brandTint : D.card)
+    }.width('100%').padding({ left: 6, right: 6, top: 10, bottom: 6 }).alignItems(HorizontalAlign.Start)
   }
 
   build() {
     Column() {
       if (this.wide) {
-        this.strand()
+        Stack({ alignContent: Alignment.BottomStart }) {
+          this.strand()
+          Text(finishLabel(this.variant.finish)).fontSize(D.micro).fontColor(Color.White)
+            .padding({ left: 8, right: 8, top: 3, bottom: 3 }).borderRadius(D.pill)
+            .backgroundColor(D.cameraGlass).margin(8)
+        }.width('100%')
         this.caption()
       } else {
         Row({ space: 12 }) {
           this.strand()
           Column() { this.caption() }.layoutWeight(1)
-        }.padding({ left: 12 }).width('100%')
+        }.width('100%')
       }
-    }.width('100%').borderRadius(D.cardRadius).clip(true).backgroundColor(D.card)
-      .border({ width: 2, color: this.selected ? D.brand : Color.Transparent, radius: D.cardRadius }).animation({ duration: 160 })
+    }.width('100%').padding(8).borderRadius(D.cardRadius).backgroundColor(this.selected ? D.brandTint : D.card)
+      .border({ width: 0.75, color: this.selected ? D.brand : D.edge, radius: D.cardRadius })
+      .shadow({ radius: 10, offsetY: 3, color: '#0908241D' }).animation({ duration: 160 })
       .accessibilityGroup(true).onClick(() => this.select())
   }
 }
@@ -101,7 +108,7 @@ struct CatalogToolbar {
     Column({ space: 8 }) {
       Row({ space: 8 }) {
         Search({ value: this.filters.query, placeholder: $r('app.string.catalog_search') })
-          .layoutWeight(1).height(48).backgroundColor(D.card).borderRadius(16)
+          .layoutWeight(1).height(48).backgroundColor(D.card).borderRadius(D.pill)
           .onChange((value: string) => { this.filters.query = value })
         Button({ type: ButtonType.Normal }) {
           Row({ space: 4 }) {
@@ -110,7 +117,7 @@ struct CatalogToolbar {
               Text(String(this.activeCount())).fontSize(D.micro).fontColor(D.brandText)
             }
           }
-        }.height(48).constraintSize({ minWidth: 48 }).borderRadius(16)
+        }.height(48).constraintSize({ minWidth: 48 }).borderRadius(D.pill)
           .backgroundColor(this.filters.expanded || this.activeCount() ? D.brandTint : D.card)
           .accessibilityText($r('app.string.catalog_filters')).onClick(() => { this.filters.expanded = !this.filters.expanded })
       }.width('100%')
@@ -301,8 +308,9 @@ export struct CatalogTab {
           } else {
             StudioGlyph({ icon: Glyph.Palette, diameter: 48, tint: D.tertiary })
           }
-        }.width(this.budget.right).height('100%').padding(16).justifyContent(FlexAlign.Center)
+        }.width(this.budget.right).height('100%').padding(16).justifyContent(FlexAlign.Start)
           .backgroundColor(D.card).borderRadius(D.groupRadius)
+          .border({ width: 0.75, color: D.edge, radius: D.groupRadius }).shadow(ShadowStyle.OUTER_DEFAULT_XS)
       }
     }.width('100%').height('100%').justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Top)
       .padding({ left: this.studio.margin + this.layout.safeLeftVp, right: this.studio.margin + this.layout.safeRightVp,

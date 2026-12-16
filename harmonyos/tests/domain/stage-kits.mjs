@@ -20,6 +20,7 @@ export const camera = {}
 export const textRecognition = {}
 export const common = {}
 export const window = {
+  Orientation: { AUTO_ROTATION: 5 },
   AvoidAreaType: { TYPE_SYSTEM: 0, TYPE_CUTOUT: 1, TYPE_NAVIGATION_INDICATOR: 4 }
 }
 export const LengthMetrics = { vp: value => value }

@@ -89,7 +89,7 @@ export struct CandidateSheet {
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
       StudioGlyph({ icon: Glyph.Next, diameter: 16, tint: D.muted })
     }.width('100%').padding(12).backgroundColor(D.card).borderRadius(D.cardRadius)
-      .border({ width: { left: first ? 4 : 0 }, color: D.brand }).accessibilityGroup(true)
+      .border({ width: { left: first ? 4 : 0 }, color: D.brand, radius: D.cardRadius }).accessibilityGroup(true)
       .onClick(() => this.pick(item.variant))
   }
 

@@ -10,6 +10,7 @@ import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
 export struct SpoolHero {
   @Param variant: FilamentVariant | undefined = undefined
   @Param compact: boolean = false
+  @Param spacious: boolean = false
   // An empty array explicitly means that no color was decoded.
   @Param actualColors: string[] | undefined = undefined
   @Param primary: ResourceStr = ''
@@ -19,7 +20,12 @@ export struct SpoolHero {
 
   private colors(): string[] { return this.actualColors ?? this.variant?.colorHexes ?? [] }
 
-  private diameter(): number { return this.compact ? 100 : Math.max(104, Math.min(this.available * 0.36, 160)) }
+  private diameter(): number { return this.compact ? 96 : this.spacious ? 184 : Math.max(112, Math.min(this.available * 0.42, 168)) }
+
+  private halo(): string {
+    const hex = (this.colors()[0] ?? '').replace('#', '').slice(0, 6)
+    return /^[0-9A-Fa-f]{6}$/.test(hex) ? '#38' + hex : '#00000000'
+  }
 
   private type(): string {
     if (!this.actualColors) return this.variant?.colorType ?? 'solid'
@@ -63,7 +69,7 @@ export struct SpoolHero {
 
   build() {
     Column() {
-      if (this.available < 280 || UiServices.appearance.fontScale > 1.15) {
+      if (this.spacious || this.available < 280 || UiServices.appearance.fontScale > 1.15) {
         this.spool()
         this.identity()
       } else {
@@ -72,7 +78,11 @@ export struct SpoolHero {
           Column() { this.identity() }.layoutWeight(1)
         }.width('100%')
       }
-    }.width('100%').onAreaChange((_old: Area, area: Area) => { this.available = Number(area.width) })
+    }.width('100%').padding(this.compact ? 6 : 12)
+      .backgroundColor(D.mist).borderRadius(D.cardRadius)
+      .radialGradient({ center: [this.spacious ? '50%' : '22%', this.spacious ? '30%' : '50%'],
+        radius: this.diameter() * 0.85, colors: [[this.halo(), 0], ['#00000000', 1]] })
+      .onAreaChange((_old: Area, area: Area) => { this.available = Number(area.width) })
   }
 }
 
@@ -112,9 +122,9 @@ export struct ThermalStrip {
         if (!this.expanded && this.metrics().length) {
           ForEach(this.metrics().slice(0, Math.min(3, Math.max(1, Math.floor((this.widthVp - 32) /
             (100 * UiServices.appearance.fontScale))))), (m: Metric) => {
-            Column() {
+            Column({ space: 4 }) {
               Text(m.label).fontSize(D.micro).fontColor(D.muted)
-              Text(m.value).fontSize(D.body).fontFeature(D.tabularFeature).fontColor(D.ink)
+              Text(m.value).fontSize(D.body).fontWeight(FontWeight.Bold).fontFeature(D.tabularFeature).fontColor(D.brandText)
             }.layoutWeight(1).alignItems(HorizontalAlign.Start)
           })
         } else {
@@ -134,7 +144,7 @@ export struct ThermalStrip {
         Text([this.variant.filamentCode ?? '', ...this.variant.materialIds, ...this.variant.variantIds]
           .filter((s: string) => !!s).join(' · ')).fontSize(D.body).fontColor(D.muted).width('100%')
       }
-    }.width('100%').constraintSize({ minHeight: 52 }).padding(8).backgroundColor(D.neutralTint).borderRadius(16)
+    }.width('100%').constraintSize({ minHeight: 60 }).padding(12).backgroundColor(D.neutralTint).borderRadius(16)
       .onAreaChange((_old: Area, area: Area) => { this.widthVp = Number(area.width) })
       .onClick(() => { this.expanded = !this.expanded })
   }

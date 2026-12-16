@@ -121,7 +121,7 @@ export struct LedgerTab {
         onSelect: (index: number) => { this.browse.empty = index === 1 } })
       Row({ space: 8 }) {
         Search({ value: this.browse.query, placeholder: $r('app.string.ledger_search_placeholder') })
-          .height(48).layoutWeight(1).backgroundColor(D.card).borderRadius(16)
+          .height(48).layoutWeight(1).backgroundColor(D.card).borderRadius(D.pill)
           .onChange((text: string) => { this.browse.query = text })
         if (this.protocols.length > 1 || this.browse.protocolId) {
           Button({ type: ButtonType.Circle }) {
@@ -212,10 +212,14 @@ export struct LedgerTab {
         } else if (this.loadFailed) {
           this.failure()
         } else {
-          FilamentVisual({ mode: 'empty', visualWidth: 168, visualHeight: 134 })
+          Stack() {
+            Column().width(208).height(208).borderRadius(104)
+              .radialGradient({ center: ['50%', '50%'], radius: 104, colors: [[D.brandTint, 0], [D.canvas, 1]] })
+            FilamentVisual({ mode: 'empty', visualWidth: 196, visualHeight: 156 })
+          }
           Text($r('app.string.ledger_first')).fontSize(D.title).fontWeight(FontWeight.Bold).fontColor(D.ink)
           Button($r('app.string.tab_snap')).height(48).width('100%').fontColor(D.brandOn)
-            .backgroundColor(D.brand).onClick(() => this.snap())
+            .backgroundColor(D.brand).shadow(ShadowStyle.OUTER_DEFAULT_XS).onClick(() => this.snap())
           Button($r('app.string.studio_local')).height(48).width('100%').fontColor(D.brandText)
             .backgroundColor(D.brandTint).onClick(() => this.openCatalog())
         }

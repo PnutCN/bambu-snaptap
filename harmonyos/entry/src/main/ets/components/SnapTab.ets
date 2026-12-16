@@ -2,7 +2,7 @@
 import { abilityAccessCtrl, bundleManager, common } from '@kit.AbilityKit'
 import { CameraPreview, centerRgb, CoreVisionOcrService, OcrStatus } from '../vision/CoreVisionOcrService'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { computeCameraSurfaceRect, useSideRailTabs } from '../theme/BreakpointSystem'
+import { barHeight, computeCameraSurfaceRect, useSideRailTabs } from '../theme/BreakpointSystem'
 import { resolveStudioLayout, StudioLayout, wholeCandidatePage } from '../theme/StudioLayout'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
 import {
@@ -148,10 +148,12 @@ export struct SnapTab {
     const scale = UiServices.appearance.fontScale
     if (!this.containerWidthVp || !this.containerHeightVp) return resolveStudioLayout(m, undefined, scale)
     const top = Math.max(0, m.safeTopVp - this.containerTopVp)
+    const rail = useSideRailTabs(m) ? (scale > 1.15 ? 96 : 84) : 0
+    const bottom = rail ? m.safeBottomVp : barHeight(m, scale)
     return resolveStudioLayout(m, {
-      left: this.containerLeftVp + m.safeLeftVp, top: this.containerTopVp + top,
-      width: Math.max(1, this.containerWidthVp - m.safeLeftVp - m.safeRightVp),
-      height: Math.max(1, this.containerHeightVp - top - (useSideRailTabs(m) ? m.safeBottomVp : 0))
+      left: this.containerLeftVp + m.safeLeftVp + rail, top: this.containerTopVp + top,
+      width: Math.max(1, this.containerWidthVp - rail - m.safeLeftVp - m.safeRightVp),
+      height: Math.max(1, this.containerHeightVp - top - bottom)
     }, scale)
   }
 
@@ -159,8 +161,13 @@ export struct SnapTab {
   get safeY(): number { return Math.max(0, this.studio.content.top - this.containerTopVp) }
 
   @Computed
+  get finderWidth(): number {
+    return this.studio.hover ? this.studio.previewWidth : this.containerWidthVp || this.layout.winWidthVp
+  }
+
+  @Computed
   get finderHeight(): number {
-    return this.studio.previewHeight + (this.studio.hover ? 0 : this.safeY)
+    return this.studio.hover ? this.studio.previewHeight : this.containerHeightVp || this.layout.winHeightVp
   }
 
   @Computed
@@ -265,11 +272,9 @@ export struct SnapTab {
       const rect = computeCameraSurfaceRect(containerW, containerH, stream.width, stream.height, this.camera.previewRotation())
       if (!rect) return
       this.surface.setXComponentSurfaceRect({ surfaceWidth: rect.surfaceWidth, surfaceHeight: rect.surfaceHeight })
-      const actual = this.surface.getXComponentSurfaceRect()
-      // When clamped, make the child the requested size. Only its clipped parent is measured.
-      const clamped = actual.surfaceWidth !== rect.surfaceWidth || actual.surfaceHeight !== rect.surfaceHeight
-      this.childW = clamped || this.childW > 0 ? uiContext.px2vp(rect.surfaceWidth) : 0
-      this.childH = clamped || this.childH > 0 ? uiContext.px2vp(rect.surfaceHeight) : 0
+      // Constrain neither axis to the window. The parent clips the centered overflow.
+      this.childW = uiContext.px2vp(rect.surfaceWidth)
+      this.childH = uiContext.px2vp(rect.surfaceHeight)
     } catch {
       this.aligned = false
       this.live.clear()
@@ -325,7 +330,7 @@ export struct SnapTab {
           return
         }
         this.openingRevision = this.layout.metrics.layoutRevision
-        const ok = await this.camera.start(hostContext, id, this.studio.previewWidth, this.finderHeight)
+        const ok = await this.camera.start(hostContext, id, this.finderWidth, this.finderHeight)
         if (token === this.generation) {
           if (this.openingRevision !== this.layout.metrics.layoutRevision && (!ok || this.camera.lensChanged(hostContext))) {
             this.stop()
@@ -569,7 +574,8 @@ export struct SnapTab {
       StudioGlyph({ icon: Glyph.Next, diameter: 16, tint: D.cameraMuted })
     }.width('100%').constraintSize({ minHeight: paged ? 64 : compact ? 56 : 72 })
       .padding({ left: 10, right: 8, top: compact ? 6 : 8, bottom: compact ? 6 : 8 })
-      .backgroundColor(paged ? '#202725' : D.cameraGlass).borderRadius(D.cardRadius)
+      .backgroundColor(paged ? '#202725' : D.cameraGlass).borderRadius(D.groupRadius)
+      .border({ width: 0.5, color: D.cameraGlassBorder, radius: D.groupRadius })
       .accessibilityGroup(true).focusable(!measuring)
       .onTouch((event: TouchEvent) => this.bindRow(row, event))
       .onFocus(() => { this.live.focused = true; this.pressInvalid = false }).onBlur(() => { this.live.focused = false })
@@ -603,10 +609,7 @@ export struct SnapTab {
 
   @Computed
   get pageSize(): number {
-    if (this.studio.hover) return wholeCandidatePage(this.lowerH - 72, this.rowHeight, this.live.rows.length)
-    const room = this.lowerH - 120 - Math.ceil(28 * Math.max(0, UiServices.appearance.fontScale - 1))
-    const all = wholeCandidatePage(room, this.rowHeight, this.live.rows.length, 6)
-    return all === this.live.rows.length ? all : wholeCandidatePage(room - 56, this.rowHeight, this.live.rows.length, 6)
+    return wholeCandidatePage(this.lowerH - 72, this.rowHeight, this.live.rows.length)
   }
 
   @Computed
@@ -646,7 +649,7 @@ export struct SnapTab {
       ForEach(this.live.rows, (row: LiveRow) => {
         this.liveCard(row, true, true, true)
       }, (row: LiveRow) => row.id)
-    }.width(this.studio.hover ? this.studio.content.width - 36 - this.studio.hoverControls : this.studio.snap.right - 32)
+    }.width(this.studio.content.width - 36 - this.studio.hoverControls)
       .visibility(Visibility.Hidden).hitTestBehavior(HitTestMode.None).accessibilityLevel('no-hide-descendants')
       .onAreaChange((_old: Area, area: Area) => {
         this.rowHeight = Math.max(64, Math.ceil(Number(area.height)))
@@ -700,57 +703,41 @@ export struct SnapTab {
       }
     }.width(this.studio.content.width).padding(this.studio.hover?.twoColumns && !this.studio.singleSafePane ?
       { left: 12, right: 12, top: 8, bottom: 8 } : { left: 8, right: 8 })
-      .height(this.lowerH).position({ x: this.layout.safeLeftVp, y: this.lowerY })
+      .height(this.lowerH).position({ x: this.studio.content.left, y: this.lowerY })
       .backgroundColor(this.studio.singleSafePane ? Color.Transparent : '#101817').clip(true)
-  }
-
-  @Builder
-  wideStudio() {
-    Column({ space: 8 }) {
-      this.hud()
-      Text($r('app.string.snap_live')).width('100%').fontColor(Color.White).fontWeight(FontWeight.Bold)
-        .fontSize(D.title).margin({ top: 8, bottom: 8 })
-      this.pageRows()
-      this.pager()
-    }.width(this.studio.snap.right).height(this.lowerH).padding({ left: 16, right: 16 })
-      .position({ x: this.layout.safeLeftVp + this.studio.previewWidth + 1, y: this.safeY })
-      .backgroundColor('#101817')
   }
 
   @Builder
   finderControls() {
     Column() {
-      if (this.studio.mode !== 'WideStudio') this.hud()
+      this.hud()
       Blank()
-      if (this.studio.mode === 'ShortLandscape') {
-        if (this.live.rows.length && this.lowerH >= 280) {
-          this.liveCard(this.live.rows[0], true, false)
-        } else {
-          this.summary()
-        }
-      } else if (this.studio.mode === 'SmallSquare') {
+      if (this.studio.mode === 'SmallSquare') {
         this.dock(52, false, true)
       } else {
-        if (this.studio.mode !== 'WideStudio' && this.live.rows.length) {
+        if (this.live.rows.length && (!this.studio.sideDock || this.lowerH >= 300)) {
           Row({ space: 12 }) {
             ForEach(this.live.rows.slice(0, this.studio.trayCount), (row: LiveRow) => {
-              Column() { this.liveCard(row, false, false) }.layoutWeight(1)
+              Column() { this.liveCard(row, this.studio.sideDock, false) }.layoutWeight(1)
             }, (row: LiveRow) => row.id)
           }.width('100%').margin({ bottom: 8 })
+        } else if (this.studio.sideDock) {
+          this.summary()
         }
-        this.dock(68)
+        if (!this.studio.sideDock) this.dock(68)
       }
-    }.width(this.studio.previewWidth).height(this.lowerH)
-      .position({ x: this.layout.safeLeftVp, y: this.safeY }).hitTestBehavior(HitTestMode.Transparent)
-      .padding({ left: this.studio.margin, right: this.studio.margin,
-        bottom: this.studio.mode === 'ShortLandscape' ? 8 : (this.studio.mode === 'WideStudio' ? 12 : 0) })
-    if (this.studio.mode === 'ShortLandscape') {
+    }.width(this.studio.content.width).height(this.lowerH)
+      .position({ x: this.studio.content.left, y: this.safeY }).hitTestBehavior(HitTestMode.Transparent)
+      .padding({ left: this.studio.margin, right: this.studio.margin + (this.studio.sideDock ? 100 : 0),
+        bottom: this.studio.sideDock ? 8 : 4 })
+    if (this.studio.sideDock) {
       Column() {
-        this.dock(60, true)
-      }.width(104).height(this.lowerH).backgroundColor('#101817')
-        .position({ x: this.layout.safeLeftVp + this.studio.previewWidth, y: this.safeY })
-    } else if (this.studio.mode === 'WideStudio') {
-      this.wideStudio()
+        this.dock(this.lowerH < 360 ? 64 : 76, true)
+      }.width(92).height(Math.min(320, this.lowerH))
+        .position({ x: this.studio.content.left + this.studio.content.width - this.studio.margin - 92,
+          y: this.safeY + Math.max(0, (this.lowerH - 320) / 2) })
+        .borderRadius(48).backgroundColor('#80101817')
+        .border({ width: 0.5, color: D.cameraGlassBorder, radius: 48 })
     }
   }
 
@@ -801,7 +788,7 @@ export struct SnapTab {
         }.width('100%').padding(12)
       }.width(this.studio.hover ? '100%' : Math.min(320, this.studio.content.width))
         .constraintSize({ maxHeight: this.lowerH }).backgroundColor(D.cameraGlassStrong).borderRadius(20).scrollBar(BarState.Off)
-    }.width(this.studio.content.width).height(this.lowerH).position({ x: this.layout.safeLeftVp, y: this.lowerY })
+    }.width(this.studio.content.width).height(this.lowerH).position({ x: this.studio.content.left, y: this.lowerY })
       .clip(true).hitTestBehavior(HitTestMode.Block)
   }
 
@@ -817,7 +804,7 @@ export struct SnapTab {
           enable: () => this.enable(true), manual: () => this.manual() })
       }.layoutWeight(1).width('100%').scrollBar(BarState.Off)
     }.width(this.studio.content.width).height(this.lowerH).padding({ left: 12, right: 12 })
-      .position({ x: this.layout.safeLeftVp, y: this.lowerY }).backgroundColor(D.cameraTabBarBg).clip(true)
+      .position({ x: this.studio.content.left, y: this.lowerY }).backgroundColor(D.cameraTabBarBg).clip(true)
   }
 
   build() {
@@ -831,8 +818,8 @@ export struct SnapTab {
           OpticalReticle({ diameter: this.studio.reticle, primary: this.hex(this.rgb), secondary: this.hex(this.secondRgb),
             textOnly: this.ocrOnly, readout: this.studio.readout })
         }
-      }.width(this.studio.previewWidth).height(this.finderHeight)
-        .position({ x: this.layout.safeLeftVp, y: !this.studio.hover ? 0 : this.studio.hover.upperEnd < 144 ? this.lowerY : this.safeY })
+      }.width(this.finderWidth).height(this.finderHeight)
+        .position({ x: this.studio.hover ? this.studio.content.left : 0, y: !this.studio.hover ? 0 : this.studio.hover.upperEnd < 144 ? this.lowerY : this.safeY })
         .hitTestBehavior(this.studio.hover || this.more ? HitTestMode.None : HitTestMode.Default).clip(true)
         .focusable(!this.studio.hover).accessibilityLevel(this.studio.hover ? 'no-hide-descendants' : 'auto')
         .onClick(() => {
@@ -852,11 +839,15 @@ export struct SnapTab {
             this.syncSurfaceAspectRect()
           }
         })
+      if (!this.studio.hover) {
+        Column().width('100%').height('100%').hitTestBehavior(HitTestMode.None)
+          .linearGradient({ angle: 180, colors: [['#00000000', 0.53], ['#66040908', 0.85], ['#B3040908', 1]] })
+      }
       if (!this.studio.hover && this.safeY > 0) {
         Column().width('100%').height(this.safeY + 24).hitTestBehavior(HitTestMode.None)
           .linearGradient({ angle: 180, colors: [['#B0000000', 0], ['#70000000', 0.55], ['#00000000', 1]] })
       }
-      if (this.state === PreviewState.Ready && (this.studio.mode === 'WideStudio' || (this.studio.hover?.twoColumns && !this.studio.singleSafePane))) {
+      if (this.state === PreviewState.Ready && this.studio.hover?.twoColumns && !this.studio.singleSafePane) {
         this.measureRows()
       }
       if (this.state !== PreviewState.Ready) {
@@ -865,7 +856,7 @@ export struct SnapTab {
         this.toolsPanel()
       } else if (this.resumeLabel !== '') {
         Column() { this.hud() }.width(this.studio.content.width).height(48)
-          .position({ x: this.layout.safeLeftVp, y: this.lowerY })
+          .position({ x: this.studio.content.left, y: this.lowerY })
       } else if (this.studio.hover) {
         this.hoverControls()
       } else {

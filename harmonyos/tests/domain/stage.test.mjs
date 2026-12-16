@@ -129,6 +129,7 @@ function stage(t, sdk, density = 2) {
     getWindowProperties: () => ({displayId:7,windowRect:{...rect}}),
     getWindowAvoidArea: type => ({topRect:{height:0},bottomRect:{height:type===4?36*density:0},
       leftRect:{width:0},rightRect:{width:0}}),
+    async setPreferredOrientation(value) { this.orientation = value },
     async setWindowLayoutFullScreen() {}, async setWindowSystemBarProperties() {}, on:add,off:remove
   }
   screen.getLiveCreaseRegion = () => live
@@ -140,6 +141,7 @@ function stage(t, sdk, density = 2) {
   t.mock.method(display,'off',remove)
   UiServices.onWindowLayoutChanged = frame => frames.push(frame)
   ability.attachWindowMetrics({getMainWindowSync: () => win})
+  assert.equal(win.orientation,5)
   t.after(() => {
     ability.onWindowStageDestroy()
     assert.equal(listeners.size,0)
@@ -174,9 +176,9 @@ test('API 13 system breakpoints, moved window, coalesced events, listener cleanu
   const {ability,frames,listeners,rect,physical} = stage(t,13)
   const initial = frames[0]
   assert.deepEqual([initial.widthBp,initial.heightBp],['md','sm'])
-  assert.equal(listeners.size,5)
+  assert.equal(listeners.size,6)
   physical.creaseRects = [{left:0,top:680,width:1000,height:40}]
-  for (const event of ['windowSizeChange','windowRectChange','avoidAreaChange','foldStatusChange','foldDisplayModeChange']) {
+  for (const event of ['change','windowSizeChange','windowRectChange','avoidAreaChange','foldStatusChange','foldDisplayModeChange']) {
     listeners.get(event)()
   }
   await new Promise(resolve => setTimeout(resolve,5))

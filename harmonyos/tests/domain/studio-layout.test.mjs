@@ -7,7 +7,7 @@ import { classifyWidthBreakpoint, classifyHeightBreakpoint, defaultWindowLayoutM
 
 function metrics(w, h, extra = {}) {
   return { ...defaultWindowLayoutMetrics(), winWidthVp: w, winHeightVp: h,
-    widthBp: classifyWidthBreakpoint(w), heightBp: classifyHeightBreakpoint(w, h),
+    isLandscape:w > h, widthBp: classifyWidthBreakpoint(w), heightBp: classifyHeightBreakpoint(w, h),
     safeTopVp: 0, safeBottomVp: 0, ...extra }
 }
 
@@ -24,17 +24,18 @@ test('studio tiers use the actual content box and independent bottom or side nav
     assert.equal(s.content.height, h - bar)
     assert.equal(s.content.width, w - rail)
     if (mode === 'SquareFold') assert.equal(s.trayCount, 3)
-    if (mode === 'ShortLandscape') assert.equal(s.previewWidth, w - 104)
+    assert.equal(s.previewWidth, w - rail)
+    assert.equal(s.sideDock, ['ShortLandscape', 'WideStudio'].includes(mode))
   }
   for (const [w,margin] of [[319,12],[320,16],[419,16],[420,20],[599,20],[600,24],[839,24],[840,32]]) {
     assert.equal(resolveStudioLayout(metrics(w,809)).margin,margin)
   }
 })
 
-test('independent pane budgets and integer seam follow the signed-off examples', () => {
+test('near-square galleries retain a full grid while triple screens expose the editor', () => {
   for (const [w,c,i,l] of [
-    [717,[309,344],[287,366],[333,320]], [683,[635,0],[635,0],[299,320]],
-    [709,[301,344],[284,361],[325,320]], [1061,[484,413],[395,502],[457,440]]
+    [717,[669,0],[287,366],[333,320]], [683,[635,0],[635,0],[299,320]],
+    [709,[661,0],[284,361],[325,320]], [1061,[493,404],[395,502],[457,440]]
   ]) {
     const s = resolveStudioLayout(metrics(w,744))
     for (const [p,expected] of [[s.catalog,c],[s.inspector,i],[s.ledger,l]]) {
@@ -42,7 +43,8 @@ test('independent pane budgets and integer seam follow the signed-off examples',
     }
   }
   const wide = resolveStudioLayout(metrics(1061,744))
-  assert.deepEqual([wide.previewWidth,wide.snap.right],[586,390])
+  assert.deepEqual([wide.previewWidth,wide.trayCount],[977,3])
+  assert.equal(resolveStudioLayout(metrics(781,717)).sideDock,true)
   assert.equal(resolveStudioLayout(metrics(1920,1080)).catalog.left +
     resolveStudioLayout(metrics(1920,1080)).catalog.right,1424)
 })
@@ -58,9 +60,9 @@ test('no double insets on measured tabs, including large text and keyboard reflo
   assert.equal(resolveStudioLayout(m,{...box,height:448}).catalog.split,true)
   assert.equal(resolveStudioLayout(m,{...box,height:479}).mode,'ShortLandscape')
   assert.equal(resolveStudioLayout(m,{...box,height:480}).mode,'WideStudio')
-  for (const [page, min] of [['Catalog',624],['Inspector',640],['Ledger',600]]) {
+  for (const [page, min] of [['Catalog',752],['Inspector',640],['Ledger',600]]) {
     for (const scale of [1.15,1.151,1.45]) for (const d of [-1,0,1]) {
-      const extra = scale > 1.15 ? 64 : 0
+      const extra = scale > 1.15 ? (page === 'Catalog' ? 164 : 64) : 0
       const b = resolvePaneBudget(page,m,500,scale,min + 80 + extra + d)
       assert.equal(b.split,d >= 0)
       if (b.split) assert.ok(b.left >= 280 + extra / 2)
@@ -129,10 +131,10 @@ test('settings and workbench handoff respect safe widths and font-scale threshol
   const normal = resolveStudioLayout(metrics(717,781))
   const large = resolveStudioLayout(metrics(717,781),undefined,1.45)
   for (const key of ['catalog','inspector','ledger']) {
-    assert.equal(normal[key].split,true)
+    assert.equal(normal[key].split,key !== 'catalog')
     assert.equal(large[key].split,false)
     assert.equal(large[key].left,669)
   }
   const inset = resolveStudioLayout(metrics(717,781,{safeLeftVp:10,safeRightVp:10}))
-  assert.deepEqual([inset.catalog.split,inset.inspector.split,inset.ledger.split],[true,false,true])
+  assert.deepEqual([inset.catalog.split,inset.inspector.split,inset.ledger.split],[false,false,true])
 })

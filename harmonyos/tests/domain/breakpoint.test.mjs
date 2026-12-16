@@ -45,10 +45,10 @@ test('API 12 uses precise width and aspect ratio, system overrides remain indepe
 test('navigation is independent of lane, studio and master-detail budgets', () => {
   for (const [w, h, nav, split, studio] of [
     [326,326,'compact',false,false], [440,707,'compact',false,false], [580,365,'compact',false,false],
-    [707,440,'horizontal',false,false], [710,780,'horizontal',true,false], [747,813,'horizontal',true,false],
-    [682,744,'horizontal',false,false], [709,744,'horizontal',true,false], [1061,744,'rail',true,true],
+    [707,440,'horizontal',false,false], [710,780,'horizontal',false,false], [747,813,'horizontal',false,false],
+    [682,744,'horizontal',false,false], [709,744,'horizontal',false,false], [1061,744,'rail',true,true],
     [1107,776,'rail',true,true], [853,1888,'compact',false,false], [850,360,'rail',false,false],
-    [960,1440,'rail',false,false], [840,790,'rail',true,false], [600,600,'horizontal',false,false],
+    [960,1440,'rail',false,false], [840,790,'rail',false,false], [600,600,'horizontal',false,false],
     [385,780,'compact',false,false], [800,1280,'compact',false,false]
   ]) {
     const m = metrics(w,h)
@@ -66,10 +66,10 @@ test('navigation is independent of lane, studio and master-detail budgets', () =
   assert.equal(resolvePaneBudget('Snap',metrics(707,440),384).isShortLandscape,true)
 })
 
-for (const [page, width, height] of [['Catalog',624,400], ['Inspector',640,360], ['Ledger',600,400], ['Snap',800,480]]) {
+for (const [page, width, height] of [['Catalog',752,400], ['Inspector',640,360], ['Ledger',600,400], ['Snap',800,480]]) {
   test(page + ' gates both independent net dimensions, ±1vp with lateral insets', () => {
     for (const dw of [-1,0,1]) for (const dh of [-1,0,1]) {
-      const m = metrics(width + dw + (page === 'Snap' ? 85 : 64) + 18, 700, {safeLeftVp:11, safeRightVp:7})
+      const m = metrics(width + dw + (page === 'Snap' ? 85 : page === 'Catalog' ? 164 : 64) + 18, 700, {safeLeftVp:11, safeRightVp:7})
       const b = resolvePaneBudget(page,m,height + dh)
       assert.equal(b.split,dw >= 0 && dh >= 0)
       assert.equal(b.left + b.right, width + dw + (b.split ? 0 : page === 'Snap' ? 1 : 16))
@@ -79,13 +79,13 @@ for (const [page, width, height] of [['Catalog',624,400], ['Inspector',640,360],
 }
 
 test('lane and toolbar decisions use the actual left slot, without a phantom gap on single panes', () => {
-  for (const [w,l,r] of [[710,302,344],[747,339,344],[840,332,344],[1000,451,385],[1061,484,413]]) {
+  for (const [w,l,r] of [[710,662,0],[747,699,0],[840,692,0],[1000,460,376],[1061,493,404]]) {
     const b = resolvePaneBudget('Catalog',metrics(w,780),600)
-    assert.deepEqual([b.left,b.right,b.lanes,b.inlineToolbar],[l,r,l >= 432 ? 2 : 1,l >= 424])
+    assert.deepEqual([b.left,b.right,b.lanes,b.inlineToolbar],[l,r,l >= 618 ? 3 : 2,l >= 424])
   }
-  for (const [page, min] of [['Catalog',432],['Ledger',480]]) {
+  for (const [page, min] of [['Catalog',328],['Ledger',480]]) {
     for (const d of [-1,0,1]) {
-      const b = resolvePaneBudget(page,metrics(min+40+d,900),500)
+      const b = resolvePaneBudget(page,metrics(min+(page === 'Catalog' ? 32 : 40)+d,900),500)
       assert.equal(b.left,min+d)
       assert.equal(b.lanes,d < 0 ? 1 : 2)
       assert.equal(resolvePaneBudget(page,metrics(464+d,780),480).inlineToolbar,d >= 0)
@@ -286,7 +286,7 @@ test('a catalog browse preview collapses silently, held operations follow the av
 
 test('catalog and ledger keep their own minimum card widths with 12 vp gutters', () => {
   for (const split of [false,true]) {
-    for (const [page,width] of [['Catalog',432],['Ledger',480]]) {
+    for (const [page,width] of [['Catalog',328],['Ledger',480]]) {
       assert.equal(listLanes(page,width-1,split),1)
       assert.equal(listLanes(page,width,split),2)
       assert.equal(listLanes(page,539,split,1.151),1)

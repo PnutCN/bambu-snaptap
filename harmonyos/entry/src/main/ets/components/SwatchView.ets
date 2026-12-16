@@ -136,10 +136,18 @@ class StrandPainter {
     if (!spool) {
       c.save()
       c.beginPath()
-      c.rect(0, 0, w, h * 0.8)
+      c.rect(0, 0, w, h)
+      const sheen = c.createLinearGradient(0, 0, w, h * 0.6)
+      sheen.addColorStop(0, 'rgba(0,0,0,0.10)')
+      sheen.addColorStop(0.28, soft ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.21)')
+      sheen.addColorStop(0.52, 'rgba(255,255,255,0)')
+      sheen.addColorStop(0.84, 'rgba(0,0,0,0.12)')
+      sheen.addColorStop(1, 'rgba(255,255,255,0.04)')
+      c.fillStyle = sheen
+      c.fillRect(0, 0, w, h)
       c.clip()
     }
-    const count = spool ? 24 : Math.max(6, Math.min(14, Math.round(h * 0.8 / 3.5)))
+    const count = spool ? 24 : Math.min(64, Math.ceil((h + w * 0.28) / 3.5))
     for (let i = 0; i < count; i++) {
       for (let edge = 0; edge < 2; edge++) {
         c.lineWidth = edge ? 0.8 : 1
@@ -149,9 +157,9 @@ class StrandPainter {
           const t = i / count
           c.ellipse(56 + t * 48 + edge, 56 + t * 17, this.finish === 'flexible' ? 30 : 32, 43, 0, 1.18, 4.53)
         } else {
-          const y = (i + 1) * h * 0.8 / count + edge + w * 0.106
+          const y = i * (h + w * 0.28) / count + edge
           c.moveTo(0, y)
-          c.lineTo(w, y - w * 0.213)
+          c.bezierCurveTo(w * 0.28, y - w * 0.12, w * 0.62, y - w * 0.08, w, y - w * 0.28)
         }
         c.stroke()
       }
@@ -309,7 +317,7 @@ export struct FilamentVisual {
         }
       }
     }.width(this.visualWidth).height(this.visualHeight).borderRadius((this.mode === 'hero' || this.mode === 'empty') ? 0 : this.radius)
-      .clip(true).border({ width: (this.mode === 'hero' || this.mode === 'empty') ? 0 : 1, color: D.outline,
+      .clip(true).border({ width: (this.mode === 'hero' || this.mode === 'empty') ? 0 : 0.5, color: D.edge,
         radius: (this.mode === 'hero' || this.mode === 'empty') ? 0 : this.radius })
       .accessibilityText(finishLabel(this.finish))
   }

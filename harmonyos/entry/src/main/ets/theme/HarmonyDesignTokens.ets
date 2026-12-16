@@ -12,6 +12,9 @@ export class HarmonyDesignTokens {
   static readonly divider: Resource = $r('app.color.divider')
   static readonly neutralTint: Resource = $r('app.color.neutral_tint')
 
+  static readonly edge: Resource = $r('app.color.surface_edge')
+  static readonly mist: Resource = $r('app.color.surface_mist')
+
   // Filament Jade
   static readonly brand: Resource = $r('app.color.brand')
   static readonly brandText: Resource = $r('app.color.brand_text')
@@ -79,9 +82,9 @@ export class HarmonyDesignTokens {
   static readonly smallGap: number = 8
   static readonly microGap: number = 4
   static readonly badgeRadius: number = 4
-  static readonly swatchRadius: number = 8
-  static readonly cardRadius: number = 16
-  static readonly groupRadius: number = 20
+  static readonly swatchRadius: number = 12
+  static readonly cardRadius: number = 20
+  static readonly groupRadius: number = 24
   static readonly sheetRadius: number = 32
   static readonly pill: number = 999
 

@@ -60,7 +60,10 @@ struct TapIllustration {
     Stack({ alignContent: Alignment.TopStart }) {
       Canvas(this.ctx).width(168).height(132).onReady(() => this.draw())
       if (this.archive) {
-        StudioGlyph({ icon: Glyph.Archive, diameter: 84, tint: D.brandText }).position({ x: 76, y: 14 })
+        Stack() {
+          StudioGlyph({ icon: Glyph.Nfc, diameter: 42, tint: D.brandText })
+        }.width(72).height(88).backgroundColor(D.card).borderRadius(20)
+          .shadow(ShadowStyle.OUTER_DEFAULT_SM).rotate({ angle: 12 }).position({ x: 76, y: 12 })
       }
       FilamentVisual({ mode: 'hero', colorsHex: ['#10A57C'], visualWidth: 106, visualHeight: 85 })
         .position({ x: 0, y: 44 })
@@ -111,7 +114,13 @@ export struct TapStage {
   controls() {
     Column({ space: 8 }) {
       if (this.state !== State.Ready && !this.waiting) {
-        StatusPill({ text: hardwareLabel(this.state), tone: StatusTone.Warning })
+        Text(hardwareLabel(this.state)).fontSize(D.title).fontWeight(FontWeight.Bold).fontColor(D.ink)
+        if (!this.compact) {
+          Text(this.state === State.NoHardware ? $r('app.string.no_hardware') :
+            this.state === State.Disabled ? $r('app.string.nfc_off') : this.state === State.NoClassic ?
+              $r('app.string.no_classic') : $r('app.string.inspector_stage_hint'))
+            .fontSize(D.body).fontColor(D.muted).textAlign(TextAlign.Center)
+        }
       } else {
         Text($r('app.string.inspector_stage')).fontSize(D.title).fontColor(D.ink).fontWeight(FontWeight.Bold)
       }
@@ -120,6 +129,7 @@ export struct TapStage {
           .fontColor(this.error ? D.dangerText : D.muted).textAlign(TextAlign.Center)
       }
       Button(this.label()).width('100%').height(48).fontColor(D.brandOn).backgroundColor(D.brand)
+        .margin({ top: 8 }).shadow({ radius: 14, color: '#2E006A50', offsetY: 5 })
         .enabled(!this.locked || this.waiting).onClick(() => this.act())
     }.width('100%')
   }
@@ -132,11 +142,20 @@ export struct TapStage {
           Column() { this.controls() }.layoutWeight(1)
         }.width('100%')
       } else {
-        TapIllustration({ archive: this.state !== State.Ready, waiting: this.waiting })
+        Stack() {
+          ForEach([138, 186, 234], (size: number) => {
+            Column().width(size).height(size).borderRadius(size / 2)
+              .border({ width: 1, color: D.edge, radius: size / 2 })
+          })
+          TapIllustration({ archive: this.state !== State.Ready, waiting: this.waiting })
+            .scale({ x: 1.22, y: 1.22 })
+        }.width('100%').height(this.stageHeight > 390 ? 248 : 164)
         this.controls()
       }
     }.width('100%').constraintSize({ minHeight: this.compact ? 156 : this.stageHeight })
-      .justifyContent(FlexAlign.Center).padding(16).borderRadius(D.groupRadius).backgroundColor(D.brandTint)
+      .justifyContent(FlexAlign.Center).padding(20).borderRadius(D.groupRadius).clip(true)
+      .linearGradient({ angle: 150, colors: [[D.brandTint, 0], [D.mist, 0.56], [D.card, 1]] })
+      .border({ width: 0.75, color: D.edge, radius: D.groupRadius })
   }
 }
 
@@ -148,17 +167,23 @@ export struct CapabilityCard {
 
   build() {
     Column({ space: 4 }) {
-      Text($r('app.string.inspector_capability')).fontSize(D.body).fontColor(D.muted)
+      Row({ space: 10 }) {
+        StudioGlyph({ icon: Glyph.Nfc, diameter: 24, tint: D.brandText })
+        Text($r('app.string.inspector_capability')).fontSize(D.subtitle).fontColor(D.ink).fontWeight(FontWeight.Bold)
+      }.margin({ bottom: 12 })
       Row({ space: 8 }) {
         Text(protocol(this.ecosystem).name).fontSize(D.subtitle).fontColor(D.ink).fontWeight(FontWeight.Medium).layoutWeight(1)
         StudioGlyph({ icon: Glyph.Next, tint: D.muted })
       }.width('100%').constraintSize({ minHeight: 48 }).enabled(this.enabledControl).onClick(() => this.choose())
       Text(capability(this.ecosystem)).fontSize(D.body).fontColor(D.brandText)
+      Divider().color(D.divider).margin({ top: 16, bottom: 8 })
       FactRow({ label: $r('app.string.inspector_chip'), value: chipLabel(protocol(this.ecosystem).chip) })
       if (this.ecosystem === Eco.AMS_COMPATIBLE) {
         FactRow({ label: $r('app.string.inspector_supported'), value: 'FUID / CUID' })
       }
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(D.groupRadius).backgroundColor(D.card)
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(20).borderRadius(D.groupRadius).backgroundColor(D.card)
+      .border({ width: 0.75, color: D.edge, radius: D.groupRadius })
+      .shadow({ radius: 12, offsetY: 4, color: '#08002119' })
   }
 }
 
@@ -186,16 +211,20 @@ export struct BackupShelf {
 
   build() {
     Column({ space: 8 }) {
-      Text(this.failed || this.loading ? $r('app.string.inspector_backups') :
-        $r('app.string.inspector_backup_title', this.summaries.length)).fontSize(D.cardTitle)
-        .fontWeight(FontWeight.Medium).fontColor(D.ink)
+      Row({ space: 10 }) {
+        StudioGlyph({ icon: Glyph.Archive, diameter: 24, tint: D.brandText })
+        Text(this.failed || this.loading ? $r('app.string.inspector_backups') :
+          $r('app.string.inspector_backup_title', this.summaries.length)).fontSize(D.subtitle)
+          .fontWeight(FontWeight.Bold).fontColor(D.ink)
+      }.margin({ bottom: 8 })
       if (this.loading) {
         LoadingProgress().width(24).height(24)
       } else if (this.failed) {
         Text($r('app.string.inspector_backup_error')).fontSize(D.body).fontColor(D.dangerText)
         Button($r('app.string.retry')).height(48).backgroundColor(D.brandTint).fontColor(D.brandText).onClick(() => this.reload())
       } else if (!this.summaries.length) {
-        Text($r('app.string.inspector_no_backup')).fontSize(D.body).fontColor(D.muted)
+        Text($r('app.string.inspector_no_backup')).fontSize(D.body).fontColor(D.muted).lineHeight(22)
+          .width('100%').padding(16).backgroundColor(D.neutralTint).borderRadius(D.cardRadius)
       } else {
         ForEach(this.summaries.slice(0, this.all ? this.summaries.length : 5), (item: BackupSummary) => {
           Row({ space: 8 }) {
@@ -226,7 +255,9 @@ export struct BackupShelf {
             .onClick(() => { this.all = !this.all; this.opened = -1; this.chosen = -1 })
         }
       }
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(D.groupRadius).backgroundColor(D.card)
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(20).borderRadius(D.groupRadius).backgroundColor(D.card)
+      .border({ width: 0.75, color: D.edge, radius: D.groupRadius })
+      .shadow({ radius: 12, offsetY: 4, color: '#08002119' })
   }
 }
 
@@ -307,7 +338,9 @@ export struct TagDashboard {
           this.management(TagAction.Restore, $r('app.string.inspector_restore'))
         }.width('100%').enabled(!this.locked)
       }
-    }.width('100%').alignItems(HorizontalAlign.Start).padding(16).borderRadius(D.groupRadius).backgroundColor(D.card)
+    }.width('100%').alignItems(HorizontalAlign.Start).padding(20).borderRadius(D.groupRadius).backgroundColor(D.card)
+      .border({ width: 0.75, color: D.edge, radius: D.groupRadius })
+      .shadow({ radius: 12, offsetY: 4, color: '#08002119' })
   }
 }
 

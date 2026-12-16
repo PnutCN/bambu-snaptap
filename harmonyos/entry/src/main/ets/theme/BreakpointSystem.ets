@@ -210,7 +210,8 @@ function clamp(n: number, min: number, max: number): number {
 
 export function listLanes(page: PageKind, slot: number, split: boolean, scale: number = 1): number {
   if (page === 'Ledger' && slot < 480) return 1
-  const min = scale > 1.15 ? 264 : page === 'Catalog' ? 210 : 232
+  // On compact phones fit two swatches. Use wider captions for three or more lanes.
+  const min = scale > 1.15 ? 264 : page === 'Catalog' ? (slot < 480 ? 158 : 198) : 232
   return clamp(Math.floor((slot + 12) / (min + 12)), 1, 4)
 }
 
@@ -225,14 +226,16 @@ export function resolvePaneBudget(page: PageKind, m: WindowLayoutMetrics, netHei
   const width = measuredWidth ?? m.winWidthVp - m.safeLeftVp - m.safeRightVp - rail
   const slot = Math.max(0, snap ? width : Math.min(1440, width - 2 * margin))
   const budget = slot - (snap ? 1 : 16)
-  const minWidth = snap ? 800 : (catalog ? 624 : inspector ? 640 : 600) + extra * 2
+  // Inline editing is useful only when two full swatches and the editor both fit.
+  const galleryMin = fontScale > 1.15 ? 540 : 408
+  const minWidth = snap ? 800 : catalog ? galleryMin + 344 + extra : (inspector ? 640 : 600) + extra * 2
   const minHeight = snap ? 480 : inspector ? 360 : 400
   const split = m.winHeightVp / m.winWidthVp < 1.2 && budget >= minWidth &&
     netHeightVp >= minHeight && !resolveHoverLayout(m)
   let left = slot
   if (split) {
     if (snap) left = budget - clamp(Math.round(budget * 0.4), 360, 440)
-    else if (catalog) left = clamp(Math.round(budget * (m.widthBp === 'md' ? 0.5 : 0.54)), 280 + extra, budget - 344 - extra)
+    else if (catalog) left = clamp(Math.round(budget * 0.55), galleryMin, budget - 344 - extra)
     else if (inspector) left = clamp(Math.round(budget * 0.44), 280 + extra, Math.min(440, budget - 360 - extra))
     else left = clamp(Math.round(budget * 0.51), 280 + extra, budget - 320 - extra)
   }

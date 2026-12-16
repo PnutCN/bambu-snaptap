@@ -104,6 +104,10 @@ export default class EntryAbility extends UIAbility {
         return
       }
       this.mainWindow = win
+      // Camera and controls rotate together, including on panels whose natural orientation is landscape.
+      win.setPreferredOrientation(window.Orientation.AUTO_ROTATION).catch(() => {
+        hilog.warn(DOMAIN, LOG_TAG, 'Automatic window rotation unavailable')
+      })
       win.setWindowLayoutFullScreen(true).catch(() => {
         hilog.warn(DOMAIN, LOG_TAG, 'Full-screen immersive layout unavailable')
       })
@@ -115,6 +119,7 @@ export default class EntryAbility extends UIAbility {
           if (generation === this.stageGeneration) this.refreshMainWindowMetrics()
         }, 0)
       }
+      this.listen(() => display.on('change', refresh), () => display.off('change', refresh))
       this.listen(() => win.on('windowSizeChange', refresh), () => win.off('windowSizeChange', refresh))
       this.listen(() => win.on('windowRectChange', refresh), () => win.off('windowRectChange', refresh))
       this.listen(() => win.on('avoidAreaChange', refresh), () => win.off('avoidAreaChange', refresh))

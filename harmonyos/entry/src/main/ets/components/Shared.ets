@@ -226,15 +226,13 @@ export struct SegmentedToggle {
   segment(index: number, label: ResourceStr) {
     Button({ type: ButtonType.Normal }) {
       Row({ space: 4 }) {
-        if (index === this.selectedIndex) {
-          StudioGlyph({ icon: Glyph.Check, diameter: 16, tint: D.brandText })
-        }
         Text(label).fontSize(D.body).fontWeight(FontWeight.Medium)
           .fontColor(!this.enabledControl ? D.disabledInk : index === this.selectedIndex ? D.brandText : D.muted)
       }.padding(4)
-    }.layoutWeight(1).constraintSize({ minHeight: D.touch }).borderRadius(12)
+    }.layoutWeight(1).constraintSize({ minHeight: 40 }).borderRadius(D.pill)
       .backgroundColor(!this.enabledControl ? D.disabledFill : index === this.selectedIndex ? D.card : Color.Transparent)
-      .border({ width: index === this.selectedIndex ? 2 : 0, color: D.brand, radius: 12 })
+      .shadow({ radius: 6, offsetY: 2, color: index === this.selectedIndex ? '#1806221C' : '#00000000' })
+      .animation({ duration: 160 })
       .enabled(this.enabledControl).onClick(() => this.onSelect(index))
   }
 
@@ -242,7 +240,7 @@ export struct SegmentedToggle {
     Row({ space: 4 }) {
       this.segment(0, this.leftLabel)
       this.segment(1, this.rightLabel)
-    }.width('100%').padding(4).backgroundColor(D.neutralTint).borderRadius(D.cardRadius)
+    }.width('100%').padding(4).backgroundColor(D.neutralTint).borderRadius(D.pill)
   }
 }
 

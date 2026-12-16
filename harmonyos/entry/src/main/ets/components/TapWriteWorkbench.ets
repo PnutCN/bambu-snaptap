@@ -89,6 +89,7 @@ struct ActionDock {
   primary(label: Resource, allowed: boolean, action: () => void) {
     Button(label).height(48).width('100%').fontSize(D.cardTitle)
       .fontColor(allowed ? D.brandOn : D.disabledInk).backgroundColor(allowed ? D.brand : D.disabledFill)
+      .shadow({ radius: 12, offsetY: 4, color: allowed ? '#26006A50' : '#00000000' })
       .enabled(allowed).onClick(() => action())
   }
 
@@ -132,7 +133,10 @@ struct ActionDock {
           Text($r('app.string.storage_error')).width('100%').fontSize(D.body).fontColor(D.dangerText)
         }
         if (this.block !== 'none') {
-          Text(this.reason()).fontSize(D.body).fontColor(D.warningText).width('100%')
+          Row({ space: 8 }) {
+            StudioGlyph({ icon: Glyph.Info, tint: D.warningText, diameter: 18 })
+            Text(this.reason()).fontSize(D.body).fontColor(D.warningText).layoutWeight(1)
+          }.width('100%').padding(10).backgroundColor(D.warningTint).borderRadius(14)
         } else {
           if (this.session.statusNotice && this.session.statusNotice !== WriteStatus.Success) {
             Text(noticeFor(this.session.statusNotice)).fontSize(D.body).fontColor(D.dangerText).width('100%')
@@ -209,7 +213,7 @@ export struct TapWriteWorkbench {
 
   @Builder
   fields() {
-    SpoolHero({ variant: this.variant, compact: this.hostHeight < 440 })
+    SpoolHero({ variant: this.variant, compact: this.hostHeight < 440, spacious: this.hostHeight >= 680 })
     ThermalStrip({ variant: this.variant })
     if (!this.draft.mediaUnknown || this.session.isActive) {
       ConfigurationGroup({ settings: this.settings, draft: this.draft, intents: this.intents,
@@ -260,9 +264,10 @@ export struct TapWriteWorkbench {
           this.fields()
           if (this.shortHost) this.dock()
         }.width('100%').padding({ bottom: 8 }).alignItems(HorizontalAlign.Start)
-      }.width('100%').layoutWeight(1).align(Alignment.Top).scrollBar(BarState.Off)
+      }.width('100%').constraintSize({ maxHeight: this.shortHost || !this.hostHeight ? '100%' :
+        Math.max(1, this.hostHeight - this.actionHeight - 8) }).align(Alignment.Top).scrollBar(BarState.Off)
       if (!this.shortHost) this.dock()
-    }.width('100%').height('100%').onAreaChange((_old: Area, area: Area) => {
+    }.width('100%').height('100%').justifyContent(FlexAlign.Start).onAreaChange((_old: Area, area: Area) => {
       this.slotWidth = Number(area.width)
       this.hostHeight = Number(area.height)
     })

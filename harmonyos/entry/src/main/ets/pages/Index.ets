@@ -806,14 +806,14 @@ struct Index {
         Row({ space: 8 }) {
           StudioGlyph({ icon: icon, diameter: this.studio.bar < 56 ? 20 : 24, selected: index === this.tab, tint: this.tabTint(index) })
           Text(label).fontSize(D.micro).fontWeight(FontWeight.Medium).fontColor(this.tabTint(index))
-        }.padding({ left: 12, right: 12, top: 6, bottom: 6 }).borderRadius(D.pill).backgroundColor(this.indicator(index))
+        }.padding({ left: 12, right: 12, top: 6, bottom: 6 }).borderRadius(D.pill).backgroundColor(this.indicator(index)).animation({ duration: 180 })
       } else {
         Column({ space: this.studio.rail ? 4 : 2 }) {
           Stack() {
             StudioGlyph({ icon: icon, diameter: this.studio.mode === 'SmallSquare' ? 20 : 24,
               selected: index === this.tab, tint: this.tabTint(index) })
-          }.width(this.studio.rail ? 56 : 48).height(this.studio.rail ? 32 : this.studio.bar < 56 ? 24 : 28)
-            .borderRadius(D.pill).backgroundColor(this.indicator(index))
+          }.width(this.studio.rail ? 60 : 56).height(this.studio.rail ? 32 : this.studio.bar < 56 ? 24 : 28)
+            .borderRadius(D.pill).backgroundColor(this.indicator(index)).animation({ duration: 180 })
           Text(label).fontSize(D.micro).fontWeight(FontWeight.Medium).fontColor(this.tabTint(index))
         }
       }
@@ -925,8 +925,10 @@ struct Index {
     .vertical(useSideRailTabs(this.layout.metrics))
     .barWidth(this.studio.rail ? this.studio.rail : '100%')
     .barHeight(useSideRailTabs(this.layout.metrics) ? '100%' : this.studio.bar + this.layout.safeBottomVp)
-    .barBackgroundColor(this.isImmersiveTab() ? D.cameraTabBarBg : D.card)
-    .barBackgroundBlurStyle(BlurStyle.NONE)
+    .barOverlap(this.isImmersiveTab())
+    .barBackgroundColor(this.isImmersiveTab() ? '#CF080F0E' : D.card)
+    .barBackgroundBlurStyle(this.isImmersiveTab() ? BlurStyle.COMPONENT_ULTRA_THIN :
+      BlurStyle.NONE)
     .scrollable(false)
     .layoutWeight(1)
     .width('100%')

@@ -32,7 +32,7 @@ export struct SideSelector {
       Column({ space: 4 }) {
         Row() {
           this.point(true)
-          Column().width(26).height(12).border({ width: { top: 2, bottom: 2 }, color: D.outline })
+          Column().width(26).height(12).border({ width: { top: 2, bottom: 2 }, color: D.outline, radius: 0 })
           this.point(count === 2)
         }
         Text(count === 2 ? $r('app.string.write_dual') : $r('app.string.write_single'))

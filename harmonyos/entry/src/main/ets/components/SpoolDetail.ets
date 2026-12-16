@@ -52,7 +52,8 @@ export struct InventorySummary {
         }
       }
     }.width('100%').alignItems(HorizontalAlign.Start).padding(this.compact && !this.expanded ? 4 : 16)
-      .backgroundColor(D.card).borderRadius(D.groupRadius)
+      .linearGradient({ angle: 135, colors: [[D.brandTint, 0], [D.mist, 0.5], [D.card, 1]] })
+      .borderRadius(D.groupRadius).border({ width: 0.75, color: D.edge, radius: D.groupRadius })
   }
 }
 
@@ -258,7 +259,7 @@ export struct SpoolDetail {
           Button($r('app.string.mark_empty_short')).width('100%').height(48).backgroundColor(D.card)
             .fontColor(D.dangerText).enabled(!this.blocked).onClick(() => { if (!this.blocked) this.markEmpty(this.record) })
         }
-      }.width('100%').alignItems(HorizontalAlign.Start).padding({ top: 12, bottom: 24 })
+      }.width('100%').alignItems(HorizontalAlign.Start).padding({ bottom: 24 })
     }.align(Alignment.Top).height('100%').width('100%').scrollBar(BarState.Off)
   }
 }

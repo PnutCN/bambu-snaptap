@@ -37,7 +37,7 @@ export default class EntryAbility extends UIAbility {
   private watching: boolean = false
   private foreground: boolean = false
   private mainWindow?: window.Window
-  private statusBarDarkContent: boolean = false
+  private statusBarDarkContent: boolean = true
   private readerPermit?: TapPermit
   private readerCleanupPending: boolean = false
   private detach: Array<() => void> = []

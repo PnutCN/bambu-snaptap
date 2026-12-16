@@ -28,6 +28,44 @@ import { SettingsPage } from './SettingsPage'
 
 enum SpoolPanelKind { Ecosystems, Matches, Spool, Confirmation, Device }
 
+@ComponentV2
+struct StudioTabItem {
+  @Require @Param icon: Glyph
+  @Require @Param label: Resource
+  @Param selected: boolean = false
+  @Param horizontal: boolean = false
+  @Param rail: boolean = false
+  @Param barHeightVp: number = 60
+  @Param safeBottomVp: number = 0
+  @Param smallSquare: boolean = false
+
+  build() {
+    Column() {
+      if (this.horizontal) {
+        Row({ space: 8 }) {
+          StudioGlyph({ icon: this.icon, diameter: this.barHeightVp < 56 ? 20 : 24,
+            selected: this.selected, tint: this.selected ? D.brandText : D.muted })
+          Text(this.label).fontSize(D.micro).fontWeight(FontWeight.Medium)
+            .fontColor(this.selected ? D.brandText : D.muted)
+        }.padding({ left: 12, right: 12, top: 6, bottom: 6 }).borderRadius(D.pill)
+          .backgroundColor(this.selected ? D.brandTint : Color.Transparent)
+      } else {
+        Column({ space: this.rail ? 4 : 2 }) {
+          Stack() {
+            StudioGlyph({ icon: this.icon, diameter: this.smallSquare ? 20 : 24,
+              selected: this.selected, tint: this.selected ? D.brandText : D.muted })
+          }.width(this.rail ? 60 : 56).height(this.rail ? 32 : this.barHeightVp < 56 ? 24 : 28)
+            .borderRadius(D.pill).backgroundColor(this.selected ? D.brandTint : Color.Transparent)
+          Text(this.label).fontSize(D.micro).fontWeight(FontWeight.Medium)
+            .fontColor(this.selected ? D.brandText : D.muted)
+        }
+      }
+    }.width('100%').height(this.rail ? 72 : this.barHeightVp + this.safeBottomVp)
+      .justifyContent(FlexAlign.Center).padding({ bottom: this.rail ? 0 : this.safeBottomVp })
+      .accessibilityGroup(true).accessibilityText(this.label)
+  }
+}
+
 @Entry
 @ComponentV2
 struct Index {
@@ -47,6 +85,7 @@ struct Index {
   @Local private confirmation: Resource = $r('app.string.confirm')
   private accept: () => void = () => {}
   private refreshVersion: number = 0
+  private activatedTab: number = 0
   private navigating: boolean = false
   @Local private panel: SpoolPanelKind = SpoolPanelKind.Ecosystems
   @Local private loadFailed: boolean = false
@@ -285,8 +324,8 @@ struct Index {
   }
 
   private syncStatusBar(): void {
-    // Dark status bar text on light pages (Catalog/Inspector/Ledger/Settings); light icons on dark Snap tab
-    UiServices.setStatusBarDarkContent?.(this.configuring || this.tab !== 0)
+    // Always follow the system Light / OLED Dark theme consistently across all tabs.
+    UiServices.setStatusBarDarkContent?.(true)
   }
 
   private variantMap(): Map<string, FilamentVariant> {
@@ -498,7 +537,7 @@ struct Index {
     this.setPanel(false)
     this.tab = index
     this.tabs.changeIndex(index)
-    this.syncStatusBar()
+    this.onTabActivated(index)
   }
 
   private choose(): void {
@@ -532,6 +571,7 @@ struct Index {
     }
     this.selection = this.catalog.find((v: FilamentVariant) => v.id === p.variantId)
     this.selectionTab = p.sourceTab
+    this.activatedTab = p.sourceTab
     this.tab = p.sourceTab
     this.tabs.changeIndex(p.sourceTab)
     this.writeSettings = cloneSettings(this.settings, {
@@ -652,17 +692,6 @@ struct Index {
     refresh: () => this.refresh()
   }
 
-  private currentPageTitle(): Resource {
-    if (this.tab === 1) return $r('app.string.page_title_catalog')
-    if (this.tab === 2) return $r('app.string.page_title_inspector')
-    if (this.tab === 3) return $r('app.string.page_title_ledger')
-    return $r('app.string.entry_ability_label')
-  }
-
-  private isImmersiveTab(): boolean {
-    return this.tab === 0
-  }
-
   @Builder
   sheet() {
     if (this.panel === SpoolPanelKind.Device) {
@@ -778,8 +807,8 @@ struct Index {
   }
 
   @Builder
-  structuredHeaderBar() {
-    StudioHeader({ title: this.currentPageTitle(), ecosystem: this.settings.selectedEcosystemId,
+  structuredHeaderBar(title: Resource) {
+    StudioHeader({ title: title, ecosystem: this.settings.selectedEcosystemId,
       available: this.studio.content.width - this.studio.margin * 2, headerHeight: this.studio.header,
       handoff: this.inlineCatalog() && this.selectionTab === 1 && !!this.selection,
       workbenchLocked: this.session.isActive && this.owner() === 'workbench',
@@ -790,36 +819,31 @@ struct Index {
         left: this.studio.margin + this.layout.safeLeftVp, right: this.studio.margin + this.layout.safeRightVp })
   }
 
-  private tabTint(index: number): ResourceColor {
-    if (this.isImmersiveTab()) return index === this.tab ? D.cameraBrand : D.cameraMuted
-    return index === this.tab ? D.brandText : D.muted
-  }
-
-  private indicator(index: number): ResourceColor {
-    return index === this.tab ? (this.isImmersiveTab() ? '#103B2F' : D.brandTint) : Color.Transparent
+  private onTabActivated(index: number): void {
+    if (this.activatedTab === index && this.tab === index) return
+    this.activatedTab = index
+    this.snapMore = false
+    this.tab = index
+    this.syncHost()
+    this.syncStatusBar()
+    this.checkHardware()
+    if (index === 3 || index === 1) {
+      this.refresh()
+    }
   }
 
   @Builder
   tabLabel(index: number, icon: Glyph, label: Resource) {
-    Column() {
-      if (resolveNavigationMode(this.layout.metrics) === 'horizontal') {
-        Row({ space: 8 }) {
-          StudioGlyph({ icon: icon, diameter: this.studio.bar < 56 ? 20 : 24, selected: index === this.tab, tint: this.tabTint(index) })
-          Text(label).fontSize(D.micro).fontWeight(FontWeight.Medium).fontColor(this.tabTint(index))
-        }.padding({ left: 12, right: 12, top: 6, bottom: 6 }).borderRadius(D.pill).backgroundColor(this.indicator(index)).animation({ duration: 180 })
-      } else {
-        Column({ space: this.studio.rail ? 4 : 2 }) {
-          Stack() {
-            StudioGlyph({ icon: icon, diameter: this.studio.mode === 'SmallSquare' ? 20 : 24,
-              selected: index === this.tab, tint: this.tabTint(index) })
-          }.width(this.studio.rail ? 60 : 56).height(this.studio.rail ? 32 : this.studio.bar < 56 ? 24 : 28)
-            .borderRadius(D.pill).backgroundColor(this.indicator(index)).animation({ duration: 180 })
-          Text(label).fontSize(D.micro).fontWeight(FontWeight.Medium).fontColor(this.tabTint(index))
-        }
-      }
-    }.width('100%').height(this.studio.rail ? 72 : this.studio.bar + this.layout.safeBottomVp)
-      .justifyContent(FlexAlign.Center).padding({ bottom: this.studio.rail ? 0 : this.layout.safeBottomVp })
-      .accessibilityGroup(true).accessibilityText(label)
+    StudioTabItem({
+      icon: icon,
+      label: label,
+      selected: index === this.tab,
+      horizontal: resolveNavigationMode(this.layout.metrics) === 'horizontal',
+      rail: this.studio.rail > 0,
+      barHeightVp: this.studio.bar,
+      safeBottomVp: this.layout.safeBottomVp,
+      smallSquare: this.studio.mode === 'SmallSquare'
+    })
   }
 
   @Builder
@@ -854,7 +878,7 @@ struct Index {
 
       TabContent() {
         Column() {
-          this.structuredHeaderBar()
+          this.structuredHeaderBar($r('app.string.page_title_catalog'))
           if (this.loadFailed) {
             Column({ space: 12 }) {
               Text($r('app.string.catalog_missing')).fontColor(D.dangerText).fontSize(D.body)
@@ -883,7 +907,7 @@ struct Index {
 
       TabContent() {
         Column() {
-          this.structuredHeaderBar()
+          this.structuredHeaderBar($r('app.string.page_title_inspector'))
           InspectorTab({
             mediaReady: !this.unreadableSettings, locked: this.session.isActive, choose: () => this.choose(), openCatalog: () => this.switchTab(1),
             confirmRecovery: (message: Resource, accept: () => void) => this.confirmAction(message, accept),
@@ -900,7 +924,7 @@ struct Index {
 
       TabContent() {
         Column() {
-          this.structuredHeaderBar()
+          this.structuredHeaderBar($r('app.string.page_title_ledger'))
           if (this.storageError) {
             Text($r('app.string.storage_error'))
               .fontColor(D.dangerText)
@@ -925,23 +949,22 @@ struct Index {
     .vertical(useSideRailTabs(this.layout.metrics))
     .barWidth(this.studio.rail ? this.studio.rail : '100%')
     .barHeight(useSideRailTabs(this.layout.metrics) ? '100%' : this.studio.bar + this.layout.safeBottomVp)
-    .barOverlap(this.isImmersiveTab())
-    .barBackgroundColor(this.isImmersiveTab() ? '#D909100F' : D.card)
+    .barOverlap(false)
+    .barBackgroundColor(D.card)
     .barBackgroundBlurStyle(BlurStyle.NONE)
+    .animationDuration(0)
     .scrollable(false)
     .layoutWeight(1)
     .width('100%')
     .height('100%')
     .onContentWillChange((_from: number, to: number) => this.canRoute(() => this.switchTab(to)))
-    .onChange((index: number) => {
-      this.snapMore = false
-      this.tab = index
-      this.syncHost()
-      this.syncStatusBar()
-      this.checkHardware()
-      if (index === 3 || index === 1) {
-        this.refresh()
+    .onAnimationStart((_from: number, target: number) => {
+      if (this.tab !== target) {
+        this.onTabActivated(target)
       }
+    })
+    .onChange((index: number) => {
+      this.onTabActivated(index)
     })
   }
 
@@ -980,7 +1003,7 @@ struct Index {
       .accessibilityLevel(this.showPanel && this.customHost() ? 'no-hide-descendants' : 'auto')
       .mode(NavigationMode.Stack)
       .hideTitleBar(true)
-      .backgroundColor(this.isImmersiveTab() && !this.configuring ? '#000000' : D.canvas)
+      .backgroundColor(D.canvas)
       if (this.showPanel && this.customHost()) {
         HoverSheetHost() { this.sheet() }
       }

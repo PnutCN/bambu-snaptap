@@ -3,7 +3,7 @@ import { image } from '@kit.ImageKit'
 import { abilityAccessCtrl, bundleManager, common } from '@kit.AbilityKit'
 import { CameraPreview, centerRgb, CoreVisionOcrService, OcrStatus } from '../vision/CoreVisionOcrService'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
-import { barHeight, computeCameraSurfaceRect, hasSquareMatte, useSideRailTabs } from '../theme/BreakpointSystem'
+import { computeCameraSurfaceRect, hasSquareMatte, useSideRailTabs } from '../theme/BreakpointSystem'
 import { resolveStudioLayout, StudioLayout, wholeCandidatePage } from '../theme/StudioLayout'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
 import {
@@ -151,27 +151,62 @@ export struct SnapTab {
     const scale = UiServices.appearance.fontScale
     if (!this.containerWidthVp || !this.containerHeightVp) return resolveStudioLayout(m, undefined, scale)
     const top = Math.max(0, m.safeTopVp - this.containerTopVp)
+    const leftPad = Math.max(0, m.safeLeftVp - this.containerLeftVp)
     const rail = useSideRailTabs(m) ? (scale > 1.15 ? 96 : 84) : 0
-    const bottom = rail ? m.safeBottomVp : barHeight(m, scale)
+    const bottom = rail ? m.safeBottomVp : 0
     return resolveStudioLayout(m, {
-      left: this.containerLeftVp + m.safeLeftVp + rail, top: this.containerTopVp + top,
-      width: Math.max(1, this.containerWidthVp - rail - m.safeLeftVp - m.safeRightVp),
+      left: this.containerLeftVp + leftPad, top: this.containerTopVp + top,
+      width: Math.max(1, this.containerWidthVp - leftPad - m.safeRightVp),
       height: Math.max(1, this.containerHeightVp - top - bottom)
     }, scale)
   }
 
   @Computed
+  get safeX(): number { return Math.max(0, this.studio.content.left - this.containerLeftVp) }
+
+  @Computed
   get safeY(): number { return Math.max(0, this.studio.content.top - this.containerTopVp) }
 
   @Computed
+  get hudHeight(): number {
+    return this.studio.mode === 'SmallSquare' || this.studio.mode === 'ShortLandscape' ? 40 : 48
+  }
+
+  @Computed
+  get viewportX(): number {
+    if (this.studio.hover) return this.safeX + (this.studio.singleSafePane ? 0 : 12)
+    if (this.studio.mode === 'SmallSquare') return this.safeX + 8
+    return this.safeX + this.studio.margin
+  }
+
+  @Computed
+  get viewportY(): number {
+    if (this.studio.hover) return this.studio.singleSafePane ? this.lowerY : this.safeY + 4
+    if (this.studio.mode === 'SmallSquare') return this.safeY + 4
+    return this.safeY + this.hudHeight + 8
+  }
+
+  @Computed
   get finderWidth(): number {
-    return this.containerWidthVp || this.layout.winWidthVp
+    if (this.studio.hover) return Math.max(1, this.studio.content.width - (this.studio.singleSafePane ? 0 : 24))
+    if (this.studio.mode === 'SmallSquare') return Math.max(1, this.studio.content.width - 16)
+    if (this.studio.sideDock) return Math.max(120, this.studio.content.width - 2 * this.studio.margin - 96)
+    return Math.max(120, this.studio.content.width - 2 * this.studio.margin)
   }
 
   @Computed
   get finderHeight(): number {
-    if (!this.studio.hover) return this.containerHeightVp || this.layout.winHeightVp
-    return this.studio.previewHeight + (this.studio.singleSafePane ? 0 : this.safeY)
+    if (this.studio.hover) return Math.max(1, this.studio.singleSafePane ? this.lowerH : this.studio.previewHeight - 8)
+    if (this.studio.mode === 'SmallSquare') return Math.max(1, this.studio.content.height - 8)
+    const topReserved = this.hudHeight + 8
+    const bottomReserved = this.studio.sideDock ? 8 : 92
+    return Math.max(120, this.studio.content.height - topReserved - bottomReserved)
+  }
+
+  @Computed
+  get viewportRadius(): number {
+    if (this.studio.hover) return this.studio.singleSafePane ? 0 : 20
+    return this.studio.mode === 'SmallSquare' ? 16 : D.groupRadius
   }
 
   @Computed
@@ -610,19 +645,20 @@ export struct SnapTab {
           visualWidth: compact ? 44 : 48, visualHeight: compact ? 44 : 48 })
       }
       Column({ space: 2 }) {
-        Text(localizedName(row.match.variant)).fontColor(Color.White).fontWeight(FontWeight.Medium)
+        Text(localizedName(row.match.variant)).fontColor(D.ink).fontWeight(FontWeight.Medium)
           .fontSize(compact ? D.body : D.cardTitle).width('100%')
           .maxLines(paged ? 3 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(row.match.variant.material).fontColor(D.cameraMuted).fontSize(D.micro).width('100%')
+        Text(row.match.variant.material).fontColor(D.muted).fontSize(D.micro).width('100%')
           .maxLines(paged ? 3 : 1).textOverflow({ overflow: TextOverflow.Ellipsis })
       }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-      Text(row.match.scorePercent + '%').fontColor(D.cameraBrand).fontSize(D.body).fontFeature(D.tabularFeature)
-      StudioGlyph({ icon: Glyph.Next, diameter: 16, tint: D.cameraMuted })
+      Text(row.match.scorePercent + '%').fontColor(D.brandText).fontWeight(FontWeight.Medium)
+        .fontSize(D.body).fontFeature(D.tabularFeature)
+      StudioGlyph({ icon: Glyph.Next, diameter: 16, tint: D.muted })
     }.width('100%').constraintSize({ minHeight: paged ? 64 : compact ? 56 : 72 })
       .padding({ left: 10, right: 8, top: compact ? 6 : 8, bottom: compact ? 6 : 8 })
-      .backgroundBlurStyle(paged || measuring ? BlurStyle.NONE : BlurStyle.BACKGROUND_THIN)
-      .backgroundColor(paged ? '#202725' : '#E6101716').borderRadius(D.groupRadius)
-      .border({ width: 0.5, color: D.cameraGlassBorder, radius: D.groupRadius })
+      .backgroundColor(paged ? D.card : D.cameraSurface).borderRadius(D.groupRadius)
+      .border({ width: 0.5, color: D.edge, radius: D.groupRadius })
+      .shadow(measuring ? undefined : ShadowStyle.OUTER_DEFAULT_XS)
       .accessibilityGroup(true).focusable(!measuring)
       .onTouch((event: TouchEvent) => this.bindRow(row, event))
       .onFocus(() => { this.live.focused = true; this.pressInvalid = false }).onBlur(() => { this.live.focused = false })
@@ -634,8 +670,9 @@ export struct SnapTab {
     if (this.live.rows.length) {
       Row({ space: 4 }) {
         SwatchDot({ hex: this.live.rows[0].match.variant.primaryRgbaHex, diameter: 20 })
-        Text(this.live.rows[0].match.scorePercent + '%').fontColor(Color.White).fontSize(D.micro)
-      }.height(40).padding({ left: 8, right: 8 }).backgroundColor(D.cameraGlassStrong).borderRadius(D.pill)
+        Text(this.live.rows[0].match.scorePercent + '%').fontColor(D.ink).fontWeight(FontWeight.Medium).fontSize(D.micro)
+      }.height(40).padding({ left: 10, right: 10 }).backgroundColor(D.cameraSurface).borderRadius(D.pill)
+        .border({ width: 0.5, color: D.edge, radius: D.pill })
         .accessibilityText(localizedName(this.live.rows[0].match.variant)).focusable(true)
         .onFocus(() => { this.live.focused = true; this.pressInvalid = false }).onBlur(() => { this.live.focused = false })
         .onTouch((event: TouchEvent) => { if (this.live.rows.length) this.bindRow(this.live.rows[0], event) })
@@ -675,15 +712,15 @@ export struct SnapTab {
     if (this.pageCount > 1) {
       Row() {
         Button({ type: ButtonType.Circle }) {
-          StudioGlyph({ icon: Glyph.Back, diameter: 18, tint: D.cameraMuted })
-        }.width(48).height(48).backgroundColor(D.cameraGlassStrong).enabled(this.page > 0)
-          .accessibilityText($r('app.string.snap_prev')).onClick(() => this.turn(-1))
+          StudioGlyph({ icon: Glyph.Back, diameter: 18, tint: D.ink })
+        }.width(48).height(48).backgroundColor(D.card).border({ width: 0.5, color: D.edge, radius: D.pill })
+          .enabled(this.page > 0).accessibilityText($r('app.string.snap_prev')).onClick(() => this.turn(-1))
         Text((this.page + 1) + '/' + this.pageCount).fontFeature(D.tabularFeature).fontSize(D.body)
-          .fontColor(Color.White).textAlign(TextAlign.Center).layoutWeight(1)
+          .fontColor(D.ink).textAlign(TextAlign.Center).layoutWeight(1)
         Button({ type: ButtonType.Circle }) {
-          StudioGlyph({ icon: Glyph.Next, diameter: 18, tint: D.cameraMuted })
-        }.width(48).height(48).backgroundColor(D.cameraGlassStrong).enabled(this.page + 1 < this.pageCount)
-          .accessibilityText($r('app.string.snap_next')).onClick(() => this.turn(1))
+          StudioGlyph({ icon: Glyph.Next, diameter: 18, tint: D.ink })
+        }.width(48).height(48).backgroundColor(D.card).border({ width: 0.5, color: D.edge, radius: D.pill })
+          .enabled(this.page + 1 < this.pageCount).accessibilityText($r('app.string.snap_next')).onClick(() => this.turn(1))
       }.height(48).width('100%')
     }
   }
@@ -711,7 +748,7 @@ export struct SnapTab {
         if (this.live.rows.length) {
           this.summary()
         } else if (!this.aiming) {
-          Text($r('app.string.snap_empty_hint')).fontColor(D.cameraMuted).fontSize(D.body)
+          Text($r('app.string.snap_empty_hint')).fontColor(D.muted).fontSize(D.body)
         }
       } else {
         ForEach(this.live.rows.slice(this.page * this.pageSize, (this.page + 1) * this.pageSize),
@@ -750,41 +787,54 @@ export struct SnapTab {
       }
     }.width(this.studio.content.width).padding(this.studio.hover?.twoColumns && !this.studio.singleSafePane ?
       { left: 12, right: 12, top: 8, bottom: 8 } : { left: 8, right: 8 })
-      .height(this.lowerH).position({ x: this.studio.content.left, y: this.lowerY })
-      .backgroundColor(this.studio.singleSafePane ? Color.Transparent : '#101817').clip(true)
+      .height(this.lowerH).position({ x: this.safeX, y: this.lowerY })
+      .backgroundColor(this.studio.singleSafePane ? Color.Transparent : D.canvas).clip(true)
   }
 
   @Builder
   finderControls() {
-    Column() {
-      this.hud()
-      Blank()
-      if (this.studio.mode === 'SmallSquare') {
-        this.dock(52, false, true)
-      } else {
-        if (this.live.rows.length && (!this.studio.sideDock || this.lowerH >= 300)) {
-          Row({ space: 12 }) {
-            ForEach(this.live.rows.slice(0, this.studio.trayCount), (row: LiveRow) => {
-              Column() { this.liveCard(row, this.studio.sideDock, false) }.layoutWeight(1)
-            }, (row: LiveRow) => this.studio.mode + String(this.studio.sideDock) + row.id)
-          }.width('100%').margin({ bottom: 8 })
-        } else if (this.studio.sideDock) {
-          this.summary()
-        }
-        if (!this.studio.sideDock) this.dock(68)
-      }
-    }.width(this.studio.content.width).height(this.lowerH)
-      .position({ x: this.studio.content.left, y: this.safeY }).hitTestBehavior(HitTestMode.Transparent)
-      .padding({ left: this.studio.margin, right: this.studio.margin + (this.studio.sideDock ? 100 : 0),
-        bottom: this.studio.sideDock ? 8 : 4 })
-    if (this.studio.sideDock) {
+    if (this.studio.mode === 'SmallSquare') {
       Column() {
-        this.dock(this.lowerH < 360 ? 64 : 74, true)
-      }.width(92).height(Math.min(304, this.lowerH))
-        .position({ x: this.studio.content.left + this.studio.content.width - this.studio.margin - 92,
-          y: this.safeY + Math.max(0, (this.lowerH - 304) / 2) })
-        .borderRadius(48).backgroundColor('#80101817')
-        .border({ width: 0.5, color: D.cameraGlassBorder, radius: 48 })
+        this.hud()
+        Blank()
+        this.dock(52, false, true)
+      }.width(this.finderWidth).height(this.finderHeight)
+        .position({ x: this.viewportX, y: this.viewportY }).hitTestBehavior(HitTestMode.Transparent)
+        .padding(8)
+    } else {
+      Column() {
+        this.hud()
+      }.width(this.studio.content.width).height(this.hudHeight)
+        .position({ x: this.safeX, y: this.safeY })
+        .padding({ left: this.studio.margin, right: this.studio.margin })
+      if (this.live.rows.length && (!this.studio.sideDock || this.finderHeight >= 240)) {
+        Row({ space: 10 }) {
+          ForEach(this.live.rows.slice(0, this.studio.trayCount), (row: LiveRow) => {
+            Column() { this.liveCard(row, this.studio.sideDock, false) }.layoutWeight(1)
+          }, (row: LiveRow) => this.studio.mode + String(this.studio.sideDock) + row.id)
+        }.width(this.finderWidth).padding({ left: 12, right: 12 })
+          .position({ x: this.viewportX, y: this.viewportY + this.finderHeight - (this.studio.sideDock ? 68 : 84) })
+          .hitTestBehavior(HitTestMode.Transparent)
+      } else if (this.studio.sideDock && this.live.rows.length) {
+        Row() { this.summary() }
+          .position({ x: this.viewportX + 12, y: this.viewportY + this.finderHeight - 52 })
+          .hitTestBehavior(HitTestMode.Transparent)
+      }
+      if (this.studio.sideDock) {
+        Column() {
+          this.dock(this.finderHeight < 340 ? 60 : 68, true)
+        }.width(84).height(Math.min(284, this.finderHeight))
+          .position({ x: this.viewportX + this.finderWidth + 12,
+            y: this.viewportY + Math.max(0, (this.finderHeight - Math.min(284, this.finderHeight)) / 2) })
+          .borderRadius(42).backgroundColor(D.card)
+          .border({ width: 0.5, color: D.edge, radius: 42 }).shadow(ShadowStyle.OUTER_DEFAULT_XS)
+      } else {
+        Column() {
+          this.dock(68)
+        }.width(this.studio.content.width).height(84)
+          .position({ x: this.safeX, y: this.viewportY + this.finderHeight + 4 })
+          .padding({ left: this.studio.margin, right: this.studio.margin })
+      }
     }
   }
 
@@ -792,17 +842,18 @@ export struct SnapTab {
   tool(icon: Glyph, title: ResourceStr, action: () => void, selected: boolean = false) {
     Button({ type: ButtonType.Normal }) {
       Row({ space: 12 }) {
-        StudioGlyph({ icon: icon, tint: selected ? D.cameraBrand : D.cameraMuted })
-        Text(title).fontColor(selected ? D.cameraBrand : Color.White).fontSize(D.body).layoutWeight(1)
+        StudioGlyph({ icon: icon, tint: selected ? D.brandText : D.muted })
+        Text(title).fontColor(selected ? D.brandText : D.ink).fontSize(D.body).layoutWeight(1)
       }.width('100%').padding(8)
-    }.width('100%').constraintSize({ minHeight: 48 }).backgroundColor('#202725').borderRadius(12)
+    }.width('100%').constraintSize({ minHeight: 48 })
+      .backgroundColor(selected ? D.brandTint : D.neutralTint).borderRadius(12)
       .onClick(() => action())
   }
 
   @Builder
   toolsPanel() {
     Stack({ alignContent: Alignment.BottomEnd }) {
-      Column().width('100%').height('100%').backgroundColor('#66000000').onClick(() => this.setMore(false))
+      Column().width('100%').height('100%').backgroundColor('#52000000').onClick(() => this.setMore(false))
       Scroll() {
         Column({ space: 6 }) {
           this.tool(Glyph.Close, $r('app.string.close'), () => this.setMore(false))
@@ -820,7 +871,7 @@ export struct SnapTab {
               () => this.toggleSecondColor(), this.secondRgb.length > 0)
           }
           if (this.ocrTokens.length) {
-            Text($r('app.string.snap_tokens')).fontSize(D.micro).fontColor(D.cameraMuted).width('100%')
+            Text($r('app.string.snap_tokens')).fontSize(D.micro).fontColor(D.muted).width('100%')
             ForEach(this.ocrTokens, (token: StickyToken) => {
               this.tool(Glyph.Close, $r('app.string.snap_remove_token', this.pillDisplayLabel(token)),
                 () => this.dismissToken(token.id))
@@ -833,9 +884,12 @@ export struct SnapTab {
             this.tool(Glyph.Nfc, $r('app.string.ecosystem'), () => { this.setMore(false); this.chooseEcosystem() })
           }
         }.width('100%').padding(12)
-      }.width(this.studio.hover ? '100%' : Math.min(320, this.studio.content.width))
-        .constraintSize({ maxHeight: this.lowerH }).backgroundColor(D.cameraGlassStrong).borderRadius(20).scrollBar(BarState.Off)
-    }.width(this.studio.content.width).height(this.lowerH).position({ x: this.studio.content.left, y: this.lowerY })
+      }.width(this.studio.hover ? '100%' : Math.min(320, this.studio.content.width - 24))
+        .margin(this.studio.hover ? 0 : 12)
+        .constraintSize({ maxHeight: this.lowerH - 24 }).backgroundColor(D.card).borderRadius(D.groupRadius)
+        .border({ width: 0.5, color: D.edge, radius: D.groupRadius }).shadow(ShadowStyle.OUTER_DEFAULT_SM)
+        .scrollBar(BarState.Off)
+    }.width(this.studio.content.width).height(this.lowerH).position({ x: this.safeX, y: this.lowerY })
       .clip(true).hitTestBehavior(HitTestMode.Block)
   }
 
@@ -850,8 +904,9 @@ export struct SnapTab {
           retry: this.state === PreviewState.Denied || this.state === PreviewState.Unavailable,
           enable: () => this.enable(true), manual: () => this.manual() })
       }.layoutWeight(1).width('100%').scrollBar(BarState.Off)
-    }.width(this.studio.content.width).height(this.lowerH).padding({ left: 12, right: 12 })
-      .position({ x: this.studio.content.left, y: this.lowerY }).backgroundColor(D.cameraTabBarBg).clip(true)
+    }.width(this.studio.content.width).height(this.lowerH)
+      .padding({ left: this.studio.margin, right: this.studio.margin })
+      .position({ x: this.safeX, y: this.lowerY }).backgroundColor(D.canvas).clip(true)
   }
 
   build() {
@@ -863,11 +918,13 @@ export struct SnapTab {
           .onDestroy(() => { this.surfaceReady = false; this.stop() })
         if (this.state === PreviewState.Ready && (!this.studio.singleSafePane || this.lowerH >= 192)) {
           OpticalReticle({ diameter: this.studio.reticle, primary: this.hex(this.rgb), secondary: this.hex(this.secondRgb),
-            textOnly: this.ocrOnly, readout: this.studio.readout, above: this.studio.sideDock && this.lowerH < 440 })
+            textOnly: this.ocrOnly, readout: this.studio.readout, above: this.studio.sideDock && this.finderHeight < 400 })
         }
       }.width(this.finderWidth).height(this.finderHeight)
-        .position({ x: 0, y: this.studio.singleSafePane ? this.lowerY : 0 })
-        .hitTestBehavior(this.studio.hover || this.more ? HitTestMode.None : HitTestMode.Default).clip(true)
+        .position({ x: this.viewportX, y: this.viewportY })
+        .borderRadius(this.viewportRadius).clip(true).backgroundColor(D.neutralTint)
+        .border({ width: this.viewportRadius ? 0.5 : 0, color: D.edge, radius: this.viewportRadius })
+        .hitTestBehavior(this.studio.hover || this.more ? HitTestMode.None : HitTestMode.Default)
         .focusable(!this.studio.hover).accessibilityLevel(this.studio.hover ? 'no-hide-descendants' : 'auto')
         .onClick(() => {
           if (!this.studio.hover && this.state === PreviewState.Ready && !this.more && !this.paused) {
@@ -888,14 +945,6 @@ export struct SnapTab {
             this.syncSurfaceAspectRect()
           }
         })
-      if (!this.studio.hover) {
-        Column().width('100%').height('100%').hitTestBehavior(HitTestMode.None)
-          .linearGradient({ angle: 180, colors: [['#00000000', 0.53], ['#66040908', 0.85], ['#B3040908', 1]] })
-      }
-      if (this.safeY > 0) {
-        Column().width('100%').height(this.safeY + 24).hitTestBehavior(HitTestMode.None)
-          .linearGradient({ angle: 180, colors: [['#B0000000', 0], ['#70000000', 0.55], ['#00000000', 1]] })
-      }
       if (this.state === PreviewState.Ready && this.studio.hover?.twoColumns && !this.studio.singleSafePane) {
         this.measureRows()
       }
@@ -904,14 +953,15 @@ export struct SnapTab {
       } else if (this.more) {
         this.toolsPanel()
       } else if (this.resumeLabel !== '') {
-        Column() { this.hud() }.width(this.studio.content.width).height(48)
-          .position({ x: this.studio.content.left, y: this.lowerY })
+        Column() { this.hud() }.width(this.studio.content.width).height(this.hudHeight)
+          .padding({ left: this.studio.margin, right: this.studio.margin })
+          .position({ x: this.safeX, y: this.lowerY })
       } else if (this.studio.hover) {
         this.hoverControls()
       } else {
         this.finderControls()
       }
-    }.width('100%').height('100%').backgroundColor(D.cameraTabBarBg)
+    }.width('100%').height('100%').backgroundColor(D.canvas)
       .onAreaChange((_old: Area, area: Area) => {
         if (Number(area.width) > 0 && Number(area.height) > 0) {
           this.containerLeftVp = Number(area.globalPosition.x)

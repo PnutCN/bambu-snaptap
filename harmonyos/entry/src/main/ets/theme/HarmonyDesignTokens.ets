@@ -64,7 +64,9 @@ export class HarmonyDesignTokens {
   static readonly muted: Resource = $r('app.color.muted')
   static readonly tertiary: Resource = $r('app.color.tertiary')
 
-  // Camera immersive dark glass overlay constants (always dark regardless of system theme)
+  // Adaptive camera overlay surfaces (follow system Light / OLED Dark theme seamlessly)
+  static readonly hudGlass: Resource = $r('app.color.hud_glass')
+  static readonly cameraSurface: Resource = $r('app.color.camera_surface')
   static readonly cameraGlass: string = '#CC101817'
   static readonly cameraGlassStrong: string = '#101817'
   static readonly cameraGlassBorder: string = '#3DFFFFFF'

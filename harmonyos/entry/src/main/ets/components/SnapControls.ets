@@ -3,7 +3,7 @@ import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
 import { FilamentVisual, SwatchDot } from './SwatchView'
 import { Glyph, StudioGlyph } from './StudioGlyph'
 import { HeaderTail } from './StudioHeader'
-import { PrinterEcosystem as Eco, UiServices } from './UiModels'
+import { PrinterEcosystem as Eco, StudioAppearance, UiServices } from './UiModels'
 
 @ComponentV2
 export struct OpticalReticle {
@@ -64,9 +64,9 @@ export struct OpticalReticle {
     Row({ space: 5 }) {
       SwatchDot({ hex: hex, diameter: 16 })
       if (this.secondary) {
-        Text(label).fontSize(D.micro).fontColor(D.cameraMuted)
+        Text(label).fontSize(D.micro).fontColor(D.muted)
       }
-      Text(hex).fontSize(D.micro).fontFeature(D.tabularFeature).fontColor(Color.White)
+      Text(hex).fontSize(D.micro).fontFeature(D.tabularFeature).fontColor(D.ink)
     }
   }
 
@@ -75,8 +75,8 @@ export struct OpticalReticle {
       Canvas(this.ctx).width(this.diameter + 16).height(this.diameter + 16)
         .onReady(() => { this.ready = true; this.draw() })
       if (this.textOnly) {
-        Text($r('app.string.snap_text')).fontSize(D.micro).fontColor(Color.White).backgroundColor(D.cameraGlass)
-          .padding(4).borderRadius(8)
+        Text($r('app.string.snap_text')).fontSize(D.micro).fontColor(D.ink).backgroundColor(D.hudGlass)
+          .border({ width: 0.5, color: D.edge, radius: 8 }).padding({ left: 8, right: 8, top: 4, bottom: 4 }).borderRadius(8)
       } else if (this.readout && this.primary) {
         Flex({ justifyContent: FlexAlign.Center, wrap: FlexWrap.Wrap }) {
           this.chip(this.primary, $r('app.string.snap_sample_first'))
@@ -84,7 +84,8 @@ export struct OpticalReticle {
             this.chip(this.secondary, $r('app.string.snap_sample_second'))
           }
         }.width(this.secondary ? (UiServices.appearance.fontScale > 1.15 ? 184 : 268) : 112)
-          .padding(6).backgroundColor(D.cameraGlass).borderRadius(16)
+          .padding(6).backgroundColor(D.hudGlass).borderRadius(16)
+          .border({ width: 0.5, color: D.edge, radius: 16 })
           .offset({ y: (this.above ? -1 : 1) * (this.diameter / 2 + (this.secondary && UiServices.appearance.fontScale > 1.15 ? 42 : 28)) })
       }
     }.hitTestBehavior(HitTestMode.None)
@@ -130,24 +131,25 @@ export struct SnapHud {
     Row({ space: 6 }) {
       if (this.resumeLabel === '' && (!this.idle || this.warning)) {
         Row({ space: 4 }) {
-          if (this.small && this.warning && !this.showHint) {
-            StudioGlyph({ icon: Glyph.Warning, diameter: 18, tint: D.cameraWarning })
+          if (this.warning && !this.showHint) {
+            StudioGlyph({ icon: Glyph.Warning, diameter: 16, tint: D.warningText })
           }
           if (this.showHint && !this.textOnly) {
-            Text($r('app.string.snap_hint')).fontSize(D.micro).fontColor(Color.White)
+            Text($r('app.string.snap_hint')).fontSize(D.micro).fontColor(D.ink)
               .transition(TransitionEffect.OPACITY)
           } else {
             Text(this.small && this.warning ? 'NFC' : this.label())
-              .fontSize(D.micro).fontColor(this.warning ? D.cameraWarning : Color.White)
+              .fontSize(D.micro).fontWeight(FontWeight.Medium)
+              .fontColor(this.warning ? D.warningText : D.ink)
               .maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
               .transition(TransitionEffect.OPACITY)
           }
         }
-          .height(32).padding({ left: 10, right: 10 }).borderRadius(D.pill)
+          .height(34).padding({ left: 12, right: 12 }).borderRadius(D.pill)
           .constraintSize({ maxWidth: this.small ? '52%' : '56%' })
-          .backgroundColor(this.small || this.solid ? D.cameraGlassStrong : D.cameraGlass)
-          .border({ width: 0.5, color: '#2EFFFFFF', radius: D.pill })
-          .responseRegion({ x: 0, y: this.small ? -4 : -8, width: '100%', height: this.small ? 40 : 48 })
+          .backgroundColor(this.warning ? D.warningTint : (this.small ? D.hudGlass : D.card))
+          .border({ width: 0.5, color: D.edge, radius: D.pill })
+          .responseRegion({ x: 0, y: this.small ? -3 : -7, width: '100%', height: this.small ? 40 : 48 })
           .accessibilityGroup(true)
           .accessibilityText(this.warning || this.colorOnly ? $r('app.string.snap_status') : $r('app.string.snap_tools')).onClick(() => {
             if (this.warning || this.colorOnly) this.device()
@@ -155,7 +157,7 @@ export struct SnapHud {
           })
       }
       Blank()
-      HeaderTail({ camera: true, small: this.small, ecosystem: this.ecosystem, resumeLabel: this.resumeLabel,
+      HeaderTail({ camera: false, small: this.small, ecosystem: this.ecosystem, resumeLabel: this.resumeLabel,
         resume: () => this.resume(), choose: () => this.choose(), settings: () => this.settings() })
     }.height(this.small ? 40 : 48).width('100%')
   }
@@ -169,7 +171,27 @@ export struct CameraIntro {
   @Param small: boolean = false
   @Event enable: () => void = () => {}
   @Event manual: () => void = () => {}
+  @Local private appearance: StudioAppearance = UiServices.appearance
   private thread: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true))
+  private threadReady: boolean = false
+
+  @Monitor('appearance.dark')
+  drawThread(): void {
+    if (!this.threadReady) return
+    const c = this.thread
+    c.clearRect(0, 0, c.width, c.height)
+    c.lineWidth = 2.5
+    c.strokeStyle = this.appearance.dark ? '#63E4BA' : '#006A50'
+    c.beginPath()
+    c.moveTo(96, 96)
+    c.bezierCurveTo(136, 143, 180, 133, 220, 70)
+    c.stroke()
+    c.lineWidth = 1.5
+    c.strokeStyle = this.appearance.dark ? '#F1F6F4' : '#142421'
+    c.beginPath()
+    c.arc(220, 70, 23, 0, Math.PI * 2)
+    c.stroke()
+  }
 
   build() {
     Column({ space: this.small ? 4 : 12 }) {
@@ -178,36 +200,26 @@ export struct CameraIntro {
           visualWidth: this.small ? 64 : 156, visualHeight: this.small ? 52 : 124 })
         if (!this.small) {
           Canvas(this.thread).width(260).height(132).onReady(() => {
-            const c = this.thread
-            c.lineWidth = 2
-            c.strokeStyle = D.cameraBrand
-            c.beginPath()
-            c.moveTo(96, 96)
-            c.bezierCurveTo(136, 143, 180, 133, 220, 70)
-            c.stroke()
-            c.lineWidth = 1.5
-            c.strokeStyle = '#FFFFFF'
-            c.beginPath()
-            c.arc(220, 70, 23, 0, Math.PI * 2)
-            c.stroke()
+            this.threadReady = true
+            this.drawThread()
           })
         }
       }
-      Text($r('app.string.snap_intro_title')).fontWeight(FontWeight.Bold).fontColor(Color.White)
+      Text($r('app.string.snap_intro_title')).fontWeight(FontWeight.Bold).fontColor(D.ink)
         .fontSize(this.small ? D.cardTitle : D.pageTitle).textAlign(TextAlign.Center)
       if (!this.small || this.retry) {
-        Text(this.message).fontSize(D.body).fontColor(D.cameraMuted).textAlign(TextAlign.Center)
+        Text(this.message).fontSize(D.body).fontColor(D.muted).textAlign(TextAlign.Center)
       }
       if (this.starting) {
-        LoadingProgress().width(48).height(48).color(D.cameraBrand)
+        LoadingProgress().width(48).height(48).color(D.brand)
       } else {
         Button(this.retry ? $r('app.string.snap_aim_retry') : $r('app.string.enable_camera'))
-          .height(48).width('85%').fontSize(D.cardTitle).fontColor(D.cameraBrandOn).backgroundColor(D.cameraBrand)
+          .height(48).width('85%').fontSize(D.cardTitle).fontColor(D.brandOn).backgroundColor(D.brand)
           .onClick(() => this.enable())
       }
       Button($r('app.string.snap_browse_catalog')).height(this.small ? 40 : 48)
-        .fontColor(D.cameraMuted).backgroundColor(Color.Transparent).onClick(() => this.manual())
-    }.width('100%').constraintSize({ maxWidth: 420 }).padding({ left: 16, right: 16 })
+        .fontColor(D.brandText).backgroundColor(D.brandTint).width('85%').onClick(() => this.manual())
+    }.width('100%').constraintSize({ maxWidth: 420 }).padding({ left: 16, right: 16, top: this.small ? 4 : 24 })
   }
 }
 
@@ -229,8 +241,10 @@ export struct CaptureDock {
   @Builder
   side(icon: Glyph, label: Resource, active: boolean, action: () => void) {
     Button({ type: ButtonType.Circle }) {
-      StudioGlyph({ icon: icon, diameter: 24, selected: active, tint: active ? D.cameraBrandOn : Color.White })
-    }.width(48).height(48).backgroundColor(active ? D.cameraBrand : D.cameraGlass)
+      StudioGlyph({ icon: icon, diameter: 22, selected: active, tint: active ? D.brandOn : D.ink })
+    }.width(48).height(48).backgroundColor(active ? D.brand : (this.vertical ? D.neutralTint : D.card))
+      .border({ width: active ? 0 : 0.5, color: D.edge, radius: D.pill })
+      .shadow(this.vertical ? undefined : ShadowStyle.OUTER_DEFAULT_XS)
       .accessibilityText(label).onClick(() => action())
   }
 
@@ -248,14 +262,14 @@ export struct CaptureDock {
       Button({ type: ButtonType.Circle }) {
         Stack() {
           if (this.busy) {
-            LoadingProgress().width(26).height(26).color(D.cameraBrand)
+            LoadingProgress().width(26).height(26).color(D.brand)
           } else {
             Column().width(this.shutterSize - 12).height(this.shutterSize - 12).borderRadius(D.pill)
-              .backgroundColor(D.cameraBrand)
+              .backgroundColor(D.brand)
           }
         }
-      }.width(this.shutterSize).height(this.shutterSize).border({ width: 2, color: Color.White, radius: D.pill })
-        .backgroundColor(D.cameraGlassStrong).enabled(!this.busy)
+      }.width(this.shutterSize).height(this.shutterSize).border({ width: 2.5, color: D.brand, radius: D.pill })
+        .backgroundColor(D.card).shadow(ShadowStyle.OUTER_DEFAULT_XS).enabled(!this.busy)
         .scale({ x: this.busy ? 0.94 : 1, y: this.busy ? 0.94 : 1 }).animation({ duration: 120 })
         .accessibilityText($r('app.string.snap_capture_a11y')).onClick(() => this.capture())
       Stack() {

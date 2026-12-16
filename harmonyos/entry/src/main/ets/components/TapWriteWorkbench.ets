@@ -30,7 +30,7 @@ struct ConfigurationGroup {
       if (this.editable) {
         StudioGlyph({ icon: Glyph.Next, diameter: 16, tint: D.muted })
       }
-    }.width('100%').padding({ left: 12, right: 12, top: 8, bottom: 8 }).constraintSize({ minHeight: 52 })
+    }.width('100%').padding({ left: 12, right: 12, top: 8, bottom: 8 }).constraintSize({ minHeight: 48 })
       .enabled(this.editable).accessibilityGroup(true).onClick(() => run())
   }
 
@@ -213,7 +213,7 @@ export struct TapWriteWorkbench {
 
   @Builder
   fields() {
-    SpoolHero({ variant: this.variant, compact: this.hostHeight < 440, spacious: this.hostHeight >= 680 })
+    SpoolHero({ variant: this.variant, compact: this.hostHeight < 525, spacious: this.hostHeight >= 680 && this.slotWidth >= 304 })
     ThermalStrip({ variant: this.variant })
     if (!this.draft.mediaUnknown || this.session.isActive) {
       ConfigurationGroup({ settings: this.settings, draft: this.draft, intents: this.intents,
@@ -225,12 +225,16 @@ export struct TapWriteWorkbench {
     if (this.ams && this.session.phase === Phase.Idle) {
       if (this.capacity && this.variant.isWritable && this.block !== 'capacity' &&
         capacityPresentation(this.variant, this.capacity, this.settings.selectedEcosystemId).kind !== 'unknown') {
-        Column({ space: 4 }) {
-          Text($r('app.string.capacity_dual_available', this.capacity.maxNewDualTagSpools)).width('100%')
-            .fontSize(D.body).fontColor(this.draft.count === 2 ? D.brandText : D.muted)
-          Text($r('app.string.capacity_single_available', this.capacity.maxNewSingleTagSpools)).width('100%')
-            .fontSize(D.body).fontColor(this.draft.count === 1 ? D.brandText : D.muted)
-          Text($r('app.string.capacity_pool')).fontSize(D.micro).fontColor(D.tertiary).width('100%')
+        Column({ space: 6 }) {
+          Row({ space: 8 }) {
+            Text($r('app.string.capacity_dual_available', this.capacity.maxNewDualTagSpools)).layoutWeight(1)
+              .fontSize(D.body).fontFeature(D.tabularFeature).textAlign(TextAlign.Center)
+              .fontColor(this.draft.count === 2 ? D.brandText : D.muted)
+            Text($r('app.string.capacity_single_available', this.capacity.maxNewSingleTagSpools)).layoutWeight(1)
+              .fontSize(D.body).fontFeature(D.tabularFeature).textAlign(TextAlign.Center)
+              .fontColor(this.draft.count === 1 ? D.brandText : D.muted)
+          }.width('100%')
+          Text($r('app.string.capacity_pool')).fontSize(D.micro).fontColor(D.tertiary)
         }.width('100%')
       }
       if (this.closest && !capacityPresentation(this.variant, this.capacity, this.settings.selectedEcosystemId).allocatable &&
@@ -260,10 +264,10 @@ export struct TapWriteWorkbench {
   build() {
     Column({ space: 8 }) {
       Scroll(this.scroller) {
-        Column({ space: D.gap }) {
+        Column({ space: this.hostHeight < 525 ? 6 : D.gap }) {
           this.fields()
           if (this.shortHost) this.dock()
-        }.width('100%').padding({ bottom: 8 }).alignItems(HorizontalAlign.Start)
+        }.width('100%').padding({ bottom: this.hostHeight < 525 ? 0 : 8 }).alignItems(HorizontalAlign.Start)
       }.width('100%').constraintSize({ maxHeight: this.shortHost || !this.hostHeight ? '100%' :
         Math.max(1, this.hostHeight - this.actionHeight - 8) }).align(Alignment.Top).scrollBar(BarState.Off)
       if (!this.shortHost) this.dock()

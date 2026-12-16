@@ -12,6 +12,7 @@ export struct OpticalReticle {
   @Param secondary: string = ''
   @Param textOnly: boolean = false
   @Param readout: boolean = true
+  @Param above: boolean = false
   private ctx: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true))
   private ready: boolean = false
 
@@ -84,7 +85,7 @@ export struct OpticalReticle {
           }
         }.width(this.secondary ? (UiServices.appearance.fontScale > 1.15 ? 184 : 268) : 112)
           .padding(6).backgroundColor(D.cameraGlass).borderRadius(16)
-          .offset({ y: this.diameter / 2 + (this.secondary && UiServices.appearance.fontScale > 1.15 ? 42 : 28) })
+          .offset({ y: (this.above ? -1 : 1) * (this.diameter / 2 + (this.secondary && UiServices.appearance.fontScale > 1.15 ? 42 : 28)) })
       }
     }.hitTestBehavior(HitTestMode.None)
   }

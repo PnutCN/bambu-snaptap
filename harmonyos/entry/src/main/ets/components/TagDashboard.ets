@@ -84,6 +84,7 @@ export struct TapStage {
   @Param locked: boolean = false
   @Param saved: boolean = false
   @Param compact: boolean = false
+  @Param small: boolean = false
   @Param stageHeight: number = 320
   @Param message: ResourceStr = ''
   @Param error: boolean = false
@@ -115,7 +116,7 @@ export struct TapStage {
     Column({ space: 8 }) {
       if (this.state !== State.Ready && !this.waiting) {
         Text(hardwareLabel(this.state)).fontSize(D.title).fontWeight(FontWeight.Bold).fontColor(D.ink)
-        if (!this.compact) {
+        if (!this.compact && !this.small) {
           Text(this.state === State.NoHardware ? $r('app.string.no_hardware') :
             this.state === State.Disabled ? $r('app.string.nfc_off') : this.state === State.NoClassic ?
               $r('app.string.no_classic') : $r('app.string.inspector_stage_hint'))
@@ -136,24 +137,27 @@ export struct TapStage {
 
   build() {
     Column({ space: 12 }) {
-      if (this.compact) {
+      if (this.small) {
+        StudioGlyph({ icon: Glyph.Nfc, diameter: 42, tint: D.brandText })
+        this.controls()
+      } else if (this.compact) {
         Row({ space: 12 }) {
           TapIllustration({ archive: this.state !== State.Ready, waiting: this.waiting })
           Column() { this.controls() }.layoutWeight(1)
         }.width('100%')
       } else {
         Stack() {
-          ForEach([138, 186, 234], (size: number) => {
+          ForEach(this.stageHeight > 390 ? [138, 186, 234] : [118, 148, 178], (size: number) => {
             Column().width(size).height(size).borderRadius(size / 2)
               .border({ width: 1, color: D.edge, radius: size / 2 })
           })
           TapIllustration({ archive: this.state !== State.Ready, waiting: this.waiting })
-            .scale({ x: 1.22, y: 1.22 })
-        }.width('100%').height(this.stageHeight > 390 ? 248 : 164)
+            .scale({ x: 1.2, y: 1.2 })
+        }.width('100%').height(this.stageHeight > 390 ? 236 : 184)
         this.controls()
       }
-    }.width('100%').constraintSize({ minHeight: this.compact ? 156 : this.stageHeight })
-      .justifyContent(FlexAlign.Center).padding(20).borderRadius(D.groupRadius).clip(true)
+    }.width('100%').constraintSize({ minHeight: this.small ? 184 : this.compact ? 156 : this.stageHeight })
+      .justifyContent(FlexAlign.Center).padding(this.small ? 12 : 20).borderRadius(D.groupRadius).clip(true)
       .linearGradient({ angle: 150, colors: [[D.brandTint, 0], [D.mist, 0.56], [D.card, 1]] })
       .border({ width: 0.75, color: D.edge, radius: D.groupRadius })
   }

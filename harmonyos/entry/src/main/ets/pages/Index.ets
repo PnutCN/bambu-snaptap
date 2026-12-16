@@ -926,9 +926,8 @@ struct Index {
     .barWidth(this.studio.rail ? this.studio.rail : '100%')
     .barHeight(useSideRailTabs(this.layout.metrics) ? '100%' : this.studio.bar + this.layout.safeBottomVp)
     .barOverlap(this.isImmersiveTab())
-    .barBackgroundColor(this.isImmersiveTab() ? '#CF080F0E' : D.card)
-    .barBackgroundBlurStyle(this.isImmersiveTab() ? BlurStyle.COMPONENT_ULTRA_THIN :
-      BlurStyle.NONE)
+    .barBackgroundColor(this.isImmersiveTab() ? '#D909100F' : D.card)
+    .barBackgroundBlurStyle(BlurStyle.NONE)
     .scrollable(false)
     .layoutWeight(1)
     .width('100%')

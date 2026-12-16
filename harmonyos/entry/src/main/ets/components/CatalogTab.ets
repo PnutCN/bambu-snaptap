@@ -59,9 +59,13 @@ struct SampleCard {
       if (this.wide) {
         Stack({ alignContent: Alignment.BottomStart }) {
           this.strand()
-          Text(finishLabel(this.variant.finish)).fontSize(D.micro).fontColor(Color.White)
-            .padding({ left: 8, right: 8, top: 3, bottom: 3 }).borderRadius(D.pill)
-            .backgroundColor(D.cameraGlass).margin(8)
+          if (this.variant.finish !== 'basic' || this.variant.nozzleTempMinC > 0 && this.variant.nozzleTempMaxC > 0) {
+            Text(this.variant.finish === 'basic' ?
+              this.variant.nozzleTempMinC + '–' + this.variant.nozzleTempMaxC + ' °C' : finishLabel(this.variant.finish))
+              .fontSize(D.micro).fontFeature(D.tabularFeature).fontColor(Color.White)
+              .padding({ left: 8, right: 8, top: 3, bottom: 3 }).borderRadius(D.pill)
+              .backgroundColor(D.cameraGlass).margin(8)
+          }
         }.width('100%')
         this.caption()
       } else {

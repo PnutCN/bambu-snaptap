@@ -20,7 +20,7 @@ export struct SpoolHero {
 
   private colors(): string[] { return this.actualColors ?? this.variant?.colorHexes ?? [] }
 
-  private diameter(): number { return this.compact ? 96 : this.spacious ? 184 : Math.max(112, Math.min(this.available * 0.42, 168)) }
+  private diameter(): number { return this.compact ? 96 : this.spacious ? 174 : Math.max(112, Math.min(this.available * 0.42, 168)) }
 
   private halo(): string {
     const hex = (this.colors()[0] ?? '').replace('#', '').slice(0, 6)
@@ -44,7 +44,7 @@ export struct SpoolHero {
   identity() {
     Column({ space: 4 }) {
       Text(this.primary || (this.variant ? localizedName(this.variant) : this.material))
-        .fontSize(D.title).fontWeight(FontWeight.Bold).fontColor(D.ink)
+        .fontSize(this.spacious ? D.pageTitle : D.title).fontWeight(FontWeight.Bold).fontColor(D.ink)
       if (this.variant && this.primary !== '') {
         Text(localizedName(this.variant)).fontSize(D.body).fontColor(D.ink)
       }
@@ -64,11 +64,11 @@ export struct SpoolHero {
           Text(finishLabel(this.variant.finish)).fontSize(D.micro).fontColor(D.muted)
         }
       }
-    }.width('100%').alignItems(HorizontalAlign.Start)
+    }.width('100%').alignItems(this.spacious ? HorizontalAlign.Center : HorizontalAlign.Start)
   }
 
   build() {
-    Column() {
+    Column({ space: this.spacious ? 6 : 0 }) {
       if (this.spacious || this.available < 280 || UiServices.appearance.fontScale > 1.15) {
         this.spool()
         this.identity()
@@ -144,7 +144,7 @@ export struct ThermalStrip {
         Text([this.variant.filamentCode ?? '', ...this.variant.materialIds, ...this.variant.variantIds]
           .filter((s: string) => !!s).join(' · ')).fontSize(D.body).fontColor(D.muted).width('100%')
       }
-    }.width('100%').constraintSize({ minHeight: 60 }).padding(12).backgroundColor(D.neutralTint).borderRadius(16)
+    }.width('100%').constraintSize({ minHeight: 54 }).padding({ left: 12, right: 12, top: 8, bottom: 8 }).backgroundColor(D.neutralTint).borderRadius(16)
       .onAreaChange((_old: Area, area: Area) => { this.widthVp = Number(area.width) })
       .onClick(() => { this.expanded = !this.expanded })
   }

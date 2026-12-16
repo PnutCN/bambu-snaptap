@@ -54,7 +54,7 @@ export function resolveStudioLayout(m: WindowLayoutMetrics, measured?: LayoutRec
     inspector: resolvePaneBudget('Inspector', m, pageH, fontScale, w),
     ledger: resolvePaneBudget('Ledger', m, pageH, fontScale, w),
     previewWidth: w, previewHeight: previewH, reticle: reticle,
-    readout: mode !== 'SmallSquare' && (hover ? hover.upperEnd >= 194 : previewH >= 280),
+    readout: mode !== 'SmallSquare' && (hover ? hover.upperEnd >= 194 : sideDock ? previewH >= 320 : previewH >= 460),
     sideDock: sideDock,
     trayCount: mode === 'SquareFold' || mode === 'WideStudio' || mode === 'ShortLandscape' ? Math.max(1, Math.min(fontScale > 1.15 ? 2 : 3, cols)) : 1,
     singleSafePane: singleSafePane,

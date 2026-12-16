@@ -11,6 +11,7 @@ import {
   classifyHeightBreakpoint,
   classifyWidthBreakpoint,
   computeCameraSurfaceRect,
+  hasSquareMatte,
   contentMaxWidth,
   defaultWindowLayoutMetrics,
   mapSystemHeightBreakpoint,
@@ -293,5 +294,21 @@ test('catalog and ledger keep their own minimum card widths with 12 vp gutters',
       assert.equal(listLanes(page,540,split,1.45),2)
       assert.equal(listLanes(page,4096,split,1.45),4)
     }
+  }
+})
+
+test('square content inside a camera stream fills the viewport only with exact symmetric padding', () => {
+  const line = new Uint8Array(1280 * 4)
+  assert.equal(hasSquareMatte(line,720),false)
+  line.fill(120,280*4,1000*4)
+  assert.equal(hasSquareMatte(line,720),true)
+  assert.equal(hasSquareMatte(line,718),false)
+  line[8] = 3
+  assert.equal(hasSquareMatte(line,720),false)
+  for (const [w,h,rot] of [[1080,2440,90],[1320,2120,270],[2120,1320,0],[2240,2440,180]]) {
+    const r = computeCameraSurfaceRect(w,h,1280,720,rot,true)
+    assert.equal(Math.min(r.surfaceWidth,r.surfaceHeight),Math.max(w,h))
+    assert.ok(Math.abs(r.offsetX * 2 + r.surfaceWidth - w) <= 1)
+    assert.ok(Math.abs(r.offsetY * 2 + r.surfaceHeight - h) <= 1)
   }
 })

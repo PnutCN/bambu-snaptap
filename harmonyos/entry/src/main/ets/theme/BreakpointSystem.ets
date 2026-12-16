@@ -310,6 +310,23 @@ export function contentMaxWidth(bp: string): number {
   return 10000
 }
 
+// Some sources embed a square picture in a rectangular stream. Require flat, dark,
+// symmetric margins ending precisely at the square boundary, never just a dark scene.
+export function hasSquareMatte(line: Uint8Array, shortSide: number): boolean {
+  const long = line.length / 4
+  const pad = (long - shortSide) / 2
+  if (!Number.isInteger(pad) || pad < 16 || shortSide < 32 || Math.max(line[0], line[1], line[2]) > 24) return false
+  for (let i = 0; i < pad; i++) {
+    for (let c = 0; c < 3; c++) {
+      if (line[i * 4 + c] !== line[c] || line[(long - i - 1) * 4 + c] !== line[c]) return false
+    }
+  }
+  for (const edge of [pad, long - pad - 1]) {
+    if (line[edge * 4] === line[0] && line[edge * 4 + 1] === line[1] && line[edge * 4 + 2] === line[2]) return false
+  }
+  return true
+}
+
 /**
  * Computes a center-crop (aspect-fill) surface rect for XComponent camera preview across
  * portrait straight phones, 1:1 square foldables (Mate X), 16:10 wide-fold (Pura X),
@@ -320,7 +337,8 @@ export function computeCameraSurfaceRect(
   containerHeightPx: number,
   streamWidthPx: number,
   streamHeightPx: number,
-  previewRotationDeg: number = 90
+  previewRotationDeg: number = 90,
+  squareMatte: boolean = false
 ): CameraSurfaceRect | null {
   if (containerWidthPx <= 0 || containerHeightPx <= 0 || streamWidthPx <= 0 || streamHeightPx <= 0) {
     return null
@@ -329,7 +347,8 @@ export function computeCameraSurfaceRect(
   const swapAxes = normalizedRot === 90 || normalizedRot === 270
   const orientedW = swapAxes ? streamHeightPx : streamWidthPx
   const orientedH = swapAxes ? streamWidthPx : streamHeightPx
-  const cover = Math.max(containerWidthPx / orientedW, containerHeightPx / orientedH)
+  const cover = squareMatte ? Math.max(containerWidthPx, containerHeightPx) / Math.min(orientedW, orientedH) :
+    Math.max(containerWidthPx / orientedW, containerHeightPx / orientedH)
   const limit = 8192 / Math.max(orientedW, orientedH)
   const scale = cover <= limit ? cover : Math.min(containerWidthPx / orientedW, containerHeightPx / orientedH, limit)
   const w = Math.min(8192, Math.ceil(orientedW * scale))

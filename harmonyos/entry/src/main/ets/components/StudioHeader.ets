@@ -79,8 +79,9 @@ export struct StudioHeader {
         StudioGlyph({ icon: Glyph.Lock, tint: D.muted })
       } else if (!this.handoff && this.narrow() && this.resumeLabel === '') {
         Button({ type: ButtonType.Circle }) {
-          StudioGlyph({ icon: Glyph.Tools, tint: this.showStatus ? D.warningText : D.ink })
-        }.width(48).height(48).backgroundColor(this.showStatus ? D.warningTint : D.card)
+          StudioGlyph({ icon: Glyph.Settings, tint: this.showStatus ? D.warningText : D.ink })
+        }.width(40).height(40).backgroundColor(this.showStatus ? D.warningTint : D.card)
+          .responseRegion({ x: -4, y: -4, width: 48, height: 48 })
           .accessibilityText($r('app.string.studio_settings')).onClick(() => this.device(true))
       } else {
         if (this.showStatus && this.resumeLabel === '') {
@@ -89,6 +90,6 @@ export struct StudioHeader {
         HeaderTail({ handoff: this.handoff, ecosystem: this.ecosystem, small: this.available < 320, resumeLabel: this.resumeLabel,
           resume: () => this.resume(), choose: () => this.choose(), settings: () => this.settings() })
       }
-    }.width('100%').constraintSize({ minHeight: this.headerHeight })
+    }.width('100%').constraintSize({ minHeight: this.headerHeight }).padding({ bottom: 6 })
   }
 }

@@ -236,7 +236,7 @@ export struct SpoolDetail {
   build() {
     Scroll(this.scroll) {
       Column({ space: 12 }) {
-        SpoolHero({ variant: this.variant, actualColors: this.variant ? undefined : [this.record.colorHex],
+        SpoolHero({ variant: this.variant, compact: true, actualColors: this.variant ? undefined : [this.record.colorHex],
           identityId: this.spoolKey, primary: this.variant ? '' : this.record.material || this.record.variantId,
           material: this.variant ? '' : this.record.category })
         WeightMeter({ record: this.record })

@@ -223,7 +223,8 @@ export struct InspectorTab {
     } else {
       TapStage({ state: this.state, waiting: this.busy, locked: this.locked, saved: this.summaries.length > 0,
         compact: this.studio.inspector.left >= 480 && this.netHeight < 400,
-        stageHeight: this.studio.inspector.split ? Math.min(510, this.netHeight - 24) : Math.min(360, Math.max(260, this.netHeight * 0.5)), message: this.notice, error: this.noticeIsError,
+        small: this.studio.inspector.isSmallSquare,
+        stageHeight: this.studio.inspector.split ? Math.min(452, this.netHeight - 24) : Math.min(360, Math.max(260, this.netHeight * 0.5)), message: this.notice, error: this.noticeIsError,
         scan: () => this.inspect(), cancel: () => this.cancel(), choose: () => this.choose(), retry: () => this.refresh(),
         offline: () => {
           if (!this.summaries.length) this.openCatalog()

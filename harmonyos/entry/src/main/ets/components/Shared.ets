@@ -227,10 +227,11 @@ export struct SegmentedToggle {
     Button({ type: ButtonType.Normal }) {
       Row({ space: 4 }) {
         Text(label).fontSize(D.body).fontWeight(FontWeight.Medium)
-          .fontColor(!this.enabledControl ? D.disabledInk : index === this.selectedIndex ? D.brandText : D.muted)
+          .fontColor(!this.enabledControl ? D.disabledInk : index === this.selectedIndex ? D.brandOn : D.muted)
       }.padding(4)
     }.layoutWeight(1).constraintSize({ minHeight: 40 }).borderRadius(D.pill)
-      .backgroundColor(!this.enabledControl ? D.disabledFill : index === this.selectedIndex ? D.card : Color.Transparent)
+      .responseRegion({ x: 0, y: -4, width: '100%', height: 48 })
+      .backgroundColor(!this.enabledControl ? D.disabledFill : index === this.selectedIndex ? D.brand : Color.Transparent)
       .shadow({ radius: 6, offsetY: 2, color: index === this.selectedIndex ? '#1806221C' : '#00000000' })
       .animation({ duration: 160 })
       .enabled(this.enabledControl).onClick(() => this.onSelect(index))

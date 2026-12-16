@@ -206,16 +206,20 @@ export struct LedgerTab {
   @Builder
   empty() {
     Scroll() {
-      Column({ space: 16 }) {
+      Column({ space: this.studio.ledger.isSmallSquare ? 8 : 16 }) {
         if (this.loading) {
           LoadingProgress().width(48).height(48)
         } else if (this.loadFailed) {
           this.failure()
         } else {
-          Stack() {
-            Column().width(208).height(208).borderRadius(104)
-              .radialGradient({ center: ['50%', '50%'], radius: 104, colors: [[D.brandTint, 0], [D.canvas, 1]] })
-            FilamentVisual({ mode: 'empty', visualWidth: 196, visualHeight: 156 })
+          if (this.studio.ledger.isSmallSquare) {
+            FilamentVisual({ mode: 'empty', visualWidth: 72, visualHeight: 58 })
+          } else {
+            Stack() {
+              Column().width(208).height(208).borderRadius(104)
+                .radialGradient({ center: ['50%', '50%'], radius: 104, colors: [[D.brandTint, 0.36], [D.canvas, 1]] })
+              FilamentVisual({ mode: 'empty', visualWidth: 208, visualHeight: 166 })
+            }
           }
           Text($r('app.string.ledger_first')).fontSize(D.title).fontWeight(FontWeight.Bold).fontColor(D.ink)
           Button($r('app.string.tab_snap')).height(48).width('100%').fontColor(D.brandOn)
@@ -223,7 +227,7 @@ export struct LedgerTab {
           Button($r('app.string.studio_local')).height(48).width('100%').fontColor(D.brandText)
             .backgroundColor(D.brandTint).onClick(() => this.openCatalog())
         }
-      }.width('100%').constraintSize({ maxWidth: 360 }).padding(16)
+      }.width('100%').constraintSize({ maxWidth: 360 }).padding(this.studio.ledger.isSmallSquare ? 4 : 16)
     }.width('100%').height('100%').align(Alignment.Center).scrollBar(BarState.Off)
   }
 

@@ -254,10 +254,15 @@ export struct TapWriteWorkbench {
   }
 
   @Builder
-  dock() {
-    ActionDock({ settings: this.settings, session: this.session, draft: this.draft, intents: this.intents,
-      hardware: this.hardware, variantId: this.variant.id, manualReady: this.manualReady,
-      block: this.block, narrow: this.narrow })
+  dock(withDivider: boolean = false) {
+    Column({ space: withDivider ? 8 : 0 }) {
+      if (withDivider) {
+        Divider().color(D.divider)
+      }
+      ActionDock({ settings: this.settings, session: this.session, draft: this.draft, intents: this.intents,
+        hardware: this.hardware, variantId: this.variant.id, manualReady: this.manualReady,
+        block: this.block, narrow: this.narrow })
+    }.width('100%')
       .onAreaChange((_old: Area, area: Area) => { this.actionHeight = Number(area.height) })
   }
 
@@ -266,11 +271,11 @@ export struct TapWriteWorkbench {
       Scroll(this.scroller) {
         Column({ space: this.hostHeight < 525 ? 6 : D.gap }) {
           this.fields()
-          if (this.shortHost) this.dock()
+          if (this.shortHost) this.dock(false)
         }.width('100%').padding({ bottom: this.hostHeight < 525 ? 0 : 8 }).alignItems(HorizontalAlign.Start)
       }.width('100%').constraintSize({ maxHeight: this.shortHost || !this.hostHeight ? '100%' :
         Math.max(1, this.hostHeight - this.actionHeight - 8) }).align(Alignment.Top).scrollBar(BarState.Off)
-      if (!this.shortHost) this.dock()
+      if (!this.shortHost) this.dock(true)
     }.width('100%').height('100%').justifyContent(FlexAlign.Start).onAreaChange((_old: Area, area: Area) => {
       this.slotWidth = Number(area.width)
       this.hostHeight = Number(area.height)

@@ -815,7 +815,7 @@ struct Index {
       state: hardwareStatus(this.hardware, this.settings.selectedEcosystemId), showStatus: this.owner() === 'header',
       resumeLabel: this.resumeLabel(), resume: () => this.resumeSession(), device: (combined: boolean) => this.device(combined, false),
       choose: () => this.choose(), settings: () => this.openSettings() })
-      .padding({ top: this.layout.safeTopVp + (this.studio.hover?.interactionTop ?? 0),
+      .padding({ top: this.layout.safeTopVp,
         left: this.studio.margin + this.layout.safeLeftVp, right: this.studio.margin + this.layout.safeRightVp })
   }
 

@@ -255,19 +255,64 @@ export struct HoverSheetHost {
   @Local layout: WindowLayoutState = connectWindowLayout()
 
   build() {
-    Stack({ alignContent: Alignment.TopStart }) {
-      Column().width('100%').height('100%').backgroundColor('#66000000').hitTestBehavior(HitTestMode.Block)
+    if (this.studio.hover) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        Column().width('100%').height('100%').backgroundColor('#66000000').hitTestBehavior(HitTestMode.Block)
+        Column() {
+          this.content()
+        }.width('100%').height(this.hoverSheetHeight)
+          .alignItems(HorizontalAlign.Center)
+          .padding({
+            left: this.layout.safeLeftVp,
+            right: this.layout.safeRightVp,
+            bottom: this.studio.hover.interactionTop > 0 ? this.layout.safeBottomVp : 0
+          })
+          .position({ x: 0, y: this.studio.content.top + this.studio.hover.interactionTop })
+          .backgroundColor(D.canvas)
+          .borderRadius({ topLeft: D.sheetRadius, topRight: D.sheetRadius })
+          .border({ width: { top: 0.5 }, color: D.edge, radius: { topLeft: D.sheetRadius, topRight: D.sheetRadius } })
+          .clip(true)
+      }.width('100%').height('100%')
+    } else if (this.studio.mode === 'SmallSquare') {
       Column() {
         this.content()
-      }.width(this.studio.content.width).height(this.studio.hover?.interactionHeight ?? this.studio.content.height)
-        .position({ x: this.studio.content.left, y: this.studio.content.top + (this.studio.hover?.interactionTop ?? 0) })
-        .backgroundColor(D.canvas).clip(true)
-    }.width('100%').height('100%')
+      }.width('100%').height('100%').alignItems(HorizontalAlign.Center)
+        .padding({
+          top: this.layout.safeTopVp, bottom: this.layout.safeBottomVp,
+          left: this.layout.safeLeftVp, right: this.layout.safeRightVp
+        })
+        .backgroundColor(D.canvas).clip(true).hitTestBehavior(HitTestMode.Block)
+    } else {
+      Stack({ alignContent: Alignment.Center }) {
+        Column().width('100%').height('100%').backgroundColor('#66000000').hitTestBehavior(HitTestMode.Block)
+        Column() {
+          Column() {
+            this.content()
+          }.width(Math.min(600, Math.max(280, this.layout.winWidthVp - this.layout.safeLeftVp - this.layout.safeRightVp - 32)))
+            .height('100%').alignItems(HorizontalAlign.Center)
+            .backgroundColor(D.canvas).borderRadius(D.sheetRadius)
+            .border({ width: 0.5, color: D.edge, radius: D.sheetRadius })
+            .shadow(ShadowStyle.OUTER_DEFAULT_LG).clip(true)
+        }.width('100%').height('100%').justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
+          .padding({
+            top: this.layout.safeTopVp + 8, bottom: this.layout.safeBottomVp + 8,
+            left: this.layout.safeLeftVp + 16, right: this.layout.safeRightVp + 16
+          })
+      }.width('100%').height('100%')
+    }
   }
 
   @Computed
   get studio(): StudioLayout {
     return resolveStudioLayout(this.layout.metrics, undefined, UiServices.appearance.fontScale)
+  }
+
+  @Computed
+  get hoverSheetHeight(): number {
+    const hover = this.studio.hover
+    if (!hover) return this.studio.content.height
+    const sheetTop = this.studio.content.top + hover.interactionTop
+    return hover.interactionTop > 0 ? Math.max(hover.interactionHeight, this.layout.winHeightVp - sheetTop) : hover.interactionHeight
   }
 }
 

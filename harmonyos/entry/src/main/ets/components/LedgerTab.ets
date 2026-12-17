@@ -206,7 +206,7 @@ export struct LedgerTab {
   @Builder
   empty() {
     Scroll() {
-      Column({ space: this.studio.ledger.isSmallSquare ? 8 : 16 }) {
+      Column({ space: this.studio.ledger.isSmallSquare ? 8 : (this.studio.ledger.isShortLandscape ? 10 : 16) }) {
         if (this.loading) {
           LoadingProgress().width(48).height(48)
         } else if (this.loadFailed) {
@@ -214,6 +214,8 @@ export struct LedgerTab {
         } else {
           if (this.studio.ledger.isSmallSquare) {
             FilamentVisual({ mode: 'empty', visualWidth: 72, visualHeight: 58 })
+          } else if (this.studio.ledger.isShortLandscape) {
+            FilamentVisual({ mode: 'empty', visualWidth: 96, visualHeight: 76 })
           } else {
             Stack() {
               Column().width(208).height(208).borderRadius(104)
@@ -227,7 +229,8 @@ export struct LedgerTab {
           Button($r('app.string.studio_local')).height(48).width('100%').fontColor(D.brandText)
             .backgroundColor(D.brandTint).onClick(() => this.openCatalog())
         }
-      }.width('100%').constraintSize({ maxWidth: 360 }).padding(this.studio.ledger.isSmallSquare ? 4 : 16)
+      }.width('100%').constraintSize({ maxWidth: 360 }).padding(this.studio.ledger.isSmallSquare ? 4 :
+        (this.studio.ledger.isShortLandscape ? 8 : 16))
     }.width('100%').height('100%').align(Alignment.Center).scrollBar(BarState.Off)
   }
 

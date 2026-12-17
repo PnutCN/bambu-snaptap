@@ -44,6 +44,9 @@ test('near-square galleries retain a full grid while triple screens expose the e
   }
   const wide = resolveStudioLayout(metrics(1061,744))
   assert.deepEqual([wide.previewWidth,wide.trayCount],[977,3])
+  const portraitTriFold = resolveStudioLayout(metrics(744,1061))
+  assert.deepEqual([portraitTriFold.mode,portraitTriFold.trayCount],['Compact',3])
+  assert.equal(resolveStudioLayout(metrics(440,707)).trayCount,1)
   assert.equal(resolveStudioLayout(metrics(781,717)).sideDock,true)
   assert.equal(resolveStudioLayout(metrics(1920,1080)).catalog.left +
     resolveStudioLayout(metrics(1920,1080)).catalog.right,1424)

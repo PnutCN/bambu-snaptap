@@ -259,7 +259,7 @@ export struct SettingsPage {
         }
       }.width('100%').height('100%').constraintSize({ maxWidth: this.wide ? 1120 :
         this.layout.widthBp === 'xl' ? 720 : this.layout.widthBp === 'lg' ? 680 : 640 })
-        .padding({ top: this.layout.safeTopVp + (this.studio.hover?.interactionTop ?? 0),
+        .padding({ top: this.layout.safeTopVp,
           bottom: this.layout.safeBottomVp, left: this.layout.safeLeftVp + this.studio.margin,
           right: this.layout.safeRightVp + this.studio.margin })
         .enabled(!this.route.notice || !this.compactHost)

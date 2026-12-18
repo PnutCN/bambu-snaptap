@@ -6,7 +6,7 @@ export const util = {
   TextDecoder: { create: encoding => ({ decodeToString: bytes => new TextDecoder(encoding).decode(bytes) }) }
 }
 export class UIAbility {
-  context = { abilityInfo: { bundleName: 'com.spoolsnaptap.harmony', moduleName: 'entry', name: 'EntryAbility' } }
+  context = { abilityInfo: { bundleName: 'com.pinate.spoolsnaptap', moduleName: 'entry', name: 'EntryAbility' } }
 }
 export const ConfigurationConstant = {
   ColorMode: { COLOR_MODE_NOT_SET: -1, COLOR_MODE_DARK: 0, COLOR_MODE_LIGHT: 1 }

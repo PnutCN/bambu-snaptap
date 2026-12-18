@@ -12,7 +12,7 @@ const config = name => JSON.parse(readFileSync(new URL('../../' + name, import.m
 
 test('Stage product targets API 26 (min 12) and requests only offline NFC, vibrate and in-use camera access', () => {
   const app = config('AppScope/app.json5').app
-  assert.equal(app.bundleName, 'com.spoolsnaptap.harmony')
+  assert.equal(app.bundleName, 'com.pinate.spoolsnaptap')
   assert.equal(app.vendor, 'spoolsnaptap')
   assert.equal(app.versionCode, 1000000)
   assert.equal(app.versionName, '1.0.0')
@@ -76,7 +76,7 @@ test('Reader registers only on demand, drops stale events and detaches on destru
   stateChange(nfcController.NfcState.STATE_ON)
   ability.startReader(token)
   ability.startReader(token)
-  const element = { bundleName: 'com.spoolsnaptap.harmony', moduleName: 'entry', abilityName: 'EntryAbility' }
+  const element = { bundleName: 'com.pinate.spoolsnaptap', moduleName: 'entry', abilityName: 'EntryAbility' }
   assert.equal(registrations.length, 1)
   assert.deepEqual(registrations[0].slice(0, 3), ['readerMode', element, [tag.NFC_A, tag.NFC_V]])
   const dispatch = registrations[0][3]

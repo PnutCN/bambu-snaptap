@@ -2,7 +2,7 @@
 
 **应用名称 / App Name：** 耗材拍碰（Spool SnapTap）  
 **生效日期 / Effective Date：** 2026-12-18  
-**适用平台 / Platforms：** HarmonyOS NEXT (`com.spoolsnaptap.harmony`) & Android  
+**适用平台 / Platforms：** HarmonyOS NEXT (`com.pinate.spoolsnaptap`) & Android  
 **开源仓库与联系途径 / Source & Contact：** <https://github.com/PnutCN/bambu-snaptap>（可通过 GitHub Issues 联系开发者 / Contact the maintainer via GitHub Issues）
 
 ---

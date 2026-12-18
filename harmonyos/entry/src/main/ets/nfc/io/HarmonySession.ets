@@ -39,6 +39,11 @@ export class HarmonySession implements TagIo {
         this.assertCurrent()
         this.session.connect()
         this.connected = true
+        try {
+          if (typeof this.session.setTimeout === 'function') this.session.setTimeout(1000)
+        } catch {
+          // Best-effort RF transceive timeout; keep connection open if driver rejects setTimeout.
+        }
       } catch (e) {
         throw failure(e as BusinessError)
       }

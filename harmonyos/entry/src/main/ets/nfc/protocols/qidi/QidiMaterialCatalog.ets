@@ -95,84 +95,90 @@ export class QidiMaterialCatalog {
   }
   static closestMaterial(v: FilamentWriteProfile): QidiMaterial | undefined {
     const n = v.material.toUpperCase(),
-      cf = n.includes('CF'),
-      gf = n.includes('GF')
+      finish = (v.finish ?? '').toUpperCase(),
+      cat = (v.category ?? '').toUpperCase(),
+      cf = finish === 'CF' || n.includes('CF'),
+      gf = finish === 'GF' || n.includes('GF')
     let code = 0
-    switch (baseMaterial(n)) {
-      case 'PVA':
-        code = 47
-        break
-      case 'SUPP':
-        code = n.includes('PAHT') ? 32 : n.includes('PA') ? 33 : 0
-        break
-      case 'PLA':
-        code = cf
-          ? 5
-          : n.includes('MATTE BASIC')
-            ? 8
-            : n.includes('MATTE')
-              ? 2
-              : n.includes('METAL')
-                ? 3
-                : n.includes('SILK')
-                  ? 4
-                  : n.includes('WOOD')
-                    ? 6
-                    : n.includes('BASIC')
-                      ? 7
-                      : 1
-        break
-      case 'ABS':
-        code = gf ? 12 : n.includes('METAL') ? 13 : n.includes('ODORLESS') ? 14 : 11
-        break
-      case 'ASA':
-        code = n.includes('AERO') ? 19 : 18
-        break
-      case 'PA':
-      case 'PAHT':
-      case 'PA12':
-      case 'PA6':
-      case 'PPA':
-      case 'NYLON':
-        code = gf
-          ? 31
-          : n.includes('CF25')
-            ? 26
-            : cf && n.includes('PA12')
-              ? 27
-              : cf && n.includes('PAHT')
-                ? 30
-                : cf
-                  ? 25
-                  : 24
-        break
-      case 'PC/ABS':
-        code = 34
-        break
-      case 'PET':
-        code = gf ? 38 : cf ? 37 : 0
-        break
-      case 'PETG':
-        code = cf
-          ? 42
-          : gf
-            ? 43
-            : n.includes('TOUGH')
-              ? 40
-              : n.includes('TRANSLUCENT') || !rgba(v.primaryRgbaHex).endsWith('FF')
-                ? 45
-                : /HF|RAPIDO/.test(n)
-                  ? 41
-                  : 39
-        break
-      case 'PPS':
-        code = cf ? 44 : 0
-        break
-      case 'TPU':
-        code = n.includes('AERO') ? 49 : 50
-        break
+    if (n.includes('PVA')) {
+      code = 47
+    } else if (n.includes('SUPPORT') || finish === 'SUPPORT' || cat === 'SUPPORT MATERIAL') {
+      code = n.includes('PAHT') ? 32 : (n.includes('PA') && !n.includes('PLA') ? 33 : 0)
+    } else {
+      switch (baseMaterial(cat || n)) {
+        case 'PLA':
+          code = cf
+            ? 5
+            : n.includes('MATTE BASIC')
+              ? 8
+              : finish === 'MATTE' || n.includes('MATTE')
+                ? 2
+                : finish === 'METAL' || n.includes('METAL')
+                  ? 3
+                  : finish === 'SILK' || n.includes('SILK')
+                    ? 4
+                    : finish === 'WOOD' || n.includes('WOOD')
+                      ? 6
+                      : n.includes('BASIC')
+                        ? 7
+                        : 1
+          break
+        case 'ABS':
+          code = gf ? 12 : (finish === 'METAL' || n.includes('METAL') ? 13 : n.includes('ODORLESS') ? 14 : 11)
+          break
+        case 'ASA':
+          code = finish === 'AERO' || n.includes('AERO') ? 19 : 18
+          break
+        case 'PA':
+        case 'PAHT':
+        case 'PA12':
+        case 'PA6':
+        case 'PPA':
+        case 'NYLON':
+          code = gf
+            ? 31
+            : n.includes('CF25')
+              ? 26
+              : cf && n.includes('PA12')
+                ? 27
+                : cf && n.includes('PAHT')
+                  ? 30
+                  : cf
+                    ? 25
+                    : 24
+          break
+        case 'PC/ABS':
+        case 'PC':
+          code = n.includes('PC/ABS') ? 34 : 0
+          break
+        case 'PET':
+          code = gf ? 38 : cf ? 37 : 0
+          break
+        case 'PETG':
+          code = cf
+            ? 42
+            : gf
+              ? 43
+              : finish === 'TOUGH' || n.includes('TOUGH')
+                ? 40
+                : finish === 'TRANSLUCENT' || n.includes('TRANSLUCENT') || !rgba(v.primaryRgbaHex).endsWith('FF')
+                  ? 45
+                  : /HF|RAPIDO/.test(n)
+                    ? 41
+                    : 39
+          break
+        case 'PPS':
+          code = cf ? 44 : 0
+          break
+        case 'TPU':
+          code = finish === 'AERO' || n.includes('AERO') ? 49 : 50
+          break
+      }
     }
     return QidiMaterialCatalog.material(code)
+  }
+  static isVariantSupported(v: FilamentWriteProfile): boolean {
+    return QidiMaterialCatalog.closestMaterial(v) !== undefined
   }
   static closestColor(value: string): QidiColor {
     const rgb = parseInt(rgba(value).slice(0, 6), 16)

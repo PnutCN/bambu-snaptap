@@ -299,3 +299,13 @@ test('Registry rejects incompatible chips, invalid dual count and remaining mass
     assert.equal((await registry.write(t, { ...c, ...opt })).status, 'Error')
   assert.deepEqual(t.nfcV.writes, [])
 })
+
+test('OpenPrintTag confirmed identical overwrite still exercises verified RF write on block 0', async () => {
+  const io = new FakeNfcVTagIo()
+  await Print.writeTag(io, opt)
+  const before = io.memory.slice()
+  io.writes = []
+  await Print.writeTag(io, opt, { allowOverwriteNonBlank: true })
+  assert.deepEqual(io.writes, [0])
+  assert.deepEqual(io.memory, before)
+})

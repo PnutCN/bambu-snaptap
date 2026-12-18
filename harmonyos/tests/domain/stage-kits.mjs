@@ -13,7 +13,13 @@ export const ConfigurationConstant = {
 }
 
 export const tag = { ...nfc, on() {}, off() {} }
-export const nfcController = { NfcState: { STATE_ON: 3 }, on() {}, off() {}, isNfcOpen() { return true } }
+export const nfcController = {
+  NfcState: { STATE_OFF: 1, STATE_TURNING_ON: 2, STATE_ON: 3, STATE_TURNING_OFF: 4 },
+  on() {},
+  off() {},
+  isNfcOpen() { return true },
+  isNfcSupported() { return true }
+}
 export const hilog = { warn() {}, error() {} }
 export const image = { PixelMapFormat: { RGBA_8888: 3, BGRA_8888: 4 } }
 export const camera = {}

@@ -250,7 +250,7 @@
     },
     {
       "name": "inspect_hint",
-      "value": "选择料盘生态，点按检查后将耗材标签贴近手机背面。"
+      "value": "选择料盘生态，直接将耗材标签贴近手机背面即可自动读取。"
     },
     {
       "name": "hold_tag",
@@ -966,7 +966,7 @@
     },
     {
       "name": "inspect_steps",
-      "value": "1. 选择与标签匹配的生态。\n2. 点击扫描，将标签靠近手机并保持到读取完成。"
+      "value": "1. 选择与标签匹配的生态。\n2. 直接将标签贴近手机背面并保持到读取完成。"
     },
     {
       "name": "nfc_ready",
@@ -1390,7 +1390,7 @@
     },
     {
       "name": "inspector_stage_hint",
-      "value": "点按后贴近手机背面"
+      "value": "将料盘标签贴近手机背面，自动读取"
     },
     {
       "name": "inspector_capability",
@@ -1819,6 +1819,170 @@
     {
       "name": "catalog_capacity_fallback",
       "value": "容量待更新。“有资料”仅表示收录了资料，实际可分配数量尚未确认。"
+    },
+    {
+      "name": "inspector_live_ready",
+      "value": "NFC 实时感应中"
+    },
+    {
+      "name": "inspector_live_next",
+      "value": "直接贴近下一枚标签即可切换"
+    },
+    {
+      "name": "inspector_reading",
+      "value": "正在读取标签…"
+    },
+    {
+      "name": "inspector_retry_listen",
+      "value": "重新开启感应"
+    },
+    {
+      "name": "write_read_only_block0_safe",
+      "value": "该标签的 Block 0 为只读（可能是原厂标签或已锁定的 FUID），已安全中止并回滚，未造成损坏。"
+    },
+    {
+      "name": "snap_shutter_previous_frame",
+      "value": "已使用上一帧匹配结果"
+    },
+    {
+      "name": "snap_shutter_retry",
+      "value": "本次拍摄失败，请再拍一次"
+    },
+    {
+      "name": "write_read_only_block0_rollback_failed",
+      "value": "Block 0 为只读，且扇区 0 访问位尚未恢复！请勿装入 AMS，请再次贴近原卡恢复扇区 0。"
+    },
+    {
+      "name": "write_rollback_recovery_hint",
+      "value": "原卡（尾号 %s）扇区 0 处于待恢复状态。请勿装入 AMS，请重新贴近同一枚原卡以仅恢复扇区 0 访问位。"
+    },
+    {
+      "name": "write_rollback_recovery_action",
+      "value": "恢复扇区 0 访问位"
+    },
+    {
+      "name": "inspector_wipe_verify_pending",
+      "value": "擦除后未能确认新 UID，原 UID 仍保持占用。请再次贴近同一枚标签以完成核验。"
+    },
+    {
+      "name": "inspector_wipe_verify_banner",
+      "value": "待核验擦除结果（原尾号 %s），请复贴原卡确认新 UID。"
+    },
+    {
+      "name": "inspector_wipe_verify_action",
+      "value": "复贴核验擦除结果"
+    },
+    {
+      "name": "inspector_match_ambiguous",
+      "value": "存在 %d 个可能色号"
+    },
+    {
+      "name": "inspector_match_conflict",
+      "value": "标签数据与目录冲突"
+    },
+    {
+      "name": "inspector_match_manual_hint",
+      "value": "无法唯一确定目录色号，请手动浏览色卡确认后再写入。"
+    },
+    {
+      "name": "inspector_choose_manual",
+      "value": "手动选择色号"
+    },
+    {
+      "name": "inspector_manage_committing",
+      "value": "正在写入或核验标签，请保持贴紧切勿移开…"
+    },
+    {
+      "name": "write_material_unsupported",
+      "value": "QIDI Box 协议暂不支持此材料的精确编码，请切换其他生态或仅加入本地台账。"
+    },
+    {
+      "name": "inspector_probe_classic",
+      "value": "重新检测 Classic 硬件"
+    },
+    {
+      "name": "inspector_probing_classic",
+      "value": "正在探测 MIFARE Classic，请贴近一张 1K 标签…"
+    },
+    {
+      "name": "inspector_partial_read_badge",
+      "value": "残缺读取 · %d/16 扇区"
+    },
+    {
+      "name": "inspector_partial_read_warning",
+      "value": "部分数据块不可读，未读数据块以零占位。备份将标记为残缺快照，不可当作完整镜像使用。"
+    },
+    {
+      "name": "inspector_backup_partial",
+      "value": "保存残缺备份"
+    },
+    {
+      "name": "inspector_backup_partial_done",
+      "value": "已保存部分备份（非完整镜像）"
+    },
+    {
+      "name": "inspector_partial_backup_pill",
+      "value": "部分备份"
+    },
+    {
+      "name": "ledger_wipe_pending",
+      "value": "待核验擦除"
+    },
+    {
+      "name": "ledger_rollback_pending",
+      "value": "待恢复扇区 0"
+    },
+    {
+      "name": "ledger_recovery_blocks_empty",
+      "value": "存在未完成的擦除核验或扇区 0 恢复，请先在“检测”页处理后再标记用完。"
+    },
+    {
+      "name": "inspector_wipe_pending_count",
+      "value": "%d 项待核验擦除"
+    },
+    {
+      "name": "inspector_wipe_ledger_retry_banner",
+      "value": "原卡（尾号 %s）已确认擦净，仅剩本地台账更新未完成，无需重新贴卡。"
+    },
+    {
+      "name": "inspector_wipe_ledger_retry_action",
+      "value": "重试更新台账"
+    },
+    {
+      "name": "inspector_partial_read_blocks_badge",
+      "value": "残缺读取 · %1$d/48 数据块（%2$d/16 完整扇区）"
+    },
+    {
+      "name": "inspector_acl_unknown_badge",
+      "value": "权限位未知"
+    },
+    {
+      "name": "inspector_acl_unknown_full_data_notice",
+      "value": "部分扇区访问权限位无法解析，但全部 48 个数据块均已完整读取（未补零）。"
+    },
+    {
+      "name": "inspector_acl_unknown_pill",
+      "value": "权限未知"
+    },
+    {
+      "name": "inspector_backup_acl_unknown_done",
+      "value": "已保存完整数据备份（部分权限位未知）"
+    },
+    {
+      "name": "inspector_wipe_legacy_review_banner",
+      "value": "检测到旧版待核验擦除记录（尾号 %s），缺少原分配标识，无法自动回收。请核对台账后移除此提示（不会修改台账数据）。"
+    },
+    {
+      "name": "inspector_wipe_legacy_dismiss_action",
+      "value": "忽略旧版提示"
+    },
+    {
+      "name": "inspector_wipe_legacy_dismissed",
+      "value": "已移除旧版待核验提示（未改动台账）"
+    },
+    {
+      "name": "ledger_wipe_review",
+      "value": "旧擦除待人工核对"
     }
   ]
 }

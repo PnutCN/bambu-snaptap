@@ -9,7 +9,7 @@ import type {
   ProtocolTag
 } from '../MultiProtocolModels'
 import { AccessBitMode as Mode } from './ams/AccessBitMode'
-import { AmsWriteEngine } from './ams/AmsWriteEngine'
+import { AmsWriteEngine, encodeReadableBlocksMask } from './ams/AmsWriteEngine'
 import { BambuTagParser } from './ams/BambuTagParser'
 import { CrealityCfsTagEngine } from './creality/CrealityCfsTagEngine'
 import { CrealityMaterialCatalog } from './creality/CrealityMaterialCatalog'
@@ -34,34 +34,61 @@ class AmsWriteEngineAdapter implements ProtocolAdapter {
     const r = new UnifiedDecodedTag(this.ecosystem, io.uid)
     const modes: (Mode | undefined)[] = []
     const factory: boolean[] = []
-    const raw = await AmsWriteEngine.inspect(io, modes, factory)
+    const readableBlocks: boolean[] = []
+    const aclUnknownSectors: number[] = []
+    const raw = await AmsWriteEngine.inspect(io, modes, factory, readableBlocks, aclUnknownSectors)
+    const allFactory = factory.length === 16 && factory.every((v: boolean) => v)
+    const d = BambuTagParser.decode(raw)
+    if (allFactory && (raw.subarray(16).every((b: number) => b === 0) ||
+      (!d.filamentType && !d.materialId && !d.variantId))) {
+      return undefined
+    }
+    const readableBlockCount = readableBlocks.filter((ok: boolean): boolean => ok).length
+    let completeSectorCount = 0
+    for (let s = 0; s < 16; s++) {
+      if (readableBlocks[s * 3] === true && readableBlocks[s * 3 + 1] === true && readableBlocks[s * 3 + 2] === true) {
+        completeSectorCount++
+      }
+    }
     r.partialWipe = BambuTagParser.partialWipe(factory)
     r.factoryKeys = factory[0]
     r.amsAccessMode = modes[0]
-    r.amsLocked = modes.includes(undefined) || modes.includes(Mode.CUID_FULL_LOCK_07878F)
-    r.sectorModes = modes.map((m: Mode | undefined): string => {
+    r.amsLocked = modes.includes(undefined) || modes.includes(Mode.CUID_FULL_LOCK_07878F) ||
+      aclUnknownSectors.length > 0 || readableBlockCount < 48
+    r.readableBlocksMask = encodeReadableBlocksMask(readableBlocks)
+    r.readableBlockCount = readableBlockCount
+    r.completeSectorCount = completeSectorCount
+    r.readableSectorCount = completeSectorCount
+    r.isPartialRead = readableBlockCount < 48
+    r.aclUnknownSectors = aclUnknownSectors.length > 0 ? aclUnknownSectors.slice() : undefined
+    r.hasUnknownAcl = aclUnknownSectors.length > 0
+    r.sectorModes = modes.map((m: Mode | undefined, s: number): string => {
       if (m === Mode.BAMBU_ORIGINAL_878787) return '878787'
       if (m === Mode.CUID_REUSABLE_8F0787) return '8F0787'
       if (m === Mode.FACTORY_BLANK_FF0780) return 'FF0780'
       if (m === Mode.CUID_FULL_LOCK_07878F) return '07878F'
-      return 'LOCKED'
+      return aclUnknownSectors.includes(s) ? 'UNKNOWN' : 'LOCKED'
     })
-    const d = BambuTagParser.decode(raw)
     r.rawData48 = raw
     r.brandName = 'Bambu Lab'
-    r.materialType = d.filamentType
-    r.detailedType = d.detailedType
-    r.colorHexes = d.allColorsHex
-    r.spoolWeightG = d.spoolWeightG
-    r.diameterMm = d.filamentDiameterMm
-    r.filamentLengthM = d.filamentLengthM
-    r.serialOrTrayId = d.trayUidHex
-    r.bedTempC = d.bedTempC
-    r.minHotendC = d.minHotendC
-    r.maxHotendC = d.maxHotendC
-    r.extraFields.set('materialId', d.materialId)
-    r.extraFields.set('variantId', d.variantId)
-    r.extraFields.set('productionDate', d.productionDate)
+    // Derive each metadata field strictly from the actual readability of its Data48 block(s).
+    r.materialType = readableBlocks[2] === true ? d.filamentType : undefined
+    r.detailedType = readableBlocks[3] === true ? d.detailedType :
+      (readableBlocks[2] === true ? d.filamentType : undefined)
+    r.colorHexes = readableBlocks[4] === true ?
+      (readableBlocks[12] === true ? d.allColorsHex : [d.primaryColorHex]) : []
+    r.spoolWeightG = readableBlocks[4] === true ? d.spoolWeightG : undefined
+    r.diameterMm = readableBlocks[4] === true ? d.filamentDiameterMm : undefined
+    r.bedTempC = readableBlocks[5] === true ? d.bedTempC : undefined
+    r.minHotendC = readableBlocks[5] === true ? d.minHotendC : undefined
+    r.maxHotendC = readableBlocks[5] === true ? d.maxHotendC : undefined
+    r.serialOrTrayId = readableBlocks[7] === true ? d.trayUidHex : undefined
+    r.filamentLengthM = readableBlocks[11] === true ? d.filamentLengthM : undefined
+    if (readableBlocks[1] === true) {
+      if (d.materialId) r.extraFields.set('materialId', d.materialId)
+      if (d.variantId) r.extraFields.set('variantId', d.variantId)
+    }
+    if (readableBlocks[9] === true && d.productionDate) r.extraFields.set('productionDate', d.productionDate)
     return r
   }
   async write(tag: ProtocolTag, config: MultiProtocolWriteConfig): Promise<MultiProtocolWriteOutcome> {

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { LengthMetrics } from '@kit.ArkUI'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
 import { FilamentVisual, SwatchDot } from './SwatchView'
 import { Glyph, StudioGlyph } from './StudioGlyph'
@@ -59,17 +60,6 @@ export struct OpticalReticle {
     c.restore()
   }
 
-  @Builder
-  chip(hex: string, label: Resource) {
-    Row({ space: 5 }) {
-      SwatchDot({ hex: hex, diameter: 16 })
-      if (this.secondary) {
-        Text(label).fontSize(D.micro).fontColor(D.muted)
-      }
-      Text(hex).fontSize(D.micro).fontFeature(D.tabularFeature).fontColor(D.ink)
-    }
-  }
-
   build() {
     Stack() {
       Canvas(this.ctx).width(this.diameter + 16).height(this.diameter + 16)
@@ -78,17 +68,38 @@ export struct OpticalReticle {
         Text($r('app.string.snap_text')).fontSize(D.micro).fontColor(D.ink).backgroundColor(D.hudGlass)
           .border({ width: 0.5, color: D.edge, radius: 8 }).padding({ left: 8, right: 8, top: 4, bottom: 4 }).borderRadius(8)
       } else if (this.readout && this.primary) {
-        Flex({ justifyContent: FlexAlign.Center, wrap: FlexWrap.Wrap }) {
-          this.chip(this.primary, $r('app.string.snap_sample_first'))
+        Flex({
+          justifyContent: FlexAlign.Center,
+          wrap: FlexWrap.Wrap,
+          space: { main: LengthMetrics.vp(10), cross: LengthMetrics.vp(4) }
+        }) {
+          ReticleChip({ hex: this.primary, label: $r('app.string.snap_sample_first'), showLabel: this.secondary.length > 0 })
           if (this.secondary) {
-            this.chip(this.secondary, $r('app.string.snap_sample_second'))
+            ReticleChip({ hex: this.secondary, label: $r('app.string.snap_sample_second'), showLabel: true })
           }
-        }.width(this.secondary ? (UiServices.appearance.fontScale > 1.15 ? 184 : 268) : 112)
+        }.width(this.secondary ? (UiServices.appearance.fontScale > 1.15 ? 184 : 278) : 112)
           .padding(6).backgroundColor(D.hudGlass).borderRadius(16)
           .border({ width: 0.5, color: D.edge, radius: 16 })
           .offset({ y: (this.above ? -1 : 1) * (this.diameter / 2 + (this.secondary && UiServices.appearance.fontScale > 1.15 ? 42 : 28)) })
       }
     }.hitTestBehavior(HitTestMode.None)
+  }
+}
+
+@ComponentV2
+struct ReticleChip {
+  @Require @Param hex: string
+  @Require @Param label: Resource
+  @Param showLabel: boolean = false
+
+  build() {
+    Row({ space: 5 }) {
+      SwatchDot({ hex: this.hex, diameter: 16 })
+      if (this.showLabel) {
+        Text(this.label).fontSize(D.micro).fontColor(D.muted)
+      }
+      Text(this.hex).fontSize(D.micro).fontFeature(D.tabularFeature).fontColor(D.ink)
+    }
   }
 }
 
@@ -227,6 +238,24 @@ export struct CameraIntro {
 function emptySlot() {}
 
 @ComponentV2
+struct DockSideButton {
+  @Require @Param icon: Glyph
+  @Require @Param label: Resource
+  @Param active: boolean = false
+  @Param vertical: boolean = false
+  @Event action: () => void = () => {}
+
+  build() {
+    Button({ type: ButtonType.Circle }) {
+      StudioGlyph({ icon: this.icon, diameter: 22, selected: this.active, tint: this.active ? D.brandOn : D.ink })
+    }.width(48).height(48).backgroundColor(this.active ? D.brand : (this.vertical ? D.neutralTint : D.card))
+      .border({ width: this.active ? 0 : 0.5, color: D.edge, radius: D.pill })
+      .shadow(this.vertical ? undefined : ShadowStyle.OUTER_DEFAULT_XS)
+      .accessibilityText(this.label).onClick(() => this.action())
+  }
+}
+
+@ComponentV2
 export struct CaptureDock {
   @Param shutterSize: number = 68
   @Param vertical: boolean = false
@@ -238,16 +267,6 @@ export struct CaptureDock {
   @Event tools: () => void = () => {}
   @Event capture: () => void = () => {}
 
-  @Builder
-  side(icon: Glyph, label: Resource, active: boolean, action: () => void) {
-    Button({ type: ButtonType.Circle }) {
-      StudioGlyph({ icon: icon, diameter: 22, selected: active, tint: active ? D.brandOn : D.ink })
-    }.width(48).height(48).backgroundColor(active ? D.brand : (this.vertical ? D.neutralTint : D.card))
-      .border({ width: active ? 0 : 0.5, color: D.edge, radius: D.pill })
-      .shadow(this.vertical ? undefined : ShadowStyle.OUTER_DEFAULT_XS)
-      .accessibilityText(label).onClick(() => action())
-  }
-
   build() {
     Flex({ direction: this.vertical ? FlexDirection.Column : FlexDirection.Row,
       alignItems: ItemAlign.Center, justifyContent: FlexAlign.Center }) {
@@ -255,8 +274,13 @@ export struct CaptureDock {
         if (this.customLeft) {
           this.left()
         } else {
-          this.side(Glyph.Dual, this.dual ? $r('app.string.snap_dual_remove') : $r('app.string.snap_dual'),
-            this.dual, () => this.toggle())
+          DockSideButton({
+            icon: Glyph.Dual,
+            label: this.dual ? $r('app.string.snap_dual_remove') : $r('app.string.snap_dual'),
+            active: this.dual,
+            vertical: this.vertical,
+            action: () => this.toggle()
+          })
         }
       }.layoutWeight(1)
       Button({ type: ButtonType.Circle }) {
@@ -273,7 +297,13 @@ export struct CaptureDock {
         .scale({ x: this.busy ? 0.94 : 1, y: this.busy ? 0.94 : 1 }).animation({ duration: 120 })
         .accessibilityText($r('app.string.snap_capture_a11y')).onClick(() => this.capture())
       Stack() {
-        this.side(Glyph.Tools, $r('app.string.snap_tools'), false, () => this.tools())
+        DockSideButton({
+          icon: Glyph.Tools,
+          label: $r('app.string.snap_tools'),
+          active: false,
+          vertical: this.vertical,
+          action: () => this.tools()
+        })
       }.layoutWeight(1)
     }.width('100%').height(this.vertical ? '100%' : this.shutterSize + (this.shutterSize === 68 ? 16 : 12))
   }

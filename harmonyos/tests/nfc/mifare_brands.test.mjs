@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
 import { bytes, hex, ascii } from '../../entry/src/main/ets/nfc/Bytes.ets'
 import { u1Fixture, FakeMifareTagIo, profile } from './fakes.mjs'
 import { CrealityCfsCodec as CFS } from '../../entry/src/main/ets/nfc/protocols/creality/CrealityCfsCodec.ets'
@@ -11,6 +14,7 @@ import { QidiBoxTagEngine as Qidi } from '../../entry/src/main/ets/nfc/protocols
 import { QidiMaterialCatalog as Catalog } from '../../entry/src/main/ets/nfc/protocols/qidi/QidiMaterialCatalog.ets'
 import { SnapmakerTagDecoder as U1 } from '../../entry/src/main/ets/nfc/protocols/snapmaker/SnapmakerTagDecoder.ets'
 import { SnapmakerHkdf } from '../../entry/src/main/ets/nfc/protocols/snapmaker/SnapmakerHkdf.ets'
+import { parseCatalogJson } from '../../entry/src/main/ets/domain/CatalogModels.ets'
 
 const data = { materialId: '101001', colorCode: '0FFFFFF', lengthMeters: 165 }
 test('CFS published plaintext, OpenSSL and UID key', () => {
@@ -120,4 +124,45 @@ test('U1 rejects invalid identification and distinguishes absent signatures', ()
   assert.equal(U1.decode(b).signature, 'ABSENT')
   b[56] = 6
   assert.throws(() => U1.decode(b))
+})
+
+test('F11: QIDI catalog semantically validates all 348 real catalog variants and rejects incompatible PC/Support materials instead of silent mis-mapping', () => {
+  const here = dirname(fileURLToPath(import.meta.url))
+  const catalog = parseCatalogJson(
+    readFileSync(join(here, '../../entry/src/main/resources/rawfile/rfid/catalog.json'), 'utf8')
+  )
+  assert.equal(catalog.variants.length, 348)
+  let supportedCount = 0
+  const unsupported = []
+  for (const v of catalog.variants) {
+    const mat = Catalog.closestMaterial(v)
+    assert.equal(Catalog.isVariantSupported(v), !!mat, 'isVariantSupported mismatch for ' + v.id)
+    if (!mat) {
+      unsupported.push(v.material)
+      assert.throws(() => Catalog.fromVariant(v), /Unsupported QIDI material/)
+      continue
+    }
+    supportedCount++
+    const q = Catalog.fromVariant(v)
+    assert.equal(q.materialCode, mat.code)
+    assert.ok(Catalog.material(q.materialCode), 'Missing QIDI material for ' + v.id + ' (' + v.material + ')')
+    assert.deepEqual(Q.decode(Q.encode(q)), q)
+    if (v.material === 'PVA') assert.equal(q.materialCode, 47)
+    if (v.material === 'Support for PA-PET') assert.equal(q.materialCode, 33)
+  }
+  assert.equal(supportedCount, 336)
+  assert.equal(unsupported.length, 12)
+  // Verify exact incompatible materials that must NOT silently map to PC/ABS-FR or Support For PET/PA:
+  assert.equal(unsupported.filter(m => m === 'PC').length, 4)
+  assert.equal(unsupported.filter(m => m === 'PC FR').length, 3)
+  assert.equal(unsupported.filter(m => m === 'Support for PLA (New Version)').length, 1)
+  assert.equal(unsupported.filter(m => m === 'Support for PLA-PETG').length, 3)
+  assert.equal(unsupported.filter(m => m === 'Support for ABS').length, 1)
+  // Genuine PC/ABS blend still maps to code 34 (PC/ABS-FR).
+  const pcAbs = Catalog.closestMaterial({
+    ...catalog.variants[0],
+    category: 'PC',
+    material: 'PC/ABS'
+  })
+  assert.equal(pcAbs?.code, 34)
 })

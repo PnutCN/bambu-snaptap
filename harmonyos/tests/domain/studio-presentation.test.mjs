@@ -92,7 +92,8 @@ test('theme and locale tables keep identical keys, Chinese fallback and English 
 })
 
 import { adjustedRemaining, allowManagement, availableInCatalog, canSubmitPhase, closestAvailable, confirmationKey,
-  formattedGrams, matchesSpool, pendingTags, sectorGridAvailable, sectorKind, writeBlock }
+  formattedGrams, isValidManualSpoolRecord, matchesSpool, parseManualSpoolRows, pendingTags, sectorGridAvailable,
+  sectorKind, writeBlock }
   from '../../entry/src/main/ets/components/StudioPresentation.ets'
 import { defaults, TagAction, TagChipFamily } from '../../entry/src/main/ets/components/UiModels.ets'
 import { WritePhase } from '../../entry/src/main/ets/app/WriteSession.ets'
@@ -123,6 +124,16 @@ test('write gate honors hardware, U1, legacy media and single-only capacity with
   assert.equal(writeBlock(defaults(),State.Ready,v,undefined,1,false),'capacity')
   assert.equal(gate({selectedEcosystemId:Eco.SNAPMAKER_U1}),'readOnly')
   assert.equal(gate({cuidAccessMode:'FULL_LOCK_07878F'}),'legacy')
+  assert.equal(gate({selectedEcosystemId:Eco.OPEN_SPOOL,cuidAccessMode:'FULL_LOCK_07878F'},State.Ready,1),'none')
+  assert.equal(gate({selectedEcosystemId:Eco.OPEN_PRINT_TAG,cuidAccessMode:'FULL_LOCK_07878F'},State.NoClassic,1),'none')
+  const pcVariant = catalog.variants.find(item => item.material === 'PC')
+  const supportPla = catalog.variants.find(item => item.material.startsWith('Support for PLA'))
+  const pvaVariant = catalog.variants.find(item => item.material === 'PVA')
+  assert.ok(pcVariant && supportPla && pvaVariant)
+  assert.equal(writeBlock({...defaults(),selectedEcosystemId:Eco.QIDI_BOX},State.Ready,pcVariant,undefined,1,false),'material')
+  assert.equal(writeBlock({...defaults(),selectedEcosystemId:Eco.QIDI_BOX},State.Ready,supportPla,undefined,1,false),'material')
+  assert.equal(writeBlock({...defaults(),selectedEcosystemId:Eco.QIDI_BOX},State.Ready,pvaVariant,undefined,1,false),'none')
+  assert.equal(writeBlock({...defaults(),selectedEcosystemId:Eco.QIDI_BOX,cuidAccessMode:'FULL_LOCK_07878F'},State.Ready,pvaVariant,undefined,1,false),'none')
   for (const hw of [State.NoHardware,State.NoClassic,State.Disabled,State.Unknown]) {
     assert.equal(gate({},hw,1,true),'hardware')
   }
@@ -167,6 +178,11 @@ test('management requires current AMS CUID permission and a real Classic 1K sect
     assert.equal(allowManagement({...tag,isReadOnlyStockSignature:true},cfg,action),false)
     assert.equal(allowManagement({...tag,canWipeCuid:false,canRestoreCuid:false},cfg,action),false)
   }
+  const fuidRollbackTag = {...tag,canWipeCuid:false,canRestoreCuid:true,needsSector0RollbackRecovery:true}
+  assert.equal(allowManagement(fuidRollbackTag,defaults(),TagAction.Restore),true)
+  assert.equal(allowManagement(fuidRollbackTag,{...defaults(),cuidAccessMode:'FULL_LOCK_07878F'},TagAction.Restore),true)
+  assert.equal(allowManagement(fuidRollbackTag,defaults(),TagAction.Wipe),false)
+  assert.equal(allowManagement(fuidRollbackTag,cfg,TagAction.Wipe),false)
   assert.equal(allowManagement(tag,defaults(),TagAction.Backup),true)
 })
 
@@ -179,4 +195,72 @@ test('ledger search covers bilingual data, protocol, notes and written UIDs with
   assert.equal(matchesSpool(r,undefined,'','drawer'),true)
   assert.deepEqual(pendingTags('IN_FLIGHT …AABB, SELF_TEST_PENDING …CCDD, FUTURE …00112233'),
     [{state:'IN_FLIGHT',suffix:'AABB'},{state:'SELF_TEST_PENDING',suffix:'CCDD'},{state:'FUTURE',suffix:''}])
+  assert.deepEqual(pendingTags(null), [])
+})
+
+test('R10 manual spool loader rejects malformed optional fields verbatim and keeps search/note/empty/reload safe', () => {
+  const v = catalog.variants.find(item => item.nameZh && item.nameEn && item.filamentCode)
+  const validObj = {
+    spoolId: 'manual-100',
+    protocolId: Eco.AMS_COMPATIBLE,
+    variantId: v.id,
+    status: 'ACTIVE',
+    accessMode: '',
+    createdAt: 1700000000000,
+    emptiedAt: null,
+    note: 'Shelf A',
+    category: '',
+    material: v.material,
+    colorHex: v.primaryRgbaHex,
+    spoolWeightG: 1000,
+    tagCount: 0
+  }
+  const corruptWrittenUids = JSON.stringify({ ...validObj, spoolId: 'manual-bad-uids', writtenUids: 'legacy' })
+  const corruptUidElem = JSON.stringify({ ...validObj, spoolId: 'manual-bad-elem', writtenUids: ['AABBCCDD', 42] })
+  const corruptNote = JSON.stringify({ ...validObj, spoolId: 'manual-bad-note', note: 123 })
+  const corruptRemaining = JSON.stringify({ ...validObj, spoolId: 'manual-bad-rem', remainingWeightG: null })
+  const corruptTagCount = JSON.stringify({ ...validObj, spoolId: 'manual-bad-cnt', tagCount: -1 })
+  const corruptPendingUids = JSON.stringify({ ...validObj, spoolId: 'manual-bad-pending', pendingUids: 'bad' })
+  const corruptEco = JSON.stringify({ ...validObj, spoolId: 'manual-bad-eco', protocolId: 'UNKNOWN_ECO' })
+  const duplicateValid = JSON.stringify({ ...validObj, note: 'Duplicate' })
+  const rawInput = [
+    JSON.stringify(validObj),
+    corruptWrittenUids,
+    corruptUidElem,
+    corruptNote,
+    corruptRemaining,
+    corruptTagCount,
+    corruptPendingUids,
+    corruptEco,
+    duplicateValid
+  ]
+  const loaded = parseManualSpoolRows(rawInput, catalog.variants)
+  assert.equal(loaded.records.length, 1)
+  assert.equal(loaded.records[0].spoolId, 'manual-100')
+  assert.equal(loaded.records[0].category, v.category)
+  assert.deepEqual(loaded.preservedRaw, [
+    corruptWrittenUids,
+    corruptUidElem,
+    corruptNote,
+    corruptRemaining,
+    corruptTagCount,
+    corruptPendingUids,
+    corruptEco,
+    duplicateValid
+  ])
+  assert.equal(isValidManualSpoolRecord(JSON.parse(corruptWrittenUids)), false)
+  assert.equal(isValidManualSpoolRecord(JSON.parse(corruptPendingUids)), false)
+  // Defense-in-depth: matchesSpool never throws even on unvalidated non-array writtenUids / non-string fields
+  assert.doesNotThrow(() => matchesSpool({ ...validObj, writtenUids: 'legacy', note: 123 }, v, 'AMS', 'pla'))
+  assert.equal(matchesSpool(loaded.records[0], v, 'AMS', 'shelf a'), true)
+  // Simulate edit note -> mark empty -> persist -> reload
+  const noted = { ...loaded.records[0], note: 'Updated note' }
+  const emptied = { ...noted, status: 'EMPTY', emptiedAt: 1700000100000, remainingWeightG: 0 }
+  const serialized = [JSON.stringify(emptied), ...loaded.preservedRaw]
+  const reloaded = parseManualSpoolRows(serialized, catalog.variants)
+  assert.equal(reloaded.records.length, 1)
+  assert.equal(reloaded.records[0].note, 'Updated note')
+  assert.equal(reloaded.records[0].status, 'EMPTY')
+  assert.equal(reloaded.preservedRaw[0], corruptWrittenUids)
+  assert.equal(reloaded.preservedRaw.length, 8)
 })

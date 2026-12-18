@@ -59,18 +59,35 @@ export class InMemorySettingsStore implements SettingsStore {
 }
 
 export class HarmonyPreferencesSettingsStore implements SettingsStore {
-  private readonly prefs: Promise<preferences.Preferences>
+  private readonly context: common.Context
+  private prefs?: Promise<preferences.Preferences>
+  private prefsGen: number = 0
 
   constructor(context: common.Context) {
-    const options: preferences.Options = { name: 'spool_snaptap_settings' }
-    this.prefs = preferences.getPreferences(context, options)
+    this.context = context
+  }
+
+  private open(): Promise<preferences.Preferences> {
+    if (!this.prefs) {
+      const gen = ++this.prefsGen
+      const options: preferences.Options = { name: 'spool_snaptap_settings' }
+      this.prefs = Promise.resolve().then(async (): Promise<preferences.Preferences> => {
+        try {
+          return await preferences.getPreferences(this.context, options)
+        } catch (error) {
+          if (this.prefsGen === gen) this.prefs = undefined
+          throw error as Error
+        }
+      })
+    }
+    return this.prefs
   }
 
   // Copy legacy manual rows once, using the existing settings handle. Never remove the
   // source until the separate ledger preferences have been flushed successfully.
   async migrateManualRecords(context: common.Context): Promise<void> {
     try {
-      const old = await this.prefs
+      const old = await this.open()
       const rows = await old.get('manual', []) as string[]
       if (!rows.length) return
       const target = await preferences.getPreferences(context, { name: 'spool_manual_records' })
@@ -87,7 +104,7 @@ export class HarmonyPreferencesSettingsStore implements SettingsStore {
 
   async getSettings(): Promise<AppSettings> {
     try {
-      const raw = await (await this.prefs).get('settings', '')
+      const raw = await (await this.open()).get('settings', '')
       if (typeof raw !== 'string' || !raw) return defaultSettings()
       try {
         return normalized(JSON.parse(raw) as AppSettings)
@@ -101,7 +118,7 @@ export class HarmonyPreferencesSettingsStore implements SettingsStore {
 
   async saveSettings(value: AppSettings): Promise<void> {
     try {
-      const store = await this.prefs
+      const store = await this.open()
       await store.put('settings', JSON.stringify(normalized(value)))
       await store.flush()
     } catch (error) {

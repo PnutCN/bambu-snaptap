@@ -57,6 +57,13 @@ export class UnifiedDecodedTag {
   signatureStatus?: string
   rawData48?: Uint8Array
   firmwareDump?: Uint8Array
+  readableBlocksMask?: string
+  readableBlockCount?: number
+  completeSectorCount?: number
+  readableSectorCount?: number
+  isPartialRead?: boolean
+  aclUnknownSectors?: number[]
+  hasUnknownAcl?: boolean
   constructor(ecosystem: PrinterEcosystem, uid: Uint8Array) {
     this.ecosystem = ecosystem
     this.uidHex = hex(uid)

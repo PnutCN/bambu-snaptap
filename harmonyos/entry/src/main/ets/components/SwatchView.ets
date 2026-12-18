@@ -309,7 +309,7 @@ export struct FilamentVisual {
             Row() {
               ForEach(this.colorsHex, (hex: string) => {
                 Column().layoutWeight(1).height(16).backgroundColor(filamentColor(hex, this.alphaValue)?.argb ?? D.neutralTint)
-              })
+              }, (hex: string, index: number) => index + '-' + hex)
             }.width('100%')
           }
           Text(this.failed ? finishLabel(this.finish) : $r('app.string.studio_unknown_color'))

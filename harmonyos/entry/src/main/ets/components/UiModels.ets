@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { PrinterEcosystem } from '../nfc/PrinterEcosystem'
+import { QidiMaterialCatalog } from '../nfc/protocols/qidi/QidiMaterialCatalog'
+import type { QidiMaterial } from '../nfc/protocols/qidi/QidiMaterialCatalog'
+import type { FilamentWriteProfile } from '../nfc/MultiProtocolModels'
 import type { FilamentVariant, LabColor } from '../domain/CatalogModels'
 import type { MatchCandidate, MatchResult, SnapQuery } from '../domain/FilamentMatcher'
 import type { AppSettings as DomainSettings, SettingsStore } from '../domain/SettingsModels'
 import type { VariantCapacity } from '../domain/UidAllocator'
-import type { WritePresentation, WriteSessionView } from '../app/WriteSession'
+import { ManagePhase } from '../app/WriteSession'
+import type { PendingWipePhase, WritePresentation, WriteSessionView } from '../app/WriteSession'
 import type { WindowLayoutMetrics } from '../theme/BreakpointSystem'
 
 export { PrinterEcosystem, TagChipFamily } from '../nfc/PrinterEcosystem'
+export { ManagePhase } from '../app/WriteSession'
+export type { PendingWipePhase } from '../app/WriteSession'
+export type { QidiMaterial } from '../nfc/protocols/qidi/QidiMaterialCatalog'
 export type { FilamentVariant, LabColor } from '../domain/CatalogModels'
 export type { MatchCandidate, MatchResult, SnapQuery } from '../domain/FilamentMatcher'
 export type { VariantCapacity } from '../domain/UidAllocator'
@@ -29,6 +36,8 @@ export interface SpoolRecord {
   spoolWeightG: number
   remainingWeightG?: number
   tagCount: number
+  hasPendingWipe?: boolean
+  hasPendingRollback?: boolean
 }
 
 export interface AppSettings extends DomainSettings {
@@ -64,8 +73,15 @@ export async function displaySettings(current: AppSettings, store: SettingsStore
 }
 
 export async function persistSettings(next: AppSettings, port: SpoolActions, store: SettingsStore): Promise<void> {
-  if (next.cuidAccessMode === 'FULL_LOCK_07878F') await store.saveSettings(next)
-  else await port.saveSettings(next)
+  await port.saveSettings(next)
+  if (next.cuidAccessMode === 'FULL_LOCK_07878F') {
+    const saved = await store.getSettings()
+    if (saved.cuidAccessMode !== 'FULL_LOCK_07878F' || saved.soundEnabled !== next.soundEnabled ||
+      saved.hapticsEnabled !== next.hapticsEnabled || saved.selectedEcosystemId !== next.selectedEcosystemId ||
+      saved.unsupportedMifareHardware !== next.unsupportedMifareHardware) {
+      await store.saveSettings(next)
+    }
+  }
 }
 
 export function mediaLabel(settings: AppSettings): string {
@@ -74,6 +90,33 @@ export function mediaLabel(settings: AppSettings): string {
     return MODES[0]
   }
   return settings.cuidAccessMode === 'ORIGINAL_878787' ? MODES[2] : MODES[1]
+}
+
+export enum VariantMatchCertainty {
+  Exact = 'Exact',
+  Ambiguous = 'Ambiguous',
+  Conflict = 'Conflict',
+  Unmatched = 'Unmatched'
+}
+
+function variantProfile(v: FilamentVariant): FilamentWriteProfile {
+  return {
+    id: v.id, category: v.category, finish: v.finish, colorType: v.colorType, material: v.material,
+    materialIds: v.materialIds, variantIds: v.variantIds, nameEn: v.nameEn, nameZh: v.nameZh,
+    primaryRgbaHex: v.primaryRgbaHex, colorHexes: v.colorHexes, nozzleTempMinC: v.nozzleTempMinC,
+    nozzleTempMaxC: v.nozzleTempMaxC, bedTempC: v.bedTempC, dryingTempC: v.dryingTempC ?? 0,
+    dryingHours: v.dryingHours ?? 0, diameterMm: v.diameterMm, defaultWeightG: v.defaultWeightG
+  }
+}
+
+export function qidiMappedMaterial(variant: FilamentVariant): QidiMaterial | undefined {
+  return QidiMaterialCatalog.closestMaterial(variantProfile(variant))
+}
+
+export function isProtocolVariantSupported(eco: PrinterEcosystem, variant: FilamentVariant): boolean {
+  if (eco === PrinterEcosystem.SNAPMAKER_U1) return false
+  if (eco === PrinterEcosystem.QIDI_BOX) return qidiMappedMaterial(variant) !== undefined
+  return true
 }
 
 export interface UnifiedDecodedTag {
@@ -96,14 +139,72 @@ export interface UnifiedDecodedTag {
   amsAccessMode?: string
   sectorModes?: string[]
   matchedVariantId?: string
+  matchCertainty?: VariantMatchCertainty
+  matchCandidateCount?: number
   signatureStatus?: string
   isReadOnlyStockSignature: boolean
   canWipeCuid?: boolean
   canRestoreCuid?: boolean
+  needsSector0RollbackRecovery?: boolean
+  readableBlocksMask?: string
+  readableBlockCount?: number
+  completeSectorCount?: number
+  readableSectorCount?: number
+  isPartialRead?: boolean
+  aclUnknownSectors?: number[]
+  hasUnknownAcl?: boolean
 }
 
 export enum HardwareState { Unknown, Ready, Disabled, NoHardware, NoClassic }
 export enum TagAction { Backup, Wipe, Restore }
+
+export enum LiveInspectEventKind {
+  Armed = 'Armed',
+  Reading = 'Reading',
+  Decoded = 'Decoded',
+  Error = 'Error',
+  Stopped = 'Stopped'
+}
+
+export interface LiveInspectEvent {
+  kind: LiveInspectEventKind
+  ecosystem: PrinterEcosystem
+  token?: number
+  tag?: UnifiedDecodedTag
+  errorCode?: string
+}
+
+export interface PendingSector0Recovery {
+  uidHex: string
+  accessMode: string
+  gpb: number
+  state?: 'PreUnlockIntent' | 'RollbackFailed'
+  createdAt: number
+}
+
+export interface PendingWipeVerification {
+  operationId: string
+  spoolId?: string
+  side?: number
+  allocationCreatedAt?: number
+  preUnlockIntentId?: string
+  preUnlockCreatedAt?: number
+  media: 'CUID'
+  oldUidHex: string
+  expectedUidHex: string
+  expectedBlock0Hex: string
+  hasLocalRecord: boolean
+  phase: PendingWipePhase
+  createdAt: number
+}
+
+export interface ManageCompletionReceipt {
+  operationId: string
+  action: TagAction
+  uidHex: string
+  outcome: MultiProtocolWriteOutcome
+  completedAt: number
+}
 
 export interface WriteRequest {
   sourceTab?: number
@@ -122,6 +223,10 @@ export enum WriteStatus {
   Success = 'Success',
   LeakyCuidStopped = 'LeakyCuidStopped',
   SelfTestInconclusive = 'SelfTestInconclusive',
+  ReadOnlyBlock0AbortedSafely = 'ReadOnlyBlock0AbortedSafely',
+  ReadOnlyBlock0RollbackFailed = 'ReadOnlyBlock0RollbackFailed',
+  WipeVerificationPending = 'WipeVerificationPending',
+  UnsupportedMaterial = 'UnsupportedMaterial',
   WrittenLedgerFailed = 'WrittenLedgerFailed',
   RequiresOverwriteConfirmation = 'RequiresOverwriteConfirmation',
   ReaderUnavailable = 'ReaderUnavailable',
@@ -134,8 +239,13 @@ export interface MultiProtocolWriteOutcome {
   status: string
   detail?: string
   uidHex?: string
+  expectedUidHex?: string
   record?: SpoolRecord
   backup?: string
+  rollbackSucceeded?: boolean
+  partialBackup?: boolean
+  hasUnknownAcl?: boolean
+  operationId?: string
 }
 
 // Installed once by the ability at integration. Implementations verify the tag
@@ -147,6 +257,7 @@ export interface SpoolActions {
   pauseForBackground(): void
   resumeForeground(): void
   cancelInspector(epoch: number): Promise<void>
+  cancelManage(epoch: number): Promise<boolean>
   cancelTap(operationId: string, tapEpoch: number): Promise<void>
   abandonSession(sessionId: string): Promise<boolean>
   catalog(): FilamentVariant[]
@@ -159,8 +270,22 @@ export interface SpoolActions {
   updateNote?(id: string, note: string | null): Promise<boolean>
   capacities?(): Promise<Map<string, VariantCapacity>>
   inspect(ecosystem: PrinterEcosystem): Promise<UnifiedDecodedTag | undefined>
+  startLiveInspect(ecosystem: PrinterEcosystem, listener: (event: LiveInspectEvent) => void): number
+  stopLiveInspect(token?: number, clearInspected?: boolean): void
+  probeClassicHardware?(): Promise<HardwareState>
+  recoverSector0Rollback?(uidHex?: string): Promise<MultiProtocolWriteOutcome>
+  verifyPendingWipe?(operationId?: string): Promise<MultiProtocolWriteOutcome>
+  retryPendingWipeLedger?(operationId?: string): Promise<MultiProtocolWriteOutcome>
+  dismissLegacyPendingWipe?(operationId: string): Promise<boolean>
+  pendingWipeVerification?(): PendingWipeVerification | undefined
+  pendingWipeVerifications?(): PendingWipeVerification[]
+  hasPendingWipeForSpool?(spoolId: string): boolean
+  hasPendingRollbackForSpool?(spoolId: string): boolean
+  consumeManageReceipt?(operationId?: string): ManageCompletionReceipt | undefined
+  retryRecovery?(): Promise<boolean>
   write(request: WriteRequest): Promise<MultiProtocolWriteOutcome>
-  manage(action: TagAction, tag: UnifiedDecodedTag, settings: AppSettings): Promise<MultiProtocolWriteOutcome>
+  manage(action: TagAction, tag: UnifiedDecodedTag, settings: AppSettings,
+    supersedeOperationId?: string): Promise<MultiProtocolWriteOutcome>
   ledger(): Promise<SpoolRecord[]>
 }
 
@@ -177,6 +302,7 @@ export class UiServices {
   static windowLayout?: WindowLayoutMetrics
   static onWindowLayoutChanged?: (metrics: WindowLayoutMetrics) => void
   static actions?: SpoolActions
+  static reopenRuntime?: () => Promise<boolean>
   static match?: (sample: LabColor, text: string) => MatchCandidate[]
   static matchQuery?: (query: SnapQuery) => MatchResult
 }
@@ -214,7 +340,7 @@ export interface WriteIntents {
 export function writeDraftFor(variant: FilamentVariant, eco: PrinterEcosystem, record?: SpoolRecord): WriteDraft {
   const draft = new WriteDraft()
   draft.weight = record?.spoolWeightG ?? variant.defaultWeightG
-  draft.remaining = record?.remainingWeightG ?? draft.weight
+  draft.remaining = record?.status === 'EMPTY' ? draft.weight : (record?.remainingWeightG ?? draft.weight)
   draft.count = eco === PrinterEcosystem.AMS_COMPATIBLE || eco === PrinterEcosystem.CREALITY_CFS ? 2 : 1
   draft.targetSpoolId = record?.spoolId
   return draft
@@ -237,6 +363,13 @@ export function canAllocate(eco: PrinterEcosystem, variant: FilamentVariant, cou
 interface BackupHeader {
   createdAt?: number
   profile: UnifiedDecodedTag
+  isPartialRead?: boolean
+  readableBlockCount?: number
+  completeSectorCount?: number
+  readableSectorCount?: number
+  readableBlocksMask?: string
+  aclUnknownSectors?: number[]
+  hasUnknownAcl?: boolean
 }
 
 export interface BackupSummary {
@@ -244,6 +377,11 @@ export interface BackupSummary {
   ecosystem: PrinterEcosystem
   suffix: string
   index: number
+  isPartialRead?: boolean
+  readableBlockCount?: number
+  completeSectorCount?: number
+  readableSectorCount?: number
+  hasUnknownAcl?: boolean
 }
 
 // Keep serialized data out of list keys, captions and accessibility labels.
@@ -256,7 +394,25 @@ export function recentBackups(values: string[]): BackupSummary[] {
       if (typeof id !== 'string' || !/^[a-fA-F0-9]{8,32}$/.test(id)) return
       if (!Number.isFinite(data.createdAt) || !data.createdAt || data.createdAt <= 0 || data.createdAt > 8640000000000000 ||
         typeof data.profile.ecosystem !== 'string' || !data.profile.ecosystem.trim()) return
-      rows.push({ index: index, time: data.createdAt, ecosystem: data.profile.ecosystem, suffix: id.slice(-4) })
+      const partial = data.isPartialRead === true || data.profile.isPartialRead === true
+      const blocks = typeof data.readableBlockCount === 'number' ? data.readableBlockCount : data.profile.readableBlockCount
+      const completeSectors = typeof data.completeSectorCount === 'number' ? data.completeSectorCount :
+        (typeof data.readableSectorCount === 'number' ? data.readableSectorCount :
+          data.profile.completeSectorCount ?? data.profile.readableSectorCount)
+      const unknownAcl = data.hasUnknownAcl === true || data.profile.hasUnknownAcl === true
+      const entry: BackupSummary = {
+        index: index, time: data.createdAt, ecosystem: data.profile.ecosystem, suffix: id.slice(-4)
+      }
+      if (partial) {
+        entry.isPartialRead = true
+        entry.readableSectorCount = completeSectors
+        if (typeof blocks === 'number') entry.readableBlockCount = blocks
+        if (typeof completeSectors === 'number') entry.completeSectorCount = completeSectors
+      }
+      if (unknownAcl) {
+        entry.hasUnknownAcl = true
+      }
+      rows.push(entry)
     } catch {
       // A malformed snapshot must never become the fallback summary.
     }

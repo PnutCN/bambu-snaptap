@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { check, equal, hex } from '../../Bytes'
+import { bytes, check, equal, hex } from '../../Bytes'
 import type { MifareTagIo } from '../../io/MifareTagIo'
 import { authenticate, block, factoryKey, reconnect } from '../../io/MifareTagIo'
 import { AccessBits, AccessBitMode as Mode, TagTargetType } from './AccessBitMode'
 import { BambuHkdf } from './BambuHkdf'
 import { CuidWipeEngine, scan } from './CuidWipeEngine'
-import type { Sector } from './CuidWipeEngine'
+import type { Sector, Sector0UnlockIntent } from './CuidWipeEngine'
 import { sha256 } from '../crypto/PureCrypto'
 import type { DerivedKeySet } from '../crypto/PureCrypto'
 
@@ -15,10 +15,29 @@ export interface WriteSession {
   accessMode?: Mode
   allowOverwriteUsedCuid?: boolean
   expectedDigest?: string
-  beforeWrite?: () => Promise<void>
+  beforeWrite?: (sourceBlockDigests?: string[]) => Promise<void>
+  beforeSector0Unlock?: (intent: Sector0UnlockIntent) => Promise<void>
+  onSector0LockReleased?: (uidHex: string) => Promise<void>
   isCurrent?: () => boolean
   resumeUidHex?: string
   resumeUidCandidates?: string[]
+  overwriteSourceBlockDigests?: string[]
+}
+
+export function blockDigests(data768: Uint8Array): string[] {
+  const out: string[] = []
+  for (let i = 0; i < 48; i++) {
+    out.push(hex(sha256(data768.subarray(i * 16, i * 16 + 16))).slice(0, 32))
+  }
+  return out
+}
+
+export function encodeReadableBlocksMask(flags: boolean[]): string {
+  const mask = new Uint8Array(6)
+  for (let i = 0; i < 48 && i < flags.length; i++) {
+    if (flags[i]) mask[i >> 3] |= 1 << (i & 7)
+  }
+  return hex(mask)
 }
 
 export enum CuidBlock0SelfTestResult {
@@ -36,6 +55,8 @@ export class AmsWriteOutcome {
   selfTest: CuidBlock0SelfTestResult = CuidBlock0SelfTestResult.NOT_APPLICABLE
   recoveredFromTear: boolean = false
   rollbackSucceeded?: boolean
+  originalAccessMode?: Mode
+  originalGpb?: number
   phase: string = 'Precheck'
   completedUnits: number = 0
   updatedSession?: WriteSession
@@ -108,19 +129,142 @@ function matchesResumeUid(session: WriteSession, physicalUid: string): boolean {
 }
 
 export class AmsWriteEngine {
-  static async inspect(io: MifareTagIo, modes?: (Mode | undefined)[], factory?: boolean[]): Promise<Uint8Array> {
+  static async inspect(
+    io: MifareTagIo,
+    modes?: (Mode | undefined)[],
+    factory?: boolean[],
+    readableBlocks?: boolean[],
+    aclUnknownSectors?: number[]
+  ): Promise<Uint8Array> {
     try {
       await io.connect()
+      check(io.getSectorCount() === 16 && io.uid.length === 4, 'Expected Classic 1K')
+      check(io.sak === undefined || io.sak === 8 || io.sak === 136, 'Unsupported SAK')
+      check(io.atqa === undefined || equal(io.atqa, bytes('0400')), 'Unsupported ATQA')
       const keys = BambuHkdf.deriveKeys(io.uid),
         data = new Uint8Array(768)
-      const states = await scan(io, keys)
+      let readableCount = 0
+      let derivedCount = 0
+      let block0Readable = false
       for (let s = 0; s < 16; s++) {
-        await authenticate(io, s, states[s].factory ? factoryKey() : keys.keyA(s))
-        data.set(await readSector(io, s), s * 48)
-        modes?.push(states[s].mode)
-        factory?.push(states[s].factory)
+        let ff = false
+        let derived = false
+        try {
+          ff = await io.authenticateSector(s, factoryKey(), true)
+          if (!ff) {
+            await reconnect(io)
+            derived = await io.authenticateSector(s, keys.keyA(s), true)
+          }
+        } catch (e) {
+          const err = e as Error
+          if (err.message === 'Cancelled') throw err
+          await reconnect(io)
+          modes?.push(undefined)
+          factory?.push(false)
+          readableBlocks?.push(false, false, false)
+          continue
+        }
+        if (!ff && !derived) {
+          modes?.push(undefined)
+          factory?.push(false)
+          readableBlocks?.push(false, false, false)
+          if (s < 15) await reconnect(io)
+          continue
+        }
+        const activeKey = ff ? factoryKey() : keys.keyA(s)
+        let mode: Mode | undefined = undefined
+        let aclUnknown = false
+        let trailerReadOk = false
+        try {
+          const t = await block(io, 4 * s + 3)
+          trailerReadOk = true
+          const decoded = AccessBits.decode(t[6], t[7], t[8])
+          const parsedMode = decoded.validChecksum ? decoded.knownMode : undefined
+          if (ff && (parsedMode !== Mode.FACTORY_BLANK_FF0780 || !equal(t.slice(10), factoryKey()))) {
+            modes?.push(undefined)
+            factory?.push(false)
+            readableBlocks?.push(false, false, false)
+            continue
+          }
+          if (derived && parsedMode === undefined) {
+            aclUnknown = true
+          } else if (derived && (parsedMode === Mode.CUID_REUSABLE_8F0787 || parsedMode === Mode.FACTORY_BLANK_FF0780) &&
+            !equal(t.slice(10), keys.keyB(s))) {
+            aclUnknown = true
+          } else {
+            mode = parsedMode
+          }
+        } catch (e) {
+          const err = e as Error
+          if (err.message === 'Cancelled') throw err
+          if (ff) {
+            modes?.push(undefined)
+            factory?.push(false)
+            readableBlocks?.push(false, false, false)
+            if (s < 15) await reconnect(io)
+            continue
+          }
+          aclUnknown = true
+          try {
+            await reconnect(io)
+            await io.authenticateSector(s, activeKey, true)
+          } catch (re) {
+            const reErr = re as Error
+            if (reErr.message === 'Cancelled') throw reErr
+          }
+        }
+        let sectorBlocksRead = 0
+        for (let j = 0; j < 3; j++) {
+          try {
+            const blk = await block(io, 4 * s + j)
+            data.set(blk, s * 48 + j * 16)
+            readableBlocks?.push(true)
+            sectorBlocksRead++
+            if (s === 0 && j === 0) block0Readable = true
+          } catch (e) {
+            const err = e as Error
+            if (err.message === 'Cancelled') throw err
+            readableBlocks?.push(false)
+            if (j < 2) {
+              try {
+                await reconnect(io)
+                await io.authenticateSector(s, activeKey, true)
+              } catch (re) {
+                const reErr = re as Error
+                if (reErr.message === 'Cancelled') throw reErr
+              }
+            }
+          }
+        }
+        if (sectorBlocksRead === 0 && !trailerReadOk) {
+          modes?.push(undefined)
+          factory?.push(false)
+          if (s < 15) await reconnect(io)
+          continue
+        }
+        modes?.push(mode)
+        factory?.push(ff)
+        if (aclUnknown) aclUnknownSectors?.push(s)
+        if (sectorBlocksRead > 0) {
+          readableCount++
+          if (derived) derivedCount++
+        }
+        if (sectorBlocksRead < 3 && s < 15) {
+          try {
+            await reconnect(io)
+          } catch (re) {
+            const reErr = re as Error
+            if (reErr.message === 'Cancelled') throw reErr
+          }
+        }
       }
-      check(equal(data.slice(0, 4), io.uid) && AccessBits.validateBlock0(data.slice(0, 16)), 'UID mismatch')
+      check(readableCount > 0 && (derivedCount > 0 || readableCount === 16), 'Foreign Classic tag')
+      if (block0Readable) {
+        check(equal(data.slice(0, 4), io.uid) && AccessBits.validateBlock0(data.slice(0, 16)), 'UID mismatch')
+      } else {
+        check(derivedCount > 0, 'Unreadable sector 0')
+        data.set(io.uid, 0)
+      }
       return data
     } finally {
       await io.close()
@@ -141,6 +285,7 @@ export class AmsWriteEngine {
     result.uidHex = hex(data.slice(0, 4))
     let uidWritten = false
     let block0Uncertain = false
+    let activeSourceDigests: string[] | undefined = session.overwriteSourceBlockDigests
     try {
       check(data.length === 768 && AccessBits.validateBlock0(header), 'Invalid Block 0 or Data48 size')
       const keys = BambuHkdf.deriveKeys(data.slice(0, 4)),
@@ -162,10 +307,13 @@ export class AmsWriteEngine {
         before.set(raw, s * 48)
         if (!states[s].factory) continue
         for (let j = s === 0 ? 1 : 0; j < 3; j++) {
+          const idx = 3 * s + j
           const offset = 48 * s + 16 * j
           const b = raw.subarray(j * 16, j * 16 + 16)
+          const matchesSource = resuming && !!activeSourceDigests && activeSourceDigests.length === 48 &&
+            hex(sha256(b)).slice(0, 32) === activeSourceDigests[idx]
           check(b.every((v: number) => v === 0) ||
-            (resuming && equal(b, data.subarray(offset, offset + 16))),
+            (resuming && (equal(b, data.subarray(offset, offset + 16)) || matchesSource)),
             'Non-blank factory data. Inspect the tag first.')
         }
       }
@@ -177,26 +325,50 @@ export class AmsWriteEngine {
           used.every((s: Sector) => s.mode === mode && s.gpb === 105) && equal(before, data)
         if (!same) {
           check(!states.some((s: Sector) => s.mode === Mode.CUID_FULL_LOCK_07878F), 'Permanent lock')
-          check(
-            !resuming && !(used.length < 16 && oldUid === result.uidHex),
-            'Tear resume data mismatch'
-          )
-          if (session.tagType !== TagTargetType.CUID) throw new Error('Inspect the used tag in CUID mode')
-          if (!session.allowOverwriteUsedCuid) {
-            result.digest = digest
-            result.status = 'RequiresOverwriteConfirmation'
-            return result
+          const expectedDigests = activeSourceDigests
+          const resumingMidUnlock = resuming && session.tagType === TagTargetType.CUID &&
+            !!expectedDigests && expectedDigests.length === 48 && oldUid !== result.uidHex &&
+            blockDigests(before).every((d: string, idx: number): boolean =>
+              idx === 0 || d === expectedDigests[idx])
+          if (!resumingMidUnlock) {
+            check(
+              !resuming && !(used.length < 16 && oldUid === result.uidHex),
+              'Tear resume data mismatch'
+            )
+            if (session.tagType !== TagTargetType.CUID) throw new Error('Inspect the used tag in CUID mode')
+            if (!session.allowOverwriteUsedCuid) {
+              result.digest = digest
+              result.status = 'RequiresOverwriteConfirmation'
+              return result
+            }
+            activeSourceDigests = blockDigests(before)
           }
           // Unlocking already mutates access bits, before the first payload block.
+          // Persist the confirmed original block digests alongside IN_FLIGHT so a tear
+          // anywhere during unlock or data overwrite resumes cleanly even across restarts.
           if (session.beforeWrite) {
-            await session.beforeWrite()
+            await session.beforeWrite(activeSourceDigests)
             check(!session.isCurrent || session.isCurrent(), 'Cancelled')
             started = true
           }
-          const unlock = await CuidWipeEngine.unlockAllSectorsSafely(io, current, states)
+          result.phase = 'UnlockingSectors'
+          const unlock = await CuidWipeEngine.unlockAllSectorsSafely(
+            io, current, states, session.beforeSector0Unlock, session.onSector0LockReleased)
           if (unlock.status !== 'Unlocked') {
+            if (unlock.status === 'PreUnlockPersistenceFailed') {
+              result.status = 'Error'
+              result.detail = unlock.detail || 'Sector 0 recovery journal unavailable'
+              result.phase = 'Precheck'
+              result.uidUnchangedReadOnlyBlock0 = !resuming
+              return result
+            }
             result.status = unlock.status
             result.rollbackSucceeded = unlock.rollbackSucceeded
+            result.originalAccessMode = unlock.originalAccessMode
+            result.originalGpb = unlock.originalGpb
+            if (unlock.status === 'ReadOnlyBlock0AbortedSafely' || unlock.status === 'ReadOnlyBlock0RollbackFailed') {
+              result.uidUnchangedReadOnlyBlock0 = true
+            }
             return result
           }
           states = await scan(io, current)
@@ -209,7 +381,7 @@ export class AmsWriteEngine {
       await authenticate(io, 0, states[0].factory ? factoryKey() : keys.keyA(0))
       uidWritten = equal(header, await block(io, 0))
       if (!started && session.beforeWrite) {
-        await session.beforeWrite()
+        await session.beforeWrite(activeSourceDigests)
         check(!session.isCurrent || session.isCurrent(), 'Cancelled')
         started = true
       }
@@ -320,7 +492,8 @@ export class AmsWriteEngine {
           tagType: session.tagType,
           accessMode: mode,
           resumeUidHex: uidWritten ? result.uidHex : oldUid,
-          resumeUidCandidates: block0Uncertain ? [oldUid, result.uidHex] : undefined
+          resumeUidCandidates: block0Uncertain ? [oldUid, result.uidHex] : undefined,
+          overwriteSourceBlockDigests: uidWritten ? undefined : activeSourceDigests
         }
         result.updatedSession = next
       }

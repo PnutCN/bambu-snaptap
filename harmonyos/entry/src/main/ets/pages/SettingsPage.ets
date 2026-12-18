@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { bundleManager } from '@kit.AbilityKit'
 import { util } from '@kit.ArkTS'
-import { HoverSheetHost, SheetPanel, sectionHeader } from '../components/Shared'
+import { HoverSheetHost, SectionHeader, SheetPanel } from '../components/Shared'
 import { resolveStudioLayout, StudioLayout } from '../theme/StudioLayout'
 import { HarmonyDesignTokens as D, sheetOptions } from '../theme/HarmonyDesignTokens'
 import { connectWindowLayout, WindowLayoutState } from '../theme/WindowLayoutStore'
@@ -102,11 +102,43 @@ struct PrivacyLicenseSheet {
         this.paragraph($r('app.string.settings_nfc'), $r('app.string.settings_nfc_use'))
         this.paragraph($r('app.string.settings_retention'), $r('app.string.settings_saved_locally'))
         this.paragraph($r('app.string.settings_permissions'), $r('app.string.settings_revoke'))
-        sectionHeader($r('app.string.settings_contact'))
+        SectionHeader({ text: $r('app.string.settings_contact') })
         this.address(SOURCE + '/issues')
         this.address(SOURCE)
       }
     }
+  }
+}
+
+@ComponentV2
+struct SettingsLinkRow {
+  @Require @Param label: Resource
+  @Param value: ResourceStr = ''
+  @Event action: () => void = () => {}
+
+  build() {
+    Row({ space: 8 }) {
+      Text(this.label).fontSize(D.cardTitle).fontColor(D.ink).layoutWeight(1)
+      if (this.value !== '') Text(this.value).fontSize(D.body).fontColor(D.muted).layoutWeight(1).textAlign(TextAlign.End)
+      StudioGlyph({ icon: Glyph.Next, diameter: 18, tint: D.muted })
+    }.width('100%').constraintSize({ minHeight: 56 }).backgroundColor(D.card).padding({ left: 16, right: 16 })
+      .accessibilityGroup(true).onClick(() => this.action())
+  }
+}
+
+@ComponentV2
+struct SettingsToggleRow {
+  @Require @Param label: Resource
+  @Param current: boolean = false
+  @Event change: (value: boolean) => void = () => {}
+
+  build() {
+    Row({ space: 12 }) {
+      Text(this.label).fontColor(D.ink).fontSize(D.cardTitle).layoutWeight(1)
+      Toggle({ type: ToggleType.Switch, isOn: this.current }).width(48).height(28)
+        .responseRegion({ x: 0, y: -14, width: 48, height: 56 }).selectedColor(D.brand)
+        .accessibilityText(this.label).onChange((value: boolean) => { if (value !== this.current) this.change(value) })
+    }.width('100%').padding({ left: 16, right: 16 }).constraintSize({ minHeight: 56 })
   }
 }
 
@@ -122,6 +154,8 @@ export struct SettingsPage {
   @Event retry: () => void = () => {}
   @Local layout: WindowLayoutState = connectWindowLayout()
   @Local private appVersion: string = ''
+  @Local private noticeSheetToken: number = 0
+  private activeNoticeToken: number = 0
 
   @Computed
   get studio(): StudioLayout { return resolveStudioLayout(this.layout.metrics, undefined, UiServices.appearance.fontScale) }
@@ -149,37 +183,51 @@ export struct SettingsPage {
     this.route.document = -1
     this.route.license = license
     this.route.notice = true
+    this.syncNoticeToken()
   }
 
-  @Builder
-  link(label: Resource, run: () => void, value: ResourceStr = '') {
-    Row({ space: 8 }) {
-      Text(label).fontSize(D.cardTitle).fontColor(D.ink).layoutWeight(1)
-      if (value !== '') Text(value).fontSize(D.body).fontColor(D.muted).layoutWeight(1).textAlign(TextAlign.End)
-      StudioGlyph({ icon: Glyph.Next, diameter: 18, tint: D.muted })
-    }.width('100%').constraintSize({ minHeight: 56 }).backgroundColor(D.card).padding({ left: 16, right: 16 })
-      .accessibilityGroup(true).onClick(() => run())
+  private syncNoticeToken(): void {
+    if (this.route.notice && !this.compactHost) {
+      if (this.activeNoticeToken === 0) {
+        this.noticeSheetToken++
+        this.activeNoticeToken = this.noticeSheetToken
+      }
+    } else if (this.activeNoticeToken !== 0) {
+      this.noticeSheetToken++
+      this.activeNoticeToken = 0
+    }
   }
 
-  @Builder
-  preference(label: Resource, current: boolean, change: (value: boolean) => void) {
-    Row({ space: 12 }) {
-      Text(label).fontColor(D.ink).fontSize(D.cardTitle).layoutWeight(1)
-      Toggle({ type: ToggleType.Switch, isOn: current }).width(48).height(28)
-        .responseRegion({ x: 0, y: -14, width: 48, height: 56 }).selectedColor(D.brand)
-        .accessibilityText(label).onChange((value: boolean) => change(value))
-    }.width('100%').padding({ left: 16, right: 16 }).constraintSize({ minHeight: 56 })
+  @Monitor('compactHost', 'route.notice')
+  onNoticeHostChanged(): void {
+    this.syncNoticeToken()
+  }
+
+  private noticeDisappearCallback(): () => void {
+    const token = this.noticeSheetToken
+    return () => {
+      if (token === 0 || token !== this.activeNoticeToken) return
+      if (!this.compactHost && this.route.notice) {
+        this.route.document = -1
+        this.route.notice = false
+        this.syncNoticeToken()
+      }
+    }
   }
 
   @Builder
   media() {
     Column({ space: 24 }) {
       Column() {
-        this.link($r('app.string.settings_default_eco'), () => this.choose(), protocol(this.settings.selectedEcosystemId).name)
+        SettingsLinkRow({
+          label: $r('app.string.settings_default_eco'),
+          value: protocol(this.settings.selectedEcosystemId).name,
+          action: () => this.choose()
+        })
       }.width('100%').borderRadius(D.groupRadius).clip(true)
       if (this.settings.selectedEcosystemId === Eco.AMS_COMPATIBLE) {
         Column({ space: 8 }) {
-          sectionHeader($r('app.string.media_label'))
+          SectionHeader({ text: $r('app.string.media_label') })
           MediaChoice({ settings: this.settings, change: (next: AppSettings) => this.onUpdateSettings(next) })
         }.width('100%').alignItems(HorizontalAlign.Start)
       }
@@ -191,22 +239,28 @@ export struct SettingsPage {
     Column({ space: 24 }) {
       if (!this.readFailed) {
         Column({ space: 8 }) {
-          sectionHeader($r('app.string.settings_feedback'))
+          SectionHeader({ text: $r('app.string.settings_feedback') })
           Column() {
-            this.preference($r('app.string.sound'), this.settings.soundEnabled,
-              (value: boolean) => this.onUpdateSettings(cloneSettings(this.settings, { soundEnabled: value })))
+            SettingsToggleRow({
+              label: $r('app.string.sound'),
+              current: this.settings.soundEnabled,
+              change: (value: boolean) => this.onUpdateSettings(cloneSettings(this.settings, { soundEnabled: value }))
+            })
             if (sliderHapticsAvailable()) {
               Divider().color(D.divider).margin({ left: 16 })
-              this.preference($r('app.string.haptics'), this.settings.hapticsEnabled,
-                (value: boolean) => this.onUpdateSettings(cloneSettings(this.settings, { hapticsEnabled: value })))
+              SettingsToggleRow({
+                label: $r('app.string.haptics'),
+                current: this.settings.hapticsEnabled,
+                change: (value: boolean) => this.onUpdateSettings(cloneSettings(this.settings, { hapticsEnabled: value }))
+              })
             }
           }.width('100%').borderRadius(D.groupRadius).backgroundColor(D.card)
         }.width('100%').alignItems(HorizontalAlign.Start)
       }
       Column() {
-        this.link($r('app.string.settings_privacy'), () => this.open(false))
+        SettingsLinkRow({ label: $r('app.string.settings_privacy'), action: () => this.open(false) })
         Divider().color(D.divider).margin({ left: 16 })
-        this.link($r('app.string.settings_licenses'), () => this.open(true))
+        SettingsLinkRow({ label: $r('app.string.settings_licenses'), action: () => this.open(true) })
       }.width('100%').borderRadius(D.groupRadius).clip(true)
       Column({ space: 4 }) {
         Text($r('app.string.entry_ability_label')).fontSize(D.body).fontColor(D.muted)
@@ -223,6 +277,7 @@ export struct SettingsPage {
   private dismissNotice(): boolean {
     if (this.compactHost || !this.route.notice) return false
     this.route.back()
+    this.syncNoticeToken()
     return !this.route.notice
   }
 
@@ -265,9 +320,10 @@ export struct SettingsPage {
         .enabled(!this.route.notice || !this.compactHost)
         .accessibilityLevel(this.route.notice && this.compactHost ? 'no-hide-descendants' : 'auto')
       if (this.route.notice && this.compactHost) {
-        HoverSheetHost() { this.notice() }
+        HoverSheetHost({ dismiss: () => { this.route.back() } }) { this.notice() }
       }
     }.width('100%').height('100%').backgroundColor(D.canvas)
-      .bindSheet(this.route.notice && !this.compactHost, this.notice(), sheetOptions(this.layout.metrics, () => this.dismissNotice()))
+      .bindSheet(this.route.notice && !this.compactHost, this.notice(),
+        sheetOptions(this.layout.metrics, () => this.dismissNotice(), false, false, this.noticeDisappearCallback()))
   }
 }

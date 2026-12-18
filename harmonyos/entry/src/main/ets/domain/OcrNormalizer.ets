@@ -176,6 +176,9 @@ class CatalogIndex {
 
 let cached: CatalogIndex | null = null
 
+const PETG_HF_COMPOUND_REGEX: RegExp = new RegExp('(?<![a-z0-9])petg[-\\s]?hf(?![a-z0-9])')
+const PENDING_EXPIRE_FRAMES: number = 4
+
 class Frame {
   signals: OcrSignals = new OcrSignals()
   private pills: Map<string, StickyToken> = new Map<string, StickyToken>()
@@ -218,10 +221,11 @@ class Frame {
     this.add(TokenKind.BASE_POLYMER, key, '材质: ' + zh, 'Mat: ' + en, locked)
   }
 
-  private finish(key: string, zh: string, en: string, finish: FinishType | null): void {
+  private finish(key: string, zh: string, en: string, finish: FinishType | null, lockedOverride?: boolean): void {
     this.signals.rawFinishHints.add(key)
     if (finish !== null) this.signals.finishes.add(finish)
-    this.add(TokenKind.FINISH, key, zh, en, rules.HIGH_PRECISION_FINISH_CANONICALS.includes(key))
+    const locked = lockedOverride !== undefined ? lockedOverride : rules.HIGH_PRECISION_FINISH_CANONICALS.includes(key)
+    this.add(TokenKind.FINISH, key, zh, en, locked)
   }
 
   scanMaterial(norm: string, lower: string, scan: string): void {
@@ -236,6 +240,7 @@ class Frame {
     }
     if (rules.CF_SUFFIX_REGEX.test(lower)) this.finish('cf', '碳纤 CF', 'CF', FinishType.CF)
     if (rules.GF_SUFFIX_REGEX.test(lower)) this.finish('gf', '玻纤 GF', 'GF', FinishType.GF)
+    if (PETG_HF_COMPOUND_REGEX.test(lower)) this.finish('hf', '高速 HF', 'HF', null, true)
     for (const rule of rules.FINISH_RULES) {
       if (matchesOne(lower, rule.patterns)) this.finish(rule.canonical, rule.zh, rule.en, rule.finish)
     }
@@ -306,15 +311,19 @@ export function extractFrameTokens(rawText: string, catalog: FilamentVariant[]):
 
 export class StickyOcrAccumulator {
   private readonly tokens: StickyToken[] = []
+  private readonly lastSeenFrames: Map<string, number> = new Map<string, number>()
   private readonly dismissedIds: Set<string> = new Set<string>()
   private preferredWeightG: number | null = null
   private hotendTempRangeC: TemperatureRange | null = null
   private mentions285mm: boolean = false
   private fallbackText: string = ''
+  private frameCounter: number = 0
   private readonly maxVisible: number
+  private readonly latchThreshold: number
 
-  constructor(maxVisible: number = 6) {
+  constructor(maxVisible: number = 6, latchThreshold: number = 2) {
     this.maxVisible = maxVisible
+    this.latchThreshold = Math.max(1, Math.floor(latchThreshold))
   }
 
   private static finishForCanonical(canonical: string): FinishType | null {
@@ -326,10 +335,35 @@ export class StickyOcrAccumulator {
     return null
   }
 
+  private isEligible(token: StickyToken): boolean {
+    return !this.dismissedIds.has(token.id) && (token.locked || token.hits >= this.latchThreshold)
+  }
+
+  private pruneExpiredPending(presentIds: Set<string>): void {
+    for (let i = this.tokens.length - 1; i >= 0; i--) {
+      const token = this.tokens[i]
+      if (!token.locked && token.hits < this.latchThreshold && !presentIds.has(token.id)) {
+        const lastSeen = this.lastSeenFrames.get(token.id) ?? 0
+        if (this.frameCounter - lastSeen >= PENDING_EXPIRE_FRAMES) {
+          this.tokens.splice(i, 1)
+          this.lastSeenFrames.delete(token.id)
+        }
+      }
+    }
+  }
+
   ingest(rawText: string, catalog: FilamentVariant[]): boolean {
+    this.frameCounter++
     const trimmed = rawText.trim()
-    if (!trimmed) return false
+    if (!trimmed) {
+      this.pruneExpiredPending(new Set<string>())
+      return false
+    }
     const frame = extractFrameTokens(trimmed, catalog)
+    const presentIds = new Set<string>()
+    for (const pill of frame.pills) presentIds.add(pill.id)
+    this.pruneExpiredPending(presentIds)
+
     let changed = false
     if (frame.preferredWeightG !== null && this.preferredWeightG === null) {
       this.preferredWeightG = frame.preferredWeightG
@@ -355,22 +389,35 @@ export class StickyOcrAccumulator {
       if (this.dismissedIds.has(pill.id)) continue
       const existing = this.tokens.find((t: StickyToken) => t.id === pill.id)
       if (existing) {
+        const wasEligible = this.isEligible(existing)
         existing.hits++
-        if (pill.locked) existing.locked = true
+        this.lastSeenFrames.set(existing.id, this.frameCounter)
+        if (pill.locked || existing.hits >= this.latchThreshold) {
+          existing.locked = true
+        }
+        if (!wasEligible && this.isEligible(existing) && visibleCount < this.maxVisible) {
+          visibleCount++
+          changed = true
+        }
         continue
       }
-      if (visibleCount >= this.maxVisible) continue
-      this.tokens.push({
+      const immediatelyLocked = pill.locked || pill.hits >= this.latchThreshold
+      if (immediatelyLocked && visibleCount >= this.maxVisible) continue
+      const next: StickyToken = {
         id: pill.id,
         kind: pill.kind,
         canonical: pill.canonical,
         displayLabel: pill.displayLabel,
         displayLabelEn: pill.displayLabelEn,
         hits: pill.hits,
-        locked: pill.locked
-      })
-      visibleCount++
-      changed = true
+        locked: immediatelyLocked
+      }
+      this.tokens.push(next)
+      this.lastSeenFrames.set(next.id, this.frameCounter)
+      if (this.isEligible(next)) {
+        visibleCount++
+        changed = true
+      }
     }
     return changed
   }
@@ -378,20 +425,35 @@ export class StickyOcrAccumulator {
   dismiss(tokenId: string): boolean {
     if (this.dismissedIds.has(tokenId)) return false
     this.dismissedIds.add(tokenId)
+    const idx = this.tokens.findIndex((t: StickyToken) => t.id === tokenId)
+    if (idx >= 0) this.tokens.splice(idx, 1)
+    this.lastSeenFrames.delete(tokenId)
     return true
+  }
+
+  clearPending(): void {
+    for (let i = this.tokens.length - 1; i >= 0; i--) {
+      const token = this.tokens[i]
+      if (!token.locked && token.hits < this.latchThreshold) {
+        this.tokens.splice(i, 1)
+        this.lastSeenFrames.delete(token.id)
+      }
+    }
   }
 
   reset(): void {
     this.tokens.length = 0
+    this.lastSeenFrames.clear()
     this.dismissedIds.clear()
     this.preferredWeightG = null
     this.hotendTempRangeC = null
     this.mentions285mm = false
     this.fallbackText = ''
+    this.frameCounter = 0
   }
 
   visibleTokens(): StickyToken[] {
-    return this.tokens.filter((t: StickyToken) => !this.dismissedIds.has(t.id))
+    return this.tokens.filter((t: StickyToken) => this.isEligible(t)).slice(0, this.maxVisible)
   }
 
   hasActiveContent(): boolean {

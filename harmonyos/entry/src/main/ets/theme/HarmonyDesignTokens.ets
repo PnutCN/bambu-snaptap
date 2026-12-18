@@ -106,7 +106,8 @@ export class HarmonyDesignTokens {
  * - md / lg / xl (Pura X, Mate X, Mate XT, MatePad): centered sheet with API 14+ foldable hover-mode
  *   and API 15+ explicit LengthMetrics corner radius.
  */
-export function sheetOptions(metrics: WindowLayoutMetrics, dismiss: () => boolean, locked: boolean = false, compactDetent: boolean = false): SheetOptions {
+export function sheetOptions(metrics: WindowLayoutMetrics, dismiss: () => boolean, locked: boolean = false,
+  compactDetent: boolean = false, onDisappear?: () => void): SheetOptions {
   const host = resolveModalHost(metrics)
   // A hover sheet is rendered in the clipped app host, never bound to a native sheet.
   if (host === 'hoverLower') return { showClose: false, dragBar: false }
@@ -128,6 +129,9 @@ export function sheetOptions(metrics: WindowLayoutMetrics, dismiss: () => boolea
 
   options.onWillDismiss = (action: DismissSheetAction) => {
     if (dismiss()) action.dismiss()
+  }
+  if (onDisappear) {
+    options.onDisappear = onDisappear
   }
   if (deviceInfo.sdkApiVersion >= 14) {
     if (host === 'center') options.enableHoverMode = true

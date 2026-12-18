@@ -217,3 +217,101 @@ test('NFC-V fallback to an unaddressed read never permits an unaddressed write',
   assert.ok(frames.every(frame => frame[1] !== 0x21))
   await io.close()
 })
+
+test('HarmonySession sets 1000ms RF timeout after connect and tolerates unsupported setTimeout', async () => {
+  const timeouts = []
+  const classic = session({
+    setTimeout(ms) { timeouts.push(ms) },
+    getSectorCount() { return 16 }
+  })
+  const io = new HarmonyMifareTagIo({ uid: [1, 2, 3, 4], technology: [tag.MIFARE_CLASSIC], classic })
+  await io.connect()
+  assert.deepEqual(timeouts, [1000])
+  await io.close()
+
+  const throwing = session({
+    setTimeout() { throw businessError(801) },
+    getSectorCount() { return 16 }
+  })
+  const io2 = new HarmonyMifareTagIo({ uid: [1, 2, 3, 4], technology: [tag.MIFARE_CLASSIC], classic: throwing })
+  await io2.connect()
+  assert.equal(throwing.connected, true)
+  await io2.close()
+})
+
+test('Foreground bridge propagates isCurrent guard into inspect and clears busy on mid-read abort', async () => {
+  const bridge = new NfcReaderBridge(),
+    fake = new FakeNtagTagIo()
+  let active = true
+  let releaseRead
+  const readStarted = new Promise(resolve => { releaseRead = resolve })
+  let gateResolve
+  const gate = new Promise(resolve => { gateResolve = resolve })
+  let firstRead = false
+  const ultra = session({
+    async readMultiplePages(i) {
+      if (firstRead) {
+        firstRead = false
+        releaseRead()
+        await gate
+      }
+      return Array.from(fake.memory.slice(i * 4, i * 4 + 16))
+    },
+    async writeSinglePage(i, b) {
+      fake.memory.set(b, i * 4)
+    }
+  })
+  const info = { uid: Array.from(fake.uid), technology: [tag.MIFARE_ULTRALIGHT], ultra }
+  await bridge.dispatch(info, E.ANYCUBIC_ACE, { ecosystem: E.ANYCUBIC_ACE, variant: profile })
+  firstRead = true
+  const inFlight = bridge.dispatch(info, E.ANYCUBIC_ACE, undefined, () => active)
+  await readStarted
+  active = false
+  gateResolve()
+  await assert.rejects(inFlight, /Cancelled/)
+  assert.equal(ultra.connected, false)
+  // Bridge must not remain stuck busy after cancellation.
+  const next = await bridge.dispatch(info, E.ANYCUBIC_ACE)
+  assert.equal(next.materialType, 'PLA Silk')
+})
+
+test('F07: dispatchChecked distinguishes busy rejection from wrong-chip undefined', async () => {
+  const bridge = new NfcReaderBridge(),
+    fake = new FakeNtagTagIo()
+  let readStartedResolve
+  const readStarted = new Promise(resolve => { readStartedResolve = resolve })
+  let gateResolve
+  const gate = new Promise(resolve => { gateResolve = resolve })
+  let blockFirst = false
+  const ultra = session({
+    async readMultiplePages(i) {
+      if (blockFirst) {
+        blockFirst = false
+        readStartedResolve()
+        await gate
+      }
+      return Array.from(fake.memory.slice(i * 4, i * 4 + 16))
+    },
+    async writeSinglePage(i, b) {
+      fake.memory.set(b, i * 4)
+    }
+  })
+  const info = { uid: Array.from(fake.uid), technology: [tag.MIFARE_ULTRALIGHT], ultra }
+  await bridge.dispatch(info, E.ANYCUBIC_ACE, { ecosystem: E.ANYCUBIC_ACE, variant: profile })
+  blockFirst = true
+  const inFlight = bridge.dispatchChecked(info, E.ANYCUBIC_ACE)
+  await readStarted
+  assert.equal(bridge.isBusy(), true)
+  const concurrent = await bridge.dispatchChecked(info, E.ANYCUBIC_ACE)
+  assert.equal(concurrent.busy, true)
+  assert.equal(concurrent.result, undefined)
+  gateResolve()
+  const finished = await inFlight
+  assert.equal(finished.busy, false)
+  assert.equal(finished.result.materialType, 'PLA Silk')
+  assert.equal(bridge.isBusy(), false)
+  // Wrong chip when idle reports busy: false, result: undefined (not busy: true).
+  const wrongChip = await bridge.dispatchChecked({ uid: [1, 2, 3, 4], technology: [tag.MIFARE_CLASSIC] }, E.ANYCUBIC_ACE)
+  assert.equal(wrongChip.busy, false)
+  assert.equal(wrongChip.result, undefined)
+})

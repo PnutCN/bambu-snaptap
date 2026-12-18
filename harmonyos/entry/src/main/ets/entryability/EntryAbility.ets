@@ -31,6 +31,8 @@ const LOG_TAG: string = 'EntryAbility'
 
 export default class EntryAbility extends UIAbility {
   private runtime?: SpoolSnapTapRuntime
+  private opening?: Promise<boolean>
+  private openGen: number = 0
   private stageGeneration: number = 0
   private element: bundleManager.ElementName | null = null
   private registered: boolean = false
@@ -48,6 +50,8 @@ export default class EntryAbility extends UIAbility {
     if (state !== nfcController.NfcState.STATE_ON) {
       this.stopReader()
       this.runtime?.readerUnavailable('NFC off')
+    } else {
+      this.runtime?.onNfcEnabled?.()
     }
     UiServices.hardwareChanged?.()
   }
@@ -66,21 +70,46 @@ export default class EntryAbility extends UIAbility {
     this.start(stage, current)
   }
 
-  private async start(stage: window.WindowStage, current: number): Promise<void> {
-    try {
-      const runtime = this.runtime ?? await SpoolSnapTapRuntime.open(this.context)
-      if (this.stageGeneration !== current) return
-      this.runtime = runtime
-      runtime.bind()
-      if (this.foreground) runtime.resumeForeground()
-      else runtime.pauseForBackground()
-      runtime.setReader((enabled: boolean, token: TapPermit) => {
-        if (enabled) this.startReader(token)
-        else this.stopReader(token)
-      })
-    } catch {
-      hilog.error(DOMAIN, LOG_TAG, 'Cannot open offline catalog or local storage')
+  private attachRuntime(runtime: SpoolSnapTapRuntime): void {
+    this.runtime = runtime
+    runtime.bind()
+    if (this.foreground) runtime.resumeForeground()
+    else runtime.pauseForBackground()
+    runtime.setReader((enabled: boolean, token: TapPermit) => {
+      if (enabled) this.startReader(token)
+      else this.stopReader(token)
+    })
+  }
+
+  private openRuntime(current: number): Promise<boolean> {
+    if (this.stageGeneration !== current) return Promise.resolve(false)
+    if (this.runtime) {
+      this.attachRuntime(this.runtime)
+      UiServices.hardwareChanged?.()
+      return Promise.resolve(true)
     }
+    if (this.opening) return this.opening
+    const gen = ++this.openGen
+    this.opening = Promise.resolve().then(async (): Promise<boolean> => {
+      try {
+        const runtime = await SpoolSnapTapRuntime.open(this.context)
+        if (this.stageGeneration !== current) return false
+        this.attachRuntime(runtime)
+        UiServices.hardwareChanged?.()
+        return true
+      } catch {
+        hilog.error(DOMAIN, LOG_TAG, 'Cannot open offline catalog or local storage')
+        return false
+      } finally {
+        if (this.openGen === gen) this.opening = undefined
+      }
+    })
+    return this.opening
+  }
+
+  private async start(stage: window.WindowStage, current: number): Promise<void> {
+    UiServices.reopenRuntime = () => this.openRuntime(current)
+    await this.openRuntime(current)
     if (this.stageGeneration !== current) return
     stage.loadContent('pages/Index', (error: BusinessError) => {
       if (this.stageGeneration !== current) {
@@ -321,7 +350,7 @@ export default class EntryAbility extends UIAbility {
     UiServices.hardwareChanged?.()
   }
 
-  // Register only during a user-initiated operation. Never retain TagInfo in global storage.
+  // Register only during an active foreground NFC operation or Inspector live watch. Never retain TagInfo in global storage.
   private startReader(token: TapPermit): void {
     if (this.readerCleanupPending) this.stopReader()
     if (this.readerCleanupPending || this.registered) {
@@ -378,6 +407,9 @@ export default class EntryAbility extends UIAbility {
 
   onWindowStageDestroy(): void {
     this.stageGeneration++
+    this.openGen++
+    this.opening = undefined
+    UiServices.reopenRuntime = undefined
     this.detachWindowMetrics()
     this.onBackground()
     this.runtime?.unbind()
@@ -396,8 +428,14 @@ export default class EntryAbility extends UIAbility {
       } else throw new Error('NFC unavailable')
       this.readerCleanupPending = false
     } catch (error) {
+      const code = (error as BusinessError)?.code
+      if (code === 3100203) {
+        // OS or NFC-off already revoked readerMode; clear pending flag so future reads never deadlock.
+        this.readerCleanupPending = false
+        return
+      }
       this.readerCleanupPending = true
-      hilog.warn(DOMAIN, LOG_TAG, 'Reader cleanup failed: %{public}d', (error as BusinessError).code)
+      hilog.warn(DOMAIN, LOG_TAG, 'Reader cleanup failed: %{public}d', code)
     }
   }
 }

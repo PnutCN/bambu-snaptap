@@ -18,7 +18,7 @@ export struct LedgerTab {
   @Param catalog: FilamentVariant[] = []
   @Require @Param notes: LedgerNotes
   @Require @Param browse: LedgerBrowse
-  @Require @Param editNote: (record: SpoolRecord, note: string) => Promise<boolean>
+  @Event editNote: (record: SpoolRecord, note: string) => Promise<boolean> = async () => false
   @Param hardware: HardwareState = HardwareState.Unknown
   @Param loadFailed: boolean = false
   @Param loading: boolean = false
@@ -92,7 +92,13 @@ export struct LedgerTab {
   @Monitor('browse.query', 'browse.protocolId', 'browse.empty')
   resetAnchor(): void {
     this.browse.anchor = ''
-    if (this.visibleList) this.list.scrollEdge(Edge.Top)
+    if (this.visibleList) {
+      try {
+        if (this.list.currentOffset().yOffset > 1) this.list.scrollEdge(Edge.Top)
+      } catch {
+        this.list.scrollEdge(Edge.Top)
+      }
+    }
   }
 
   private open(record: SpoolRecord): void {
@@ -122,7 +128,7 @@ export struct LedgerTab {
       Row({ space: 8 }) {
         Search({ value: this.browse.query, placeholder: $r('app.string.ledger_search_placeholder') })
           .height(48).layoutWeight(1).backgroundColor(D.card).borderRadius(D.pill)
-          .onChange((text: string) => { this.browse.query = text })
+          .onChange((text: string) => { if (text !== this.browse.query) this.browse.query = text })
         if (this.protocols.length > 1 || this.browse.protocolId) {
           Button({ type: ButtonType.Circle }) {
             StudioGlyph({ icon: Glyph.Tools, tint: this.browse.protocolId ? D.brandText : D.ink })
@@ -139,7 +145,7 @@ export struct LedgerTab {
               Button(protocol(eco).name).height(48).fontColor(D.brandText)
                 .backgroundColor(this.browse.protocolId === eco ? D.brandTint : D.card)
                 .onClick(() => { this.browse.protocolId = eco })
-            })
+            }, (eco: Eco) => eco)
           }
         }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%')
       }
@@ -168,8 +174,15 @@ export struct LedgerTab {
         LazyForEach(this.source, (id: string) => {
           ListItem() {
             if (this.byId.has(id)) {
-              SpoolCard({ record: this.byId.get(id)!, variant: this.variants.get(this.byId.get(id)!.variantId),
-                selected: this.current?.spoolId === id && this.studio.ledger.split, select: () => this.open(this.byId.get(id)!) })
+              SpoolCard({
+                record: this.byId.get(id),
+                variant: this.byId.get(id) ? this.variants.get(this.byId.get(id)!.variantId) : undefined,
+                selected: this.current?.spoolId === id && this.studio.ledger.split,
+                select: () => {
+                  const rec = this.byId.get(id)
+                  if (rec) this.open(rec)
+                }
+              })
             }
           }
         }, (id: string) => id)
@@ -187,7 +200,7 @@ export struct LedgerTab {
   }
 
   @Builder
-  detail(record: SpoolRecord) {
+  detail() {
     Column() {
       if (!this.studio.ledger.split) {
         Button({ type: ButtonType.Circle }) {
@@ -196,9 +209,18 @@ export struct LedgerTab {
           .onClick(() => { this.browse.detail = false })
       }
       if (this.loadFailed && !this.studio.ledger.split) this.failure()
-      SpoolDetail({ record: record, variant: this.variants.get(record.variantId), notes: this.notes,
-        hardware: this.hardware, locked: this.locked, markEmpty: this.confirmEmpty, save: this.editNote, write: this.writeAgain })
-        .layoutWeight(1)
+      if (this.current) {
+        SpoolDetail({
+          record: this.current,
+          variant: this.current ? this.variants.get(this.current.variantId) : undefined,
+          notes: this.notes,
+          hardware: this.hardware,
+          locked: this.locked,
+          markEmpty: this.confirmEmpty,
+          save: this.editNote,
+          write: this.writeAgain
+        }).layoutWeight(1)
+      }
     }.width(this.studio.ledger.split ? this.studio.ledger.right : this.studio.ledger.left)
       .height('100%').alignItems(HorizontalAlign.Start)
   }
@@ -240,7 +262,7 @@ export struct LedgerTab {
         this.empty()
       } else {
         if (this.studio.ledger.split || !this.browse.detail || !this.current) this.master()
-        if (this.current && (this.studio.ledger.split || this.browse.detail)) this.detail(this.current)
+        if (this.current && (this.studio.ledger.split || this.browse.detail)) this.detail()
       }
     }.width('100%').height('100%').justifyContent(FlexAlign.Center).alignItems(VerticalAlign.Top)
       .padding({ left: this.studio.margin + this.layout.safeLeftVp, right: this.studio.margin + this.layout.safeRightVp,

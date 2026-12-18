@@ -8,7 +8,6 @@ import { MatchReasonKind } from '../domain/FilamentMatcher'
 import { filamentNames, capacityPresentation, CapacityView } from './StudioPresentation'
 import { Glyph, StudioGlyph } from './StudioGlyph'
 import { resolveStudioLayout, StudioLayout } from '../theme/StudioLayout'
-import { SwatchDot } from './SwatchView'
 
 export enum StatusTone {
   Brand,
@@ -116,16 +115,6 @@ export struct StatusPill {
   }
 }
 
-@Builder
-export function statusPill(text: ResourceStr, tone: StatusTone = StatusTone.Brand, mono: boolean = false) {
-  StatusPill({ text: text, tone: tone, mono: mono })
-}
-
-@Builder
-export function badge(text: ResourceStr) {
-  statusPill(text, StatusTone.Brand)
-}
-
 @ComponentV2
 export struct DetailText {
   @Param text: ResourceStr = ''
@@ -135,37 +124,30 @@ export struct DetailText {
   }
 }
 
-@Builder
-export function detail(text: ResourceStr) {
-  DetailText({ text: text })
-}
+@ComponentV2
+export struct SectionHeader {
+  @Param text: ResourceStr = ''
 
-@Builder
-export function sectionHeader(text: ResourceStr) {
-  Text(text)
-    .fontSize(D.caption)
-    .fontWeight(600)
-    .fontColor(D.muted)
-    .width('100%')
-    .padding({ left: 4, top: 4, bottom: 4 })
-}
-
-@Builder
-export function dots(colors: string[]) {
-  Row({ space: 4 }) {
-    ForEach(colors.slice(0, 4), (color: string) => {
-      SwatchDot({ hex: color, diameter: 24 })
-    }, (color: string, index: number) => color + index)
+  build() {
+    Text(this.text)
+      .fontSize(D.caption)
+      .fontWeight(600)
+      .fontColor(D.muted)
+      .width('100%')
+      .padding({ left: 4, top: 4, bottom: 4 })
   }
 }
 
 @ComponentV2
 export struct CapacityPill {
-  @Require @Param variant: FilamentVariant
+  @Param variant: FilamentVariant | undefined = undefined
   @Param capacity: VariantCapacity | undefined = undefined
 
   @Computed
-  get view(): CapacityView { return capacityPresentation(this.variant, this.capacity, Eco.AMS_COMPATIBLE) }
+  get view(): CapacityView {
+    return this.variant ? capacityPresentation(this.variant, this.capacity, Eco.AMS_COMPATIBLE) :
+      { kind: 'unknown', allocatable: false }
+  }
 
   build() {
     if (this.view.kind === 'catalog') {
@@ -180,11 +162,6 @@ export struct CapacityPill {
       StatusPill({ text: $r('app.string.capacity_unknown'), tone: StatusTone.Neutral })
     }
   }
-}
-
-@Builder
-export function capacityPill(variant: FilamentVariant, capacity?: VariantCapacity) {
-  CapacityPill({ variant: variant, capacity: capacity })
 }
 
 @ComponentV2
@@ -223,10 +200,10 @@ export struct SegmentedToggle {
   @Event onSelect: (index: number) => void = () => {}
 
   @Builder
-  segment(index: number, label: ResourceStr) {
+  segment(index: number) {
     Button({ type: ButtonType.Normal }) {
       Row({ space: 4 }) {
-        Text(label).fontSize(D.body).fontWeight(FontWeight.Medium)
+        Text(index === 0 ? this.leftLabel : this.rightLabel).fontSize(D.body).fontWeight(FontWeight.Medium)
           .fontColor(!this.enabledControl ? D.disabledInk : index === this.selectedIndex ? D.brandOn : D.muted)
       }.padding(4)
     }.layoutWeight(1).constraintSize({ minHeight: 40 }).borderRadius(D.pill)
@@ -239,8 +216,8 @@ export struct SegmentedToggle {
 
   build() {
     Row({ space: 4 }) {
-      this.segment(0, this.leftLabel)
-      this.segment(1, this.rightLabel)
+      this.segment(0)
+      this.segment(1)
     }.width('100%').padding(4).backgroundColor(D.neutralTint).borderRadius(D.pill)
   }
 }
@@ -251,6 +228,7 @@ function defaultContent() {}
 // Each SheetPanel owns its scroll view. Clip the entire host (including its header and hit targets).
 @ComponentV2
 export struct HoverSheetHost {
+  @Event dismiss: () => void = () => {}
   @BuilderParam content: () => void = defaultContent
   @Local layout: WindowLayoutState = connectWindowLayout()
 
@@ -258,6 +236,7 @@ export struct HoverSheetHost {
     if (this.studio.hover) {
       Stack({ alignContent: Alignment.TopStart }) {
         Column().width('100%').height('100%').backgroundColor('#66000000').hitTestBehavior(HitTestMode.Block)
+          .onClick(() => this.dismiss())
         Column() {
           this.content()
         }.width('100%').height(this.hoverSheetHeight)
@@ -265,9 +244,9 @@ export struct HoverSheetHost {
           .padding({
             left: this.layout.safeLeftVp,
             right: this.layout.safeRightVp,
-            bottom: this.studio.hover.interactionTop > 0 ? this.layout.safeBottomVp : 0
+            bottom: this.hoverInteractionTop > 0 ? this.layout.safeBottomVp : 0
           })
-          .position({ x: 0, y: this.studio.content.top + this.studio.hover.interactionTop })
+          .position({ x: 0, y: this.studio.content.top + this.hoverInteractionTop })
           .backgroundColor(D.canvas)
           .borderRadius({ topLeft: D.sheetRadius, topRight: D.sheetRadius })
           .border({ width: { top: 0.5 }, color: D.edge, radius: { topLeft: D.sheetRadius, topRight: D.sheetRadius } })
@@ -281,10 +260,11 @@ export struct HoverSheetHost {
           top: this.layout.safeTopVp, bottom: this.layout.safeBottomVp,
           left: this.layout.safeLeftVp, right: this.layout.safeRightVp
         })
-        .backgroundColor(D.canvas).clip(true).hitTestBehavior(HitTestMode.Block)
+        .backgroundColor(D.canvas).clip(true).hitTestBehavior(HitTestMode.Default)
     } else {
       Stack({ alignContent: Alignment.Center }) {
         Column().width('100%').height('100%').backgroundColor('#66000000').hitTestBehavior(HitTestMode.Block)
+          .onClick(() => this.dismiss())
         Column() {
           Column() {
             this.content()
@@ -294,6 +274,7 @@ export struct HoverSheetHost {
             .border({ width: 0.5, color: D.edge, radius: D.sheetRadius })
             .shadow(ShadowStyle.OUTER_DEFAULT_LG).clip(true)
         }.width('100%').height('100%').justifyContent(FlexAlign.Center).alignItems(HorizontalAlign.Center)
+          .hitTestBehavior(HitTestMode.None)
           .padding({
             top: this.layout.safeTopVp + 8, bottom: this.layout.safeBottomVp + 8,
             left: this.layout.safeLeftVp + 16, right: this.layout.safeRightVp + 16
@@ -305,6 +286,11 @@ export struct HoverSheetHost {
   @Computed
   get studio(): StudioLayout {
     return resolveStudioLayout(this.layout.metrics, undefined, UiServices.appearance.fontScale)
+  }
+
+  @Computed
+  get hoverInteractionTop(): number {
+    return this.studio.hover?.interactionTop ?? 0
   }
 
   @Computed

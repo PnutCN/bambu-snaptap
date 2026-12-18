@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { HardwareState, PrinterEcosystem as Eco, TagChipFamily, TagAction, canAllocate } from './UiModels'
+import { HardwareState, PrinterEcosystem as Eco, TagChipFamily, TagAction, canAllocate, isProtocolVariantSupported } from './UiModels'
 import type { AppSettings, FilamentVariant, SpoolRecord, UnifiedDecodedTag, VariantCapacity } from './UiModels'
 import { searchText } from './CatalogData'
 import { WritePhase as Phase } from '../app/WriteSession'
 import type { WriteSessionView } from '../app/WriteSession'
-import { ecosystemMetadata } from '../nfc/PrinterEcosystem'
+import { ecosystemMetadata, ecosystems } from '../nfc/PrinterEcosystem'
 
 export interface FilamentNames {
   primary: string
@@ -144,16 +144,17 @@ export function adjustedRemaining(weight: number, remaining: number, next: numbe
   return remaining === weight ? next : Math.max(0, Math.min(remaining, next))
 }
 
-export type WriteBlock = 'none' | 'settings' | 'legacy' | 'hardware' | 'readOnly' | 'catalog' | 'capacity' | 'single' | 'full'
+export type WriteBlock = 'none' | 'settings' | 'legacy' | 'hardware' | 'readOnly' | 'material' | 'catalog' | 'capacity' | 'single' | 'full'
 
 export function writeBlock(settings: AppSettings, hardware: HardwareState, variant: FilamentVariant,
   cap: VariantCapacity | undefined, count: number, continuing: boolean): WriteBlock {
   const eco = settings.selectedEcosystemId
   if (ecosystemMetadata(eco).isReadOnlyOnStockFirmware) return 'readOnly'
+  if (!continuing && !isProtocolVariantSupported(eco, variant)) return 'material'
   if (hardwareStatus(hardware, eco) !== HardwareState.Ready) return 'hardware'
   if (continuing) return 'none'
-  if (settings.cuidAccessMode === 'FULL_LOCK_07878F') return 'legacy'
   if (eco !== Eco.AMS_COMPATIBLE) return 'none'
+  if (settings.cuidAccessMode === 'FULL_LOCK_07878F') return 'legacy'
   const view = capacityPresentation(variant, cap, eco)
   if (view.kind === 'catalog') return 'catalog'
   if (view.kind === 'unknown') return 'capacity'
@@ -173,9 +174,13 @@ export function canSubmitPhase(phase: Phase, overwrite: string, confirmed?: stri
 
 export function allowManagement(tag: UnifiedDecodedTag, settings: AppSettings, action: TagAction): boolean {
   if (action === TagAction.Backup) return true
-  return tag.ecosystem === Eco.AMS_COMPATIBLE && settings.selectedEcosystemId === tag.ecosystem &&
-    settings.cuidAccessMode !== 'FULL_LOCK_07878F' && settings.tagType === 'CUID' &&
-    !tag.isReadOnlyStockSignature && (action === TagAction.Wipe ? tag.canWipeCuid === true : tag.canRestoreCuid === true)
+  if (tag.ecosystem !== Eco.AMS_COMPATIBLE || settings.selectedEcosystemId !== tag.ecosystem ||
+    tag.isReadOnlyStockSignature) return false
+  if (action === TagAction.Restore && tag.needsSector0RollbackRecovery === true && tag.canRestoreCuid === true) {
+    return true
+  }
+  return settings.cuidAccessMode !== 'FULL_LOCK_07878F' && settings.tagType === 'CUID' &&
+    (action === TagAction.Wipe ? tag.canWipeCuid === true : tag.canRestoreCuid === true)
 }
 
 export function sectorGridAvailable(tag: UnifiedDecodedTag): boolean {
@@ -188,11 +193,84 @@ export function sectorKind(raw: string): string {
   return ['878787', '8F0787', 'FF0780', '07878F', 'LOCKED'].includes(code) ? code : 'UNKNOWN'
 }
 
+const VALID_MANUAL_ECOSYSTEMS: string[] = ecosystems.map((e: Eco): string => e)
+
+export interface ParsedManualRows {
+  records: SpoolRecord[]
+  preservedRaw: string[]
+}
+
+export function isValidManualSpoolRecord(raw: Object | null | undefined): boolean {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false
+  const r = raw as SpoolRecord
+  if (typeof r.spoolId !== 'string' || !r.spoolId.startsWith('manual-') || r.spoolId.length <= 'manual-'.length) return false
+  if (typeof r.protocolId !== 'string' || !VALID_MANUAL_ECOSYSTEMS.includes(r.protocolId)) return false
+  if (typeof r.variantId !== 'string') return false
+  if (typeof r.material !== 'string') return false
+  if (typeof r.colorHex !== 'string') return false
+  if (typeof r.createdAt !== 'number' || !Number.isFinite(r.createdAt) || r.createdAt < 0) return false
+  if (typeof r.spoolWeightG !== 'number' || !Number.isFinite(r.spoolWeightG) || r.spoolWeightG < 0) return false
+  if (r.status !== 'ACTIVE' && r.status !== 'EMPTY') return false
+  if (r.category !== undefined && typeof r.category !== 'string') return false
+  if (r.accessMode !== undefined && typeof r.accessMode !== 'string') return false
+  if (r.emptiedAt !== undefined && r.emptiedAt !== null &&
+    (typeof r.emptiedAt !== 'number' || !Number.isFinite(r.emptiedAt) || r.emptiedAt < 0)) return false
+  if (r.note !== undefined && r.note !== null && typeof r.note !== 'string') return false
+  if (r.pendingUids !== undefined && r.pendingUids !== '') return false
+  if (r.writtenUids !== undefined &&
+    (!Array.isArray(r.writtenUids) || !r.writtenUids.every((u: string): boolean => typeof u === 'string'))) return false
+  if (r.remainingWeightG !== undefined &&
+    (typeof r.remainingWeightG !== 'number' || !Number.isFinite(r.remainingWeightG) || r.remainingWeightG < 0)) return false
+  if (r.tagCount !== undefined &&
+    (typeof r.tagCount !== 'number' || !Number.isInteger(r.tagCount) || r.tagCount < 0)) return false
+  return true
+}
+
+export function parseManualSpoolRows(rows: string[], catalog: FilamentVariant[]): ParsedManualRows {
+  const records: SpoolRecord[] = []
+  const preservedRaw: string[] = []
+  const seen = new Set<string>()
+  for (const s of rows) {
+    try {
+      const parsedObj = JSON.parse(s) as Object | null
+      if (!isValidManualSpoolRecord(parsedObj)) {
+        preservedRaw.push(s)
+        continue
+      }
+      const r = parsedObj as SpoolRecord
+      if (seen.has(r.spoolId)) {
+        preservedRaw.push(s)
+        continue
+      }
+      if (!r.category) r.category = catalog.find((v: FilamentVariant) => v.id === r.variantId)?.category ?? ''
+      if (r.accessMode === undefined) r.accessMode = ''
+      if (r.emptiedAt === undefined) r.emptiedAt = null
+      if (r.note === undefined) r.note = null
+      if (r.tagCount === undefined) r.tagCount = 0
+      seen.add(r.spoolId)
+      records.push(r)
+    } catch {
+      preservedRaw.push(s)
+    }
+  }
+  return { records: records, preservedRaw: preservedRaw }
+}
+
 export function matchesSpool(r: SpoolRecord, variant: FilamentVariant | undefined, protocolName: string, query: string): boolean {
   const q = query.trim().toLowerCase()
   if (!q) return true
-  return [r.category, r.material, r.variantId, r.protocolId, protocolName, r.note ?? '',
-    r.writtenUids?.join(' ') ?? '', variant ? searchText(variant) : ''].join(' ').toLowerCase().includes(q)
+  const writtenUids = Array.isArray(r.writtenUids) ?
+    r.writtenUids.filter((u: string): boolean => typeof u === 'string').join(' ') : ''
+  return [
+    typeof r.category === 'string' ? r.category : '',
+    typeof r.material === 'string' ? r.material : '',
+    typeof r.variantId === 'string' ? r.variantId : '',
+    typeof r.protocolId === 'string' ? r.protocolId : '',
+    protocolName,
+    typeof r.note === 'string' ? r.note : '',
+    writtenUids,
+    variant ? searchText(variant) : ''
+  ].join(' ').toLowerCase().includes(q)
 }
 
 export function formattedGrams(value: number): string {
@@ -205,6 +283,7 @@ export interface PendingTag {
 }
 
 export function pendingTags(raw: string): PendingTag[] {
+  if (typeof raw !== 'string' || !raw.trim()) return []
   return raw.split(',').map((part: string): PendingTag => {
     const fields = part.trim().split(' …')
     return { state: fields[0], suffix: /^[0-9a-fA-F]{4}$/.test(fields[1] ?? '') ? fields[1] : '' }

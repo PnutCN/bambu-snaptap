@@ -250,7 +250,7 @@
     },
     {
       "name": "inspect_hint",
-      "value": "Choose a spool ecosystem, tap Inspect, then hold the filament tag against the back of your phone."
+      "value": "Choose a spool ecosystem, then hold the filament tag against the back of your phone to read automatically."
     },
     {
       "name": "hold_tag",
@@ -966,7 +966,7 @@
     },
     {
       "name": "inspect_steps",
-      "value": "1. Select the ecosystem that matches your tag.\n2. Tap Scan, then hold the tag near the phone until reading finishes."
+      "value": "1. Select the ecosystem that matches your tag.\n2. Hold the tag near the back of your phone until reading finishes."
     },
     {
       "name": "nfc_ready",
@@ -1390,7 +1390,7 @@
     },
     {
       "name": "inspector_stage_hint",
-      "value": "Tap to start, then hold the tag near the back of the phone."
+      "value": "Hold a spool tag near the back of your phone to read automatically."
     },
     {
       "name": "inspector_capability",
@@ -1819,6 +1819,170 @@
     {
       "name": "catalog_capacity_fallback",
       "value": "Availability is pending. “With data” means the catalog has records, but allocation counts are still unknown."
+    },
+    {
+      "name": "inspector_live_ready",
+      "value": "NFC listening"
+    },
+    {
+      "name": "inspector_live_next",
+      "value": "Tap another tag anytime to inspect it"
+    },
+    {
+      "name": "inspector_reading",
+      "value": "Reading tag…"
+    },
+    {
+      "name": "inspector_retry_listen",
+      "value": "Restart NFC listening"
+    },
+    {
+      "name": "write_read_only_block0_safe",
+      "value": "Block 0 is read-only (stock or locked FUID tag). Aborted safely and rolled back without damage."
+    },
+    {
+      "name": "snap_shutter_previous_frame",
+      "value": "Using previous frame match"
+    },
+    {
+      "name": "snap_shutter_retry",
+      "value": "Capture failed — tap shutter to retry"
+    },
+    {
+      "name": "write_read_only_block0_rollback_failed",
+      "value": "Block 0 is read-only and Sector 0 access bits could not be restored yet. Do NOT load into AMS — retap the original tag to restore Sector 0."
+    },
+    {
+      "name": "write_rollback_recovery_hint",
+      "value": "Original tag ending in %s still needs Sector 0 access-bit recovery. Do NOT load into AMS — retap the same tag to restore Sector 0 only."
+    },
+    {
+      "name": "write_rollback_recovery_action",
+      "value": "Restore Sector 0 access"
+    },
+    {
+      "name": "inspector_wipe_verify_pending",
+      "value": "New UID could not be confirmed after erase. The old UID stays reserved — tap the same tag again to verify."
+    },
+    {
+      "name": "inspector_wipe_verify_banner",
+      "value": "Pending erase verification (previous ID …%s). Retap the tag to confirm its new UID."
+    },
+    {
+      "name": "inspector_wipe_verify_action",
+      "value": "Retap to verify erase"
+    },
+    {
+      "name": "inspector_match_ambiguous",
+      "value": "%d possible variants"
+    },
+    {
+      "name": "inspector_match_conflict",
+      "value": "Tag data conflicts with catalog"
+    },
+    {
+      "name": "inspector_match_manual_hint",
+      "value": "Catalog variant could not be uniquely determined. Choose the variant manually in the catalog."
+    },
+    {
+      "name": "inspector_choose_manual",
+      "value": "Choose variant manually"
+    },
+    {
+      "name": "inspector_manage_committing",
+      "value": "Writing or verifying tag — keep the tag steady…"
+    },
+    {
+      "name": "write_material_unsupported",
+      "value": "QIDI Box does not support an exact material code for this filament. Switch ecosystems or log locally."
+    },
+    {
+      "name": "inspector_probe_classic",
+      "value": "Re-check Classic hardware"
+    },
+    {
+      "name": "inspector_probing_classic",
+      "value": "Probing MIFARE Classic — hold a 1K tag near the phone…"
+    },
+    {
+      "name": "inspector_partial_read_badge",
+      "value": "Partial read · %d/16 sectors"
+    },
+    {
+      "name": "inspector_partial_read_warning",
+      "value": "Some data blocks could not be read; unreadable blocks are zero-filled. Backups are marked partial and must not be used as full images."
+    },
+    {
+      "name": "inspector_backup_partial",
+      "value": "Save partial backup"
+    },
+    {
+      "name": "inspector_backup_partial_done",
+      "value": "Partial backup saved (incomplete image)"
+    },
+    {
+      "name": "inspector_partial_backup_pill",
+      "value": "Partial"
+    },
+    {
+      "name": "ledger_wipe_pending",
+      "value": "Erase pending"
+    },
+    {
+      "name": "ledger_rollback_pending",
+      "value": "Sector 0 recovery"
+    },
+    {
+      "name": "ledger_recovery_blocks_empty",
+      "value": "Finish pending erase verification or Sector 0 recovery in Inspector before marking this spool empty."
+    },
+    {
+      "name": "inspector_wipe_pending_count",
+      "value": "%d pending erase verifications"
+    },
+    {
+      "name": "inspector_wipe_ledger_retry_banner",
+      "value": "Tag ending in %s is confirmed blank; only local ledger settlement remains (no retap needed)."
+    },
+    {
+      "name": "inspector_wipe_ledger_retry_action",
+      "value": "Retry ledger update"
+    },
+    {
+      "name": "inspector_partial_read_blocks_badge",
+      "value": "Partial read · %1$d/48 blocks (%2$d/16 complete sectors)"
+    },
+    {
+      "name": "inspector_acl_unknown_badge",
+      "value": "ACL unknown"
+    },
+    {
+      "name": "inspector_acl_unknown_full_data_notice",
+      "value": "Trailer access bits could not be parsed for some sectors, but all 48 data blocks were read intact (no zero-fill)."
+    },
+    {
+      "name": "inspector_acl_unknown_pill",
+      "value": "ACL unknown"
+    },
+    {
+      "name": "inspector_backup_acl_unknown_done",
+      "value": "Full data backup saved (some ACL bits unknown)"
+    },
+    {
+      "name": "inspector_wipe_legacy_review_banner",
+      "value": "Legacy pending erase reminder (ID …%s) lacks allocation identity and cannot auto-reclaim. Review your ledger, then dismiss this reminder (ledger records stay unchanged)."
+    },
+    {
+      "name": "inspector_wipe_legacy_dismiss_action",
+      "value": "Dismiss legacy notice"
+    },
+    {
+      "name": "inspector_wipe_legacy_dismissed",
+      "value": "Legacy reminder dismissed (ledger unchanged)"
+    },
+    {
+      "name": "ledger_wipe_review",
+      "value": "Legacy erase review"
     }
   ]
 }

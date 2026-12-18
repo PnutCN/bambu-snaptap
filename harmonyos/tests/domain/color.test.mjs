@@ -125,3 +125,238 @@ test('odd/even center sampling stays within one source pixel with padded BGRA ro
   }
   assert.throws(() => unpackBgra(new Uint8Array(8),2,2,8))
 })
+
+import { CameraPreview, centerRgb, centerSwatch, computeGlareRatio } from '../../entry/src/main/ets/vision/CoreVisionOcrService.ets'
+import { deviceInfo, display, image } from './stage-kits.mjs'
+
+test('immutable API 15 Surface PixelMap avoids in-place rotateSync/convertPixelFormat and never leaks buffers', async t => {
+  const prevSdk = deviceInfo.sdkApiVersion
+  const prevCreate = image.createPixelMap
+  const prevFromSurface = image.createPixelMapFromSurface
+  deviceInfo.sdkApiVersion = 15
+  t.after(() => {
+    deviceInfo.sdkApiVersion = prevSdk
+    if (prevCreate === undefined) delete image.createPixelMap
+    else image.createPixelMap = prevCreate
+    if (prevFromSurface === undefined) delete image.createPixelMapFromSurface
+    else image.createPixelMapFromSurface = prevFromSurface
+  })
+
+  // Case 1: immutable surface PixelMap (isEditable === false) rotated safely via mutable RGBA copy
+  const preview = new CameraPreview()
+  preview.size = { width: 1280, height: 720 }
+  preview.activePreviewRotation = 90
+  let surfaceReleased = 0
+  let mutableRotated = 0
+  let mutableReleased = 0
+  const immutableSurface = {
+    isEditable: false,
+    async getImageInfo() { return { size: { width: 1280, height: 720 }, pixelFormat: image.PixelMapFormat.RGBA_8888 } },
+    rotateSync() { throw new Error('immutable surface must not be rotated in-place') },
+    async readPixels({ pixels, stride, region }) {
+      assert.equal(stride, 1280 * 4)
+      assert.deepEqual(region, { x: 0, y: 0, size: { width: 1280, height: 720 } })
+      assert.equal(pixels.byteLength, 1280 * 720 * 4)
+    },
+    async release() { surfaceReleased++ }
+  }
+  const mutableCopy = {
+    isEditable: true,
+    async getImageInfo() { return { size: { width: 720, height: 1280 }, pixelFormat: image.PixelMapFormat.RGBA_8888 } },
+    rotateSync(angle) { assert.equal(angle, 90); mutableRotated++ },
+    async release() { mutableReleased++ }
+  }
+  image.createPixelMapFromSurface = async () => immutableSurface
+  image.createPixelMap = async (_buf, opts) => {
+    assert.equal(opts.editable, true)
+    // Per ImageKit PixelMap.readPixels spec, non-YUV area reads always produce BGRA_8888 even for RGBA_8888 sources.
+    assert.equal(opts.srcPixelFormat, image.PixelMapFormat.BGRA_8888)
+    assert.equal(opts.pixelFormat, image.PixelMapFormat.RGBA_8888)
+    return mutableCopy
+  }
+  const rotated = await preview.frame(720, 1280, false)
+  assert.equal(rotated, mutableCopy)
+  assert.equal(mutableRotated, 1)
+  assert.equal(surfaceReleased, 1)
+  assert.equal(mutableReleased, 0)
+
+  // Case 1b: OCR crop of an RGBA_8888 frame also passes srcPixelFormat: BGRA_8888 (never swapping R/B)
+  preview.activePreviewRotation = 0
+  let rgbaCropped = false
+  image.createPixelMapFromSurface = async () => ({
+    isEditable: true,
+    async getImageInfo() { return { size: { width: 1280, height: 720 }, pixelFormat: image.PixelMapFormat.RGBA_8888 } },
+    async readPixels() {},
+    async release() {}
+  })
+  image.createPixelMap = async (_buf, opts) => {
+    assert.equal(opts.srcPixelFormat, image.PixelMapFormat.BGRA_8888)
+    assert.equal(opts.pixelFormat, image.PixelMapFormat.RGBA_8888)
+    rgbaCropped = true
+    return { async release() {} }
+  }
+  await (await preview.frame(720, 720, true)).release()
+  assert.equal(rgbaCropped, true)
+
+  // Case 2: immutable non-RGBA (NV21 = 8) surface PixelMap avoids in-place convertPixelFormat
+  preview.activePreviewRotation = 0
+  let nv21Released = 0
+  let bufferRead = false
+  const immutableNv21 = {
+    isEditable: false,
+    async getImageInfo() { return { size: { width: 64, height: 64 }, pixelFormat: 8 } },
+    getPixelBytesNumber() { return 64 * 64 * 3 / 2 },
+    async readPixelsToBuffer(buf) { assert.equal(buf.byteLength, 64 * 64 * 3 / 2); bufferRead = true },
+    async convertPixelFormat() { throw new Error('immutable NV21 must not convert in-place') },
+    async release() { nv21Released++ }
+  }
+  const convertedRgba = {
+    isEditable: true,
+    async getImageInfo() { return { size: { width: 64, height: 64 }, pixelFormat: image.PixelMapFormat.RGBA_8888 } },
+    async release() {}
+  }
+  image.createPixelMapFromSurface = async () => immutableNv21
+  image.createPixelMap = async (_buf, opts) => {
+    assert.equal(opts.editable, true)
+    assert.equal(opts.srcPixelFormat, 8)
+    assert.equal(opts.pixelFormat, image.PixelMapFormat.RGBA_8888)
+    return convertedRgba
+  }
+  const nonOcr = await preview.frame(64, 64, false)
+  assert.equal(nonOcr, convertedRgba)
+  assert.equal(bufferRead, true)
+  assert.equal(nv21Released, 1)
+
+  // Case 2b (F05): Failed YUV (NV21/NV12) conversion MUST fail cleanly and NEVER fall back to readPixels/BGRA
+  for (const yuvFmt of [8, 9]) {
+    let yuvAreaReads = 0
+    let yuvFailedReleased = 0
+    image.createPixelMapFromSurface = async () => ({
+      isEditable: false,
+      async getImageInfo() { return { size: { width: 64, height: 64 }, pixelFormat: yuvFmt } },
+      getPixelBytesNumber() { return 64 * 64 * 3 / 2 },
+      async readPixelsToBuffer() {},
+      async readPixels() { yuvAreaReads++ },
+      async release() { yuvFailedReleased++ }
+    })
+    image.createPixelMap = async () => { throw new Error('yuv unsupported') }
+    await assert.rejects(preview.frame(64, 64, false), /Frame conversion failed/)
+    assert.equal(yuvAreaReads, 0)
+    assert.equal(yuvFailedReleased, 1)
+  }
+
+  // Case 3: releasing source after creating OCR rgba crop does not leak rgba even if source.release() rejects
+  let ocrRgbaReleased = 0
+  const bgraSource = {
+    isEditable: false,
+    async getImageInfo() { return { size: { width: 1280, height: 720 }, pixelFormat: image.PixelMapFormat.BGRA_8888 } },
+    async readPixels() {},
+    async release() { throw new Error('surface already detached') }
+  }
+  const ocrRgba = {
+    async release() { ocrRgbaReleased++ }
+  }
+  image.createPixelMapFromSurface = async () => bgraSource
+  image.createPixelMap = async () => ocrRgba
+  const cropped = await preview.frame(720, 720, true)
+  assert.equal(cropped, ocrRgba)
+  assert.equal(ocrRgbaReleased, 0)
+
+  // Case 4: rotateSync failure on copied mutable PixelMap releases both mutable and source maps
+  preview.activePreviewRotation = 90
+  let failingSourceReleased = 0
+  let failingMutableReleased = 0
+  image.createPixelMapFromSurface = async () => ({
+    isEditable: false,
+    async getImageInfo() { return { size: { width: 1280, height: 720 }, pixelFormat: image.PixelMapFormat.RGBA_8888 } },
+    async readPixels() {},
+    async release() { failingSourceReleased++ }
+  })
+  image.createPixelMap = async () => ({
+    isEditable: true,
+    rotateSync() { throw new Error('gpu rotate failed') },
+    async release() { failingMutableReleased++ }
+  })
+  await assert.rejects(preview.frame(720, 1280, false), /Invalid preview orientation/)
+  assert.equal(failingMutableReleased, 1)
+  assert.equal(failingSourceReleased, 1)
+})
+
+test('CameraPreview honors window displayId and invalidates cached rotation across fold transitions', t => {
+  const preview = new CameraPreview()
+  const queriedDisplayIds = []
+  const previewCalls = []
+  const rotationsByDisplay = new Map([[0, 0], [2, 1]])
+  t.mock.method(display, 'getDisplayByIdSync', id => {
+    queriedDisplayIds.push(id)
+    return { rotation: rotationsByDisplay.get(id) ?? 0 }
+  })
+  preview.preview = {
+    getPreviewRotation(deg) { previewCalls.push(deg); return (90 + deg) % 360 },
+    setPreviewRotation() {}
+  }
+  assert.equal(preview.syncPreviewRotation(0), true)
+  assert.equal(preview.syncPreviewRotation(0), true)
+  assert.deepEqual(previewCalls, [0])
+  // Switching active window displayId (e.g. cover <-> inner screen) re-syncs even if rotation stayed 0
+  rotationsByDisplay.set(2, 0)
+  assert.equal(preview.syncPreviewRotation(2), true)
+  assert.deepEqual(previewCalls, [0, 0])
+  assert.deepEqual(queriedDisplayIds, [0, 0, 2])
+  // Fold display-mode invalidation forces re-query even when displayId and rotation stay identical
+  preview.invalidatePreviewRotation()
+  assert.equal(preview.syncPreviewRotation(2), true)
+  assert.deepEqual(previewCalls, [0, 0, 0])
+})
+
+test('F05: centerSwatch and centerRgb always unpack BGRA readPixels without R/B swap for RGBA_8888 and BGRA_8888, and reject raw YUV', async () => {
+  const makeFrame = (pixelFn, fmt) => ({
+    async getImageInfo() { return { size: { width: 48, height: 48 }, pixelFormat: fmt } },
+    async readPixels({ pixels }) {
+      const out = new Uint8Array(pixels)
+      for (let i = 0; i < 48 * 48; i++) out.set(pixelFn(i), i * 4)
+    }
+  })
+
+  // E5 repro: raw BGRA bytes [B=15, G=30, R=210, A=255] MUST yield { r: 210, g: 30, b: 15 } under BOTH BGRA_8888 and RGBA_8888
+  for (const fmt of [image.PixelMapFormat.BGRA_8888, image.PixelMapFormat.RGBA_8888]) {
+    const redBgraFrame = makeFrame(() => [15, 30, 210, 255], fmt)
+    const swatch = await centerSwatch(redBgraFrame)
+    assert.deepEqual(swatch.rgb, { r: 210, g: 30, b: 15 })
+    assert.equal(swatch.highGlareRatio, false)
+    assert.deepEqual(await centerRgb(redBgraFrame), { r: 210, g: 30, b: 15 })
+  }
+
+  // Raw YUV PixelMap passed directly to centerSwatch/centerRgb must reject cleanly without reading YUV bytes as BGRA
+  for (const yuvFmt of [8, 9]) {
+    let readCalled = false
+    const yuvFrame = {
+      async getImageInfo() { return { size: { width: 48, height: 48 }, pixelFormat: yuvFmt } },
+      async readPixels() { readCalled = true }
+    }
+    await assert.rejects(centerSwatch(yuvFrame), /YUV/)
+    await assert.rejects(centerRgb(yuvFrame), /YUV/)
+    assert.equal(readCalled, false)
+  }
+
+  // 25% specular highlight on Marine Blue (BGRA: [B=191, G=120, R=0, A=255]) triggers highGlareRatio (> 0.15) while retaining blue RGB
+  const glareFrame = makeFrame(i => i % 4 === 0 ? [255, 255, 255, 255] : [191, 120, 0, 255], image.PixelMapFormat.RGBA_8888)
+  const glareSample = await centerSwatch(glareFrame)
+  assert.deepEqual(glareSample.rgb, { r: 0, g: 120, b: 191 })
+  assert.ok(glareSample.glareRatio > 0.20)
+  assert.equal(glareSample.highGlareRatio, true)
+  assert.deepEqual(await centerRgb(glareFrame), { r: 0, g: 120, b: 191 })
+
+  // True white filament (> 80% neutral white) is NOT flagged as glare
+  const whiteSample = await centerSwatch(makeFrame(() => [255, 255, 255, 255], image.PixelMapFormat.RGBA_8888))
+  assert.deepEqual(whiteSample.rgb, { r: 255, g: 255, b: 255 })
+  assert.equal(whiteSample.glareRatio, 0)
+  assert.equal(whiteSample.highGlareRatio, false)
+
+  // Low glare (10%) remains below the 0.15 threshold
+  const cleanBytes = new Uint8Array(48 * 48 * 4)
+  for (let i = 0; i < 48 * 48; i++) {
+    cleanBytes.set(i % 10 === 0 ? [255, 255, 255, 255] : [15, 120, 200, 255], i * 4)
+  }
+  assert.ok(computeGlareRatio(cleanBytes, 48, 48, 24) <= 0.15)
+})

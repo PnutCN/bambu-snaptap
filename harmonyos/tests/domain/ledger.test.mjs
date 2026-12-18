@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { relationalStore, preferences } from '@kit.ArkData'
 import { fixture } from './fixtures.mjs'
 import { InMemorySettingsStore, HarmonyPreferencesSettingsStore,
   defaultSettings } from '../../entry/src/main/ets/domain/SettingsModels.ets'
@@ -170,4 +171,102 @@ test('Manual spool migration preserves old rows once in separate preferences', a
   await store.migrateManualRecords(ctx)
   assert.deepEqual(ctx.stores.get('spool_manual_records').get('manual'), rows)
   assert.equal(ctx.values.has('manual'), false)
+})
+
+test('F10: Corrupt or schema-invalid write_sessions payload is flagged as corruptSession and preserved verbatim on disk', async t => {
+  const badPayloads = [
+    '{corrupt',
+    '{"sessionId":"partial"}',
+    '{"sessionId":"partial","acknowledged":"false"}',
+    JSON.stringify({
+      sessionId: 's1', operationId: 's1-1', allocationRef: 'wrong-id',
+      sideIndex: 1, totalSides: 1, phase: 'Idle', catalogVersion: 'abc', serial: '1',
+      params: {
+        sourceTab: 0, variantId: 'v1', ecosystemId: 'ams_compatible',
+        tagType: 'FUID', cuidAccessMode: 'REUSABLE_8F0787', dualTag: false, spoolWeightG: 1000
+      }
+    }),
+    JSON.stringify({
+      sessionId: 's1', operationId: 's1-1', allocationRef: 'WILL_MATCH',
+      sideIndex: 1, totalSides: 1, phase: 'NotAPhase', catalogVersion: 'abc', serial: '1',
+      params: {
+        sourceTab: 0, variantId: 'v1', ecosystemId: 'ams_compatible',
+        tagType: 'FUID', cuidAccessMode: 'REUSABLE_8F0787', dualTag: false, spoolWeightG: 1000
+      }
+    })
+  ]
+  for (const raw of badPayloads) {
+    const ctx = {}
+    t.after(() => ctx.db?.close())
+    const ledger = new HarmonyRdbSpoolLedger(ctx)
+    const alloc = new UidAllocator(ledger)
+    const plan = await alloc.planAndReserveSpool(fixture(pair), 1)
+    const payload = raw.replace('WILL_MATCH', plan.spoolId)
+    ctx.db.prepare('INSERT OR REPLACE INTO write_sessions (spoolId, payload) VALUES (?, ?)').run(plan.spoolId, payload)
+    const rows = await ledger.listSpools()
+    assert.equal(rows.length, 1, payload)
+    assert.equal(rows[0].spool.spoolId, plan.spoolId, payload)
+    assert.equal(rows[0].session, undefined, payload)
+    assert.equal(rows[0].corruptSession, true, payload)
+    // Unrelated edits must NEVER overwrite or delete the raw corrupt session row.
+    assert.equal(await ledger.updateNote(plan.spoolId, 'kept'), true, payload)
+    const stored = ctx.db.prepare('SELECT payload FROM write_sessions WHERE spoolId = ?').get(plan.spoolId)
+    assert.equal(stored.payload, payload, payload)
+  }
+})
+
+test('HarmonyRdbSpoolLedger and HarmonyPreferencesSettingsStore clear rejected open promises on retry', async t => {
+  const ctx = {}
+  t.after(() => ctx.db?.close())
+  let rdbAttempts = 0
+  const realRdb = relationalStore.getRdbStore
+  t.mock.method(relationalStore, 'getRdbStore', async (c, cfg) => {
+    if (++rdbAttempts === 1) throw new Error('Transient RDB lock')
+    return realRdb.call(relationalStore, c, cfg)
+  })
+  const ledger = new HarmonyRdbSpoolLedger(ctx)
+  await assert.rejects(ledger.listSpools(), /Transient RDB lock/)
+  assert.deepEqual(await ledger.listSpools(), [])
+  assert.equal(rdbAttempts, 2)
+
+  let prefAttempts = 0
+  const realPrefs = preferences.getPreferences
+  t.mock.method(preferences, 'getPreferences', async (c, opt) => {
+    if (++prefAttempts === 1) throw new Error('Transient prefs failure')
+    return realPrefs.call(preferences, c, opt)
+  })
+  const settingsStore = new HarmonyPreferencesSettingsStore(ctx)
+  await assert.rejects(settingsStore.getSettings(), /Unable to read settings/)
+  assert.deepEqual(await settingsStore.getSettings(), defaultSettings())
+  assert.equal(prefAttempts, 2)
+})
+
+test('R09: markTagWritten rejects fractional/overflow/invalid timestamps and loadLedger flags tagType mismatch on acknowledged sessions', async t => {
+  const ctx = {}
+  t.after(() => ctx.db?.close())
+  const ledger = new HarmonyRdbSpoolLedger(ctx)
+  const alloc = new UidAllocator(ledger)
+  const plan = await alloc.planAndReserveSpool(fixture(pair), 1, '8F0787', { tagType: 'CUID' })
+  assert.equal(plan.kind, 'READY')
+  for (const badTs of [0, -1, 0.5, 1e70, Number.NaN, Number.POSITIVE_INFINITY, 'invalid']) {
+    assert.equal(await ledger.markTagWritten(plan.spoolId, 1, badTs), false, String(badTs))
+  }
+  const stillReserved = (await ledger.listSpools())[0]
+  assert.equal(stillReserved.allocations[0].state, 'RESERVED')
+  assert.equal(stillReserved.allocations[0].writtenAt, null)
+
+  // Seed an acknowledged write_sessions payload whose params.tagType disagrees with parent spool_details.tagType ('CUID').
+  const mismatchedPayload = JSON.stringify({
+    sessionId: 's-ack', operationId: 's-ack-1', allocationRef: plan.spoolId, sideIndex: 1, totalSides: 1,
+    catalogVersion: 'v1', serial: '1', phase: 'SafetyStopped', acknowledged: true,
+    params: {
+      sourceTab: 0, variantId: 'PLA/Basic/Black', ecosystemId: 'AMS_COMPATIBLE',
+      tagType: 'FUID', cuidAccessMode: 'REUSABLE_8F0787', dualTag: false, spoolWeightG: 1000
+    }
+  })
+  ctx.db.prepare('INSERT OR REPLACE INTO write_sessions (spoolId, payload) VALUES (?, ?)').run(plan.spoolId, mismatchedPayload)
+  const loaded = await ledger.listSpools()
+  assert.equal(loaded[0].corruptSession, true)
+  assert.equal(loaded[0].session, undefined)
+  assert.equal(ctx.db.prepare('SELECT payload FROM write_sessions WHERE spoolId = ?').get(plan.spoolId).payload, mismatchedPayload)
 })

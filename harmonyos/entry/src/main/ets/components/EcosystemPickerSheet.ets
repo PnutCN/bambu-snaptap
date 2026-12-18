@@ -3,7 +3,7 @@ import { PrinterEcosystem as Eco, HardwareState } from './UiModels'
 import { chipLabel, capability, Protocol, protocols } from './Ecosystems'
 import { hardwareStatus } from './StudioPresentation'
 import { hardwareLabel } from './NfcHardwareGuardBanner'
-import { sectionHeader, SheetPanel, StatusPill, StatusTone } from './Shared'
+import { SectionHeader, SheetPanel, StatusPill, StatusTone } from './Shared'
 import { Glyph, StudioGlyph } from './StudioGlyph'
 import { HarmonyDesignTokens as D } from '../theme/HarmonyDesignTokens'
 
@@ -19,7 +19,7 @@ export struct EcosystemPickerSheet {
   @Builder
   group(open: boolean) {
     Column({ space: 8 }) {
-      sectionHeader(open ? $r('app.string.open_standards') : $r('app.string.printer_ecosystems'))
+      SectionHeader({ text: open ? $r('app.string.open_standards') : $r('app.string.printer_ecosystems') })
       Column() {
         ForEach(protocols.filter((p: Protocol) => p.open === open), (p: Protocol, idx: number) => {
           if (idx > 0) {

@@ -62,11 +62,16 @@ export class Iso15693NdefCodec {
       'Invalid memory size'
     )
     check((before[0] !== 225 && before[0] !== 226) || (before[1] & 3) === 0, 'Read-only Type 5 tag')
+    let wrote = false
     for (let i = g.blockCount - 1; i >= 0; i--) {
       const j = i * g.blockSize,
         b = after.slice(j, j + g.blockSize)
-      if (!equal(before.subarray(j, j + b.length), b)) await io.writeSingleBlock(i, b)
+      if (!equal(before.subarray(j, j + b.length), b)) {
+        await io.writeSingleBlock(i, b)
+        wrote = true
+      }
     }
+    if (!wrote) await io.writeSingleBlock(0, after.slice(0, g.blockSize))
     check(equal(after, await Iso15693NdefCodec.readAllMemory(io)), 'Type 5 verification failed')
   }
 }

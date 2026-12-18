@@ -93,3 +93,28 @@ For byte parity, run from the project root with the Android SDK, JDK 17, Node 24
 - [ ] 为每个发布版本提供与二进制对应的完整源码、构建脚本、依赖说明及必要安装信息，验证下载路径和商店条款。 / Publish the matching complete source, build scripts, dependency notes and required installation information. Check availability and store terms.
 - [ ] 应用与 RFID Library 使用 GPL-3.0，BambuStudio 色卡来源标注 AGPL-3.0。核对包内 `rfid/UPSTREAM_NOTICE.txt` 记录的上游提交和数据转换脚本 `scripts/sync_rfid_library.py`，确认 `rfid/LICENSE-RFID-LIBRARY-GPLv3.txt` 与 `LICENSE-BambuStudio-AGPLv3.txt` 全文均可离线查看。后者取自 [BambuStudio 2273faba 的 LICENSE](https://github.com/bambulab/BambuStudio/blob/2273faba1db5df289d62bb06884547c632bb9768/LICENSE)，上游版本变更时复核。 / Check the GPL-3.0 app and RFID Library notices separately from the AGPL-3.0 BambuStudio catalog notice. Match source revisions to the packaged notice and conversion script. Confirm both license texts are available offline.
 - [ ] 核对 [RFID Library](https://github.com/queengooborg/Bambu-Lab-RFID-Library) 与 [BambuStudio](https://github.com/bambulab/BambuStudio) 的来源、版本及各自 GPL-3.0、AGPL-3.0 义务，随包保留上游声明并提供相应许可和源码。 / Record dataset revisions, retain attribution, and provide applicable licenses and corresponding sources for both upstreams.
+
+## 7. 华为应用市场提审文案与审核备注模板 / Store listing & review notes template
+
+> 提示：商店标题、一句话简介与长简介请保持中性工具定位，避免出现第三方打印机厂商注册商标字样，降低商标审核风险。
+
+- **中文应用名称**：`耗材拍碰`
+- **英文应用名称（`en_US`）**：`Spool SnapTap`
+- **应用分类**：实用工具 / 效率
+- **是否联网 / 备案属性**：单机应用（不申请 `INTERNET` 权限，无任何云端服务）
+- **隐私政策 URL**：`https://github.com/PnutCN/bambu-snaptap/blob/main/PRIVACY.md`（或开启 GitHub Pages 后的静态页面链接）
+- **一句话简介（≤ 30 字）**：`纯离线 3D 打印耗材识色、NFC 标签查验与本地台账工具`
+- **应用简介（中文）**：
+  > 「耗材拍碰」是一款面向 3D 打印爱好者的纯离线耗材管理工具，不联网、无广告、免登录，全部识别与记录均在本机完成。
+  >
+  > 【核心功能】
+  > 1. 拍照识色与文字匹配：调用本地相机与鸿蒙原生文字识别，结合 CIELAB ΔE2000 色差算法快速比对耗材材质与色号，支持双色线材采样。
+  > 2. 离线耗材色卡库：内置 348 种常见 3D 打印耗材色卡（PLA / PETG / ABS / TPU 等），展示推荐喷嘴温度、线径与表面工艺，支持搜索与多维筛选。
+  > 3. NFC 料盘标签查验与迁移：支持多协议开源及兼容 3D 打印料盘标签读取查验、本机摘要备份，以及在用户确认后同步迁移至可复用料盘。
+  > 4. 本地耗材台账：记录每卷耗材的材质、颜色、重量与自定义备注，清晰掌握在用与已用空料盘。
+  > 5. 鸿蒙全形态适配：原生支持直板手机、阔折叠、大折叠（含悬停态）与三折叠屏，自动跟随系统浅色与 OLED 深色模式。
+- **审核备注（可直接粘贴到 AGC「审核备注」）**：
+  > 1. 本应用为 100% 纯离线单机工具，不申请互联网权限、无账号登录、无任何云端接口和第三方统计/广告 SDK，全程可在飞行模式下运行。
+  > 2. 隐私与权限：冷启动不主动索要相机权限，仅在用户点击「开启相机」后按需申请；拒绝相机权限后仍可正常体验「色卡」「检查」「台账」与「设置」。
+  > 3. 审测指引：无需 3D 打印机或专用料盘即可测试——进入「拍一拍」授权相机后对准任意彩色物体即可实时输出匹配色号；进入「色卡」可浏览、搜索 348 种离线耗材并点击任意色卡加入「台账」体验完整本地台账流程；在「设置」中可查看本机隐私政策与 GPL-3.0 开源声明。
+  > 4. 多形态说明：支持直板、折叠屏（展开/外屏/悬停态）及三折叠屏横竖屏自适应与系统深浅色切换。

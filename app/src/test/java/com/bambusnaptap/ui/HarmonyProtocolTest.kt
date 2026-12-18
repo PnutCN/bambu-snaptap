@@ -66,7 +66,7 @@ class HarmonyProtocolTest {
         val format = Regex("""%(?:[0-9]+\$)?[-+0-9.]*[a-zA-Z]""")
         fun placeholders(value: String) = format.findAll(value.replace("%%", "")).map { it.value }.sorted().toList()
         assertEquals("Spool SnapTap", en["app_name"])
-        assertEquals(en["app_name"], zh["app_name"])
+        assertEquals("耗材拍碰", zh["app_name"])
         assertEquals(en.keys, zh.keys)
         assertTrue("back up" !in en.getValue("desc_u1") && "备份" !in zh.getValue("desc_u1"))
         assertTrue("Signed" !in en.getValue("protocol_read_only") && "签名" !in zh.getValue("protocol_read_only"))
